@@ -21,6 +21,7 @@ uses
   mormot.ai.llm,
   mormot.net.http,
   mormot.net.server,
+  mormot.net.sock,
   harness.infra.http,
   harness.dom.agent,
   harness.dom.flow,
@@ -590,17 +591,92 @@ end;
 procedure TTestGraph.Network;
 var
   server: THttpServer;
+  port: THttpPort;
   http: IHttpPort;
   call: THttpCall;
   reply: THttpReply;
   d: PDocVariantData;
   v: variant;
+  reach: THttpReach;
+
+  procedure Refused(const aWhy: RawUtf8);
+  begin
+    try
+      http.Call(call, reply);
+      Check(false, aWhy);
+    except
+      on E: EHttpPort do
+        Check(PosEx(aWhy, StringToUtf8(E.Message)) > 0, StringToUtf8(E.Message));
+    end;
+  end;
+
 begin
+  Check(IsLocalAddress('127.0.0.1'));
+  Check(IsLocalAddress('10.1.2.3'));
+  Check(IsLocalAddress('172.16.0.1'));
+  Check(IsLocalAddress('172.31.255.255'));
+  Check(not IsLocalAddress('172.32.0.1'));
+  Check(IsLocalAddress('192.168.1.1'));
+  Check(IsLocalAddress('169.254.169.254'), 'cloud metadata');
+  Check(IsLocalAddress('100.64.0.1'));
+  Check(IsLocalAddress('0.0.0.0'));
+  Check(IsLocalAddress('224.0.0.1'));
+  Check(not IsLocalAddress('8.8.8.8'));
+  Check(not IsLocalAddress('93.184.216.34'));
+  Check(IsLocalAddress('::1'));
+  Check(IsLocalAddress('fe80::1'));
+  Check(IsLocalAddress('fd00::1'));
+  Check(IsLocalAddress('::ffff:127.0.0.1'));
+  Check(not IsLocalAddress('2606:4700::1111'));
+  Check(IsLocalAddress('localhost'), 'a name is never seen as public');
+  Check(IsLocalAddress(''));
+  Check(HostAllowed('api.Example.org', '443',
+    TRawUtf8DynArray.Create('*.example.org')));
+  Check(not HostAllowed('example.org', '443',
+    TRawUtf8DynArray.Create('*.example.org')));
+  Check(not HostAllowed('evilexample.org', '443',
+    TRawUtf8DynArray.Create('*.example.org')));
+  Check(HostAllowed('example.org', '443',
+    TRawUtf8DynArray.Create('other', 'example.org')));
+  Check(HostAllowed('localhost', '11434',
+    TRawUtf8DynArray.Create('localhost:11434')));
+  Check(not HostAllowed('localhost', '80',
+    TRawUtf8DynArray.Create('localhost:11434')));
+  Check(not HostAllowed('localhost', '80', nil));
+  Check(HttpReachFromText('Local', reach) and
+        (reach = hrLocal));
+  Check(not HttpReachFromText('everything', reach));
+  CheckEqual(ToText(hrSelection), 'selection');
   server := THttpServer.Create('127.0.0.1:18917', nil, nil, 'test', 2);
   try
     server.OnRequest := OnServer;
     server.WaitStarted;
-    http := THttpPort.Create(5000);
+    port := THttpPort.Create(5000);
+    http := port;
+    // this machine is not reached unless asked
+    call.Method := 'GET';
+    call.Url := 'http://127.0.0.1:18917/items';
+    Refused('local address');
+    call.Url := 'http://localhost:18917/items';
+    Refused('local address');
+    call.Url := 'not a url';
+    Refused('not a valid URL');
+    port.Reach := hrSelection;
+    call.Url := 'http://127.0.0.1:18917/items';
+    Refused('not one of the allowed servers');
+    port.Allowed := TRawUtf8DynArray.Create('127.0.0.1:18918', '*.example.org');
+    Refused('not one of the allowed servers');
+    port.Allowed := TRawUtf8DynArray.Create('127.0.0.1:18917');
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 200, 'selected');
+    port.Reach := hrPublic;
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 200, 'a selected server is always allowed');
+    port.Allowed := nil;
+    port.Reach := hrLocal;
+    call.Url := 'http://8.8.8.8/';
+    Refused('is not a local address');
+    port.Reach := hrLocal;
     call.Method := 'POST';
     call.Url := 'http://127.0.0.1:18917/items?x=1';
     call.Headers := 'X-Trace: abc'#10'Content-Type: text/plain';
@@ -624,6 +700,7 @@ begin
     server.Free;
   end;
   // nobody listens there
+  port.Reach := hrAll;
   call.Url := 'http://127.0.0.1:18918/';
   try
     http.Call(call, reply);

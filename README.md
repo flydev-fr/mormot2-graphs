@@ -116,10 +116,15 @@ values, so that it can be published later as a mORMot interface-based service. `
 is its implementation in the current process.
 
 Not done: loops, triggers other than a user, stored credentials, a server. A graph can not
-contain a loop. An `agent` node reads and writes stored files only, and runs no command. But
-`http.request` reaches any address the process can reach, internal ones included: do not run
-the graph of someone else where that matters. `MaxUsd` is checked before a node starts, so
-nodes running together may exceed it.
+contain a loop. An `agent` node reads and writes stored files only, and runs no command.
+`MaxUsd` is checked before a node starts, so nodes running together may exceed it.
+
+`THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
+graph can not reach this machine nor its private networks, `hrLocal` for only those, `hrAll`,
+or `hrSelection` for only the `Allowed` servers. An `Allowed` server - `host`, `host:port` or
+`*.domain` - may always be called, e.g. `localhost:11434` with `hrPublic`. A name is checked from
+the address it leads to, and redirections are not followed. The name is resolved again by the
+request itself: a DNS answer which changes between both is not detected.
 ## Compared to the original
 
 `tests/fixtures/harness2.py` executes the original code to produce the reference values.

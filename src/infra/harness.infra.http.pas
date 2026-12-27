@@ -21,24 +21,192 @@ type
   /// exception raised when a server gave no answer
   EHttpPort = class(ESynException);
 
+  /// which servers may be called
+  // - hrPublic: only addresses of the Internet - the default
+  // - hrLocal: only this machine and its private networks
+  // - hrAll: any address
+  // - hrSelection: only the THttpPort.Allowed servers
+  THttpReach = (
+    hrPublic,
+    hrLocal,
+    hrAll,
+    hrSelection);
+
   /// IHttpPort over the sockets or the system HTTP client
-  // - a new connection is made for each call, so it is thread-safe
+  // - a new connection is made for each call, so it is thread-safe once its
+  // properties are set
+  // - redirections are not followed, since they could leave what is allowed
   THttpPort = class(TInterfacedObject, IHttpPort)
   protected
     fTimeoutMs: integer;
+    fReach: THttpReach;
+    fAllowed: TRawUtf8DynArray;
   public
     constructor Create(aTimeoutMs: integer = 30000); reintroduce;
+    /// raise EHttpPort if this URL may not be called
+    procedure Check(const aUrl: RawUtf8);
     // IHttpPort methods
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    /// which servers may be called, besides the Allowed ones
+    property Reach: THttpReach
+      read fReach write fReach;
+    /// servers which may always be called, whatever Reach is
+    // - 'host', 'host:port', or '*.domain' for any of its sub-domains
+    property Allowed: TRawUtf8DynArray
+      read fAllowed write fAllowed;
   end;
+
+/// true for this machine, private networks, link-local and reserved addresses
+// - aIP is an IPv4 or IPv6 address as text, never a name
+// - what is not recognized is seen as local, to be refused by hrPublic
+function IsLocalAddress(const aIP: RawUtf8): boolean;
+
+/// check a server against 'host', 'host:port' or '*.domain' patterns
+function HostAllowed(const aHost, aPort: RawUtf8;
+  const aAllowed: TRawUtf8DynArray): boolean;
+
+function ToText(aReach: THttpReach): RawUtf8; overload;
+
+/// returns false if the text is not public, local, all or selection
+function HttpReachFromText(const aText: RawUtf8; out aReach: THttpReach): boolean;
 
 
 implementation
+
+const
+  REACH_TXT: array[THttpReach] of RawUtf8 = (
+    'public', 'local', 'all', 'selection');
+
+function ToText(aReach: THttpReach): RawUtf8;
+begin
+  result := REACH_TXT[aReach];
+end;
+
+function HttpReachFromText(const aText: RawUtf8; out aReach: THttpReach): boolean;
+var
+  r: THttpReach;
+begin
+  result := true;
+  for r := low(r) to high(r) do
+    if IdemPropNameU(aText, REACH_TXT[r]) then
+    begin
+      aReach := r;
+      exit;
+    end;
+  result := false;
+end;
+
+function IsLocalAddress(const aIP: RawUtf8): boolean;
+var
+  ip: RawUtf8;
+  b: array[0..3] of byte;
+begin
+  result := true;
+  ip := LowerCaseU(TrimU(aIP));
+  if ip = '' then
+    exit;
+  if NetIsIP4(pointer(ip), @b) then
+  begin
+    case b[0] of
+      0, 10, 127:
+        exit;
+      100:
+        if b[1] in [64..127] then // shared address space
+          exit;
+      169:
+        if b[1] = 254 then // link-local, e.g. cloud metadata
+          exit;
+      172:
+        if b[1] in [16..31] then
+          exit;
+      192:
+        if (b[1] = 168) or
+           ((b[1] = 0) and
+            (b[2] = 0)) then
+          exit;
+      198:
+        if b[1] in [18, 19] then
+          exit;
+      224..255:
+        exit;
+    end;
+    result := false;
+    exit;
+  end;
+  if PosExChar(':', ip) = 0 then
+    exit; // not an address
+  if (ip = '::') or
+     (ip = '::1') or
+     (PosEx('::ffff:', ip) = 1) or // IPv4 seen as IPv6
+     (ip[1] = 'f') then // fc00::/7 private, fe80::/10 link-local, ff00::/8
+    exit;
+  result := false;
+end;
+
+function HostAllowed(const aHost, aPort: RawUtf8;
+  const aAllowed: TRawUtf8DynArray): boolean;
+var
+  i: PtrInt;
+  host, pattern, full: RawUtf8;
+begin
+  result := true;
+  host := LowerCaseU(aHost);
+  full := host + ':' + aPort;
+  for i := 0 to high(aAllowed) do
+  begin
+    pattern := LowerCaseU(TrimU(aAllowed[i]));
+    if pattern = '' then
+      continue;
+    if (pattern = host) or
+       (pattern = full) then
+      exit;
+    if (length(pattern) > 2) and
+       (pattern[1] = '*') and
+       (pattern[2] = '.') and
+       (length(host) >= length(pattern)) and
+       (copy(host, length(host) - length(pattern) + 2, maxInt) =
+          copy(pattern, 2, maxInt)) then
+      exit;
+  end;
+  result := false;
+end;
 
 constructor THttpPort.Create(aTimeoutMs: integer);
 begin
   inherited Create;
   fTimeoutMs := aTimeoutMs;
+end;
+
+procedure THttpPort.Check(const aUrl: RawUtf8);
+var
+  uri: TUri;
+  addr: TNetAddr;
+  ip: RawUtf8;
+  local: boolean;
+begin
+  if (not IdemPChar(pointer(aUrl), 'HTTP://') and
+      not IdemPChar(pointer(aUrl), 'HTTPS://')) or
+     not uri.From(aUrl) or
+     (uri.Server = '') then
+    EHttpPort.RaiseUtf8('[%] is not a valid URL', [aUrl]);
+  if HostAllowed(uri.Server, uri.Port, fAllowed) or
+     (fReach = hrAll) then
+    exit;
+  if fReach = hrSelection then
+    EHttpPort.RaiseUtf8('% is not one of the allowed servers', [uri.Server]);
+  // a name is checked from the address it leads to
+  if addr.SetFrom(uri.Server, uri.Port, nlTcp) <> nrOk then
+    EHttpPort.RaiseUtf8('% is unknown', [uri.Server]);
+  ip := addr.IP;
+  local := IsLocalAddress(ip);
+  if (fReach = hrPublic) and
+     local then
+    EHttpPort.RaiseUtf8('% is a local address (%), which is not allowed',
+      [uri.Server, ip])
+  else if (fReach = hrLocal) and
+          not local then
+    EHttpPort.RaiseUtf8('% is not a local address (%): only those are allowed',
+      [uri.Server, ip]);
 end;
 
 procedure THttpPort.Call(const aCall: THttpCall; out aReply: THttpReply);
@@ -67,9 +235,11 @@ begin
   if (mime = '') and
      (aCall.Body <> '') then
     mime := 'application/json';
+  Check(aCall.Url);
   client := TSimpleHttpClient.Create;
   try
     client.Options^.CreateTimeoutMS := fTimeoutMs;
+    client.Options^.RedirectMax := 0;
     aReply.Status := client.Request(aCall.Url, aCall.Method, headers,
       aCall.Body, mime, {keepalive=}0);
     aReply.Headers := client.Headers;
