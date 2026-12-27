@@ -143,7 +143,9 @@ type
     Modes: TModeResultObjArray;
     /// total cost, previous executions and failures included
     Usd: double;
-    /// false if Usd is not the whole cost
+    /// cost of TImprover.Judge
+    JudgeUsd: double;
+    /// false if some costs are unknown
     Priced: boolean;
     destructor Destroy; override;
     function Succeeded: boolean;
@@ -532,8 +534,15 @@ procedure TJudgeStep.Execute(aContext: TFlowContext);
 var
   grade: TGrade;
 begin
-  if not Bench.Score(Task, Rollout, grade) then
-    EHarness.RaiseU('the judge returned nothing');
+  FillCharFast(grade, SizeOf(grade), 0);
+  grade.Priced := true;
+  try
+    Bench.Score(Task, Rollout, aContext.Cancel, grade);
+  finally
+    aContext.Usd := grade.Usd;
+    aContext.Priced := grade.Priced;
+    aContext.Session := grade.Session;
+  end;
   if grade.Criteria <= 0 then
     EHarness.RaiseU('the judge returned no criteria');
   aContext.Output := _ObjFast([
@@ -711,6 +720,7 @@ begin
     'domain', Domain,
     'status', ToText(Status),
     'usd', Usd,
+    'judge_usd', JudgeUsd,
     'priced', Priced,
     'modes', variant(arr),
     'errors', TextsToVariant(Errors)]);
@@ -1521,8 +1531,12 @@ var
   step: TJudgeStep;
   mode: TModeResult;
   r: TFlowResult;
+  score: RawUtf8;
   i: PtrInt;
 begin
+  score := fBench.ScoreIdentity(aResult.Task);
+  if score = '' then
+    exit;
   flow := TFlow.Create(fFlows, Join([RunNamespace(fBench, hmParallel, fK,
     fSeed, fTag), '/', aResult.Task, '/judge']), fCancel);
   try
@@ -1539,7 +1553,7 @@ begin
         step.Rollout := mode.Selection.Chosen;
         // another selected output will be evaluated again
         r := flow.TryStep(ToText(mode.Mode), Fingerprint([
-          fBench.Identity, step.Rollout.RunID, step.Rollout.Trajectory,
+          score, step.Rollout.RunID, step.Rollout.Trajectory,
           fTrees.SaveTree(step.Rollout.Files)]), step.Execute);
       finally
         step.Free;
@@ -1553,6 +1567,9 @@ begin
       mode.Grade.Passed := _Safe(r.Output)^.I['passed'];
       mode.Grade.Criteria := _Safe(r.Output)^.I['criteria'];
     end;
+    aResult.JudgeUsd := flow.SpentUsd;
+    aResult.Priced := aResult.Priced and
+                      not flow.Unpriced;
   finally
     flow.Free;
   end;

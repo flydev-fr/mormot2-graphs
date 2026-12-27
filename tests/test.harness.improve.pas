@@ -59,8 +59,8 @@ type
     procedure TaskFiles(const aTask: RawUtf8; aFiles: TFileTree); override;
     procedure Execute(const aTask: RawUtf8; aHarness: TFileTree;
       aRollout: TRollout; const aCancel: ICancelToken); override;
-    function Score(const aTask: RawUtf8; aRollout: TRollout;
-      out aGrade: TGrade): boolean; override;
+    procedure Score(const aTask: RawUtf8; aRollout: TRollout;
+      const aCancel: ICancelToken; var aGrade: TGrade); override;
   end;
 
   /// TDemoProposer which records its sessions, and may fail
@@ -451,13 +451,14 @@ begin
   aRollout.Usd := 0.25;
 end;
 
-function TTestWorkbench.Score(const aTask: RawUtf8; aRollout: TRollout;
-  out aGrade: TGrade): boolean;
+procedure TTestWorkbench.Score(const aTask: RawUtf8; aRollout: TRollout;
+  const aCancel: ICancelToken; var aGrade: TGrade);
 begin
   InterlockedIncrement(Scored);
   if FailScore then
     EHarness.RaiseU('judge down');
-  result := inherited Score(aTask, aRollout, aGrade);
+  inherited Score(aTask, aRollout, aCancel, aGrade);
+  aGrade.Usd := 0.5;
 end;
 
 
@@ -760,6 +761,7 @@ begin
   s := Summarize(fAll, hmParallel);
   CheckEqual(s.Graded, 1);
   CheckSame(s.Score, 1);
+  CheckSame(fAll[0].JudgeUsd, 1);
   Check(PosEx('score 100%', RenderReport(fAll, 1)) > 0);
   fBench.Scored := 0;
   fBench.FailScore := true;

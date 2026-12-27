@@ -50,8 +50,9 @@ type
     function ReservedScripts: TRawUtf8DynArray;
     procedure Execute(const aTask: RawUtf8; aHarness: TFileTree;
       aRollout: TRollout; const aCancel: ICancelToken); virtual;
-    function Score(const aTask: RawUtf8; aRollout: TRollout;
-      out aGrade: TGrade): boolean; virtual;
+    function ScoreIdentity(const aTask: RawUtf8): RawUtf8;
+    procedure Score(const aTask: RawUtf8; aRollout: TRollout;
+      const aCancel: ICancelToken; var aGrade: TGrade); virtual;
     /// number of actual executions
     property Executed: integer
       read fExecuted;
@@ -211,17 +212,20 @@ begin
   aRollout.Delivered := true;
 end;
 
-function TDemoWorkbench.Score(const aTask: RawUtf8; aRollout: TRollout;
-  out aGrade: TGrade): boolean;
+function TDemoWorkbench.ScoreIdentity(const aTask: RawUtf8): RawUtf8;
+begin
+  result := 'sum';
+end;
+
+procedure TDemoWorkbench.Score(const aTask: RawUtf8; aRollout: TRollout;
+  const aCancel: ICancelToken; var aGrade: TGrade);
 begin
   aGrade.Criteria := 1;
-  aGrade.Passed := 0;
   if ((aTask = 'ledger-1') and
       (aRollout.DeliverableText = 'Total: 85.15'#10)) or
      ((aTask = 'ledger-2') and
       (aRollout.DeliverableText = 'Total: 20.25'#10)) then
     aGrade.Passed := 1;
-  result := true;
 end;
 
 

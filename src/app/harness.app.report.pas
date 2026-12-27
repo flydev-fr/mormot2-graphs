@@ -90,13 +90,13 @@ var
   m: THarnessMode;
   s: TModeSummary;
   i, j: PtrInt;
-  usd: double;
-  priced: boolean;
+  total: double;
+  known: boolean;
   both: integer;
 begin
   result := '';
-  usd := 0;
-  priced := true;
+  total := 0;
+  known := true;
   for i := 0 to high(aResults) do
     with aResults[i] do
     begin
@@ -107,9 +107,9 @@ begin
             Modes[j].Selection.ChosenLabel, ' selected'#10]);
       for j := 0 to high(Errors) do
         Append(result, ['    ', Errors[j], #10]);
-      usd := usd + aResults[i].Usd;
-      priced := priced and
-                aResults[i].Priced;
+      total := total + Usd + JudgeUsd;
+      known := known and
+               Priced;
     end;
   Append(result, #10);
   both := 0;
@@ -136,8 +136,8 @@ begin
      (both = 2) then
     Append(result, '  With k=1 both modes are the same procedure: any ' +
       'difference is noise.'#10);
-  Append(result, ['  cost: ', DoubleToStr(round(usd * 10000) / 10000), ' USD']);
-  if not priced then
+  Append(result, ['  cost: ', DoubleToStr(round(total * 10000) / 10000), ' USD']);
+  if not known then
     Append(result, ', some prices being unknown');
   Append(result, #10);
 end;

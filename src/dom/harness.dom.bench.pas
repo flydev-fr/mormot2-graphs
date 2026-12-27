@@ -74,6 +74,11 @@ type
   /// result of the evaluation of one output
   TGrade = record
     Passed, Criteria: integer;
+    Usd: double;
+    /// false if Usd is not the whole cost
+    Priced: boolean;
+    /// optional TOrmAgentSession
+    Session: TID;
   end;
 
   /// the work to be improved
@@ -109,9 +114,13 @@ type
     /// execute a task: should fill aRollout, or raise an exception
     procedure Execute(const aTask: RawUtf8; aHarness: TFileTree;
       aRollout: TRollout; const aCancel: ICancelToken);
-    /// evaluate an output, once selected - returns false if not possible
-    function Score(const aTask: RawUtf8; aRollout: TRollout;
-      out aGrade: TGrade): boolean;
+    /// identify how this task is evaluated - '' if it is not
+    // - outputs are evaluated again if it changed
+    function ScoreIdentity(const aTask: RawUtf8): RawUtf8;
+    /// evaluate an output, once selected
+    // - should fill aGrade, or raise an exception with aGrade.Usd set
+    procedure Score(const aTask: RawUtf8; aRollout: TRollout;
+      const aCancel: ICancelToken; var aGrade: TGrade);
   end;
 
   /// what a model session returned

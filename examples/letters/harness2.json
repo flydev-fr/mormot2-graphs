@@ -1,0 +1,30 @@
+{
+  // folders are relative to this file - the API key stays in the environment
+  "Name": "letters",
+  "Database": "letters.db",
+  "Provider": { "Kind": "openai", "BaseUrl": "http://localhost:11434/v1" },
+  "Worker": { "Model": "small-model", "MaxTurns": 20 },
+  "Proposer": { "Model": "large-model" },
+  // USD per million tokens - required by MaxTaskUsd
+  "Prices": [
+    { "Model": "small-model", "Input": 0.2, "Output": 0.8 },
+    { "Model": "large-model", "Input": 3, "Output": 15 }
+  ],
+  "MaxTaskUsd": 5,
+  "K": 1,
+  "Harness": "harness",
+  "Work": "write a business letter from a few notes",
+  "DeliverableWord": "letter",
+  "Tasks": [
+    {
+      "Name": "late-delivery",
+      "Domain": "customer-care",
+      "Prompt": "Answer the complaint in notes.txt. Write letter.txt.",
+      "Files": "files",
+      "Criteria": [
+        "letter.txt apologizes for the delay",
+        "letter.txt gives the new delivery date from notes.txt"
+      ]
+    }
+  ]
+}

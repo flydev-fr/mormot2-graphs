@@ -19,7 +19,8 @@ uses
   test.harness.store,
   test.harness.agent,
   test.harness.flow,
-  test.harness.improve;
+  test.harness.improve,
+  test.harness.native;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -53,7 +54,7 @@ end;
 
 procedure THarnessTests.Improvement;
 begin
-  AddCase([TTestReference, TTestImprover]);
+  AddCase([TTestReference, TTestImprover, TTestNative]);
 end;
 
 begin

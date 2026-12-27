@@ -8,3 +8,5 @@ __recovery/
 *.o
 *.identcache
 *.local
+*.db
+*.db-*
