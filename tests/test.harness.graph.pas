@@ -1,0 +1,918 @@
+/// regression tests for the graphs of nodes
+unit test.harness.graph;
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  variants,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.data,
+  mormot.core.json,
+  mormot.core.variants,
+  mormot.core.test,
+  mormot.orm.core,
+  mormot.ai.llm.types,
+  mormot.ai.llm,
+  mormot.net.http,
+  mormot.net.server,
+  harness.infra.http,
+  harness.dom.agent,
+  harness.dom.flow,
+  harness.dom.graph,
+  harness.app.flow,
+  harness.app.session,
+  harness.app.stage,
+  harness.app.graph,
+  harness.app.nodes,
+  harness.infra.store.orm,
+  harness.serv.graph,
+  test.harness.agent;
+
+type
+  /// returns {"text": its text parameter}
+  TEchoNode = class(TNodeKind)
+  public
+    Count: integer;
+    DelayMs: integer;
+    /// the text which makes it fail
+    FailText: RawUtf8;
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// scripted IHttpPort
+  TFakeHttp = class(TInterfacedObject, IHttpPort)
+  public
+    Calls: array of THttpCall;
+    Status: integer;
+    Body: RawUtf8;
+    procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+  TTestGraph = class(TSynTestCase)
+  protected
+    fDb: THarnessDatabase;
+    fRegistry: TNodeRegistry;
+    fRunner: TGraphRunner;
+    fEcho: TEchoNode;
+    fHttp: TFakeHttp;
+    fWoken: integer;
+    procedure Wake(aRun: Int64);
+    function OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
+    procedure Open;
+    procedure Close;
+    function Diamond: TGraphDef;
+    function Run(aGraph: TGraphDef; const aFlow, aInput: RawUtf8;
+      aCancel: ICancelToken = nil): TGraphNodeResultDynArray;
+  published
+    procedure Templates;
+    procedure Conditions;
+    procedure Validation;
+    procedure Branches;
+    procedure Failures;
+    procedure Requests;
+    procedure Network;
+    procedure Agents;
+    procedure Storage;
+    procedure Service;
+  end;
+
+implementation
+
+{ TEchoNode }
+
+constructor TEchoNode.Create;
+begin
+  inherited Create('test.echo', 'Echo', 'Returns its text', 'Tests', '', '');
+  AddInput('in', 'In');
+  AddOutput('out', 'Out');
+  AddField('text', 'Text', nfText, '{{in}}');
+end;
+
+procedure TEchoNode.Execute(aRun: TNodeRun);
+var
+  txt: RawUtf8;
+  left: integer;
+begin
+  LockedInc32(@Count);
+  left := DelayMs;
+  while left > 0 do
+  begin
+    if (aRun.Cancel <> nil) and
+       aRun.Cancel.Cancelled then
+      EGraph.RaiseU('cancelled');
+    SleepHiRes(10);
+    dec(left, 10);
+  end;
+  txt := aRun.Param('text');
+  if (FailText <> '') and
+     (txt = FailText) then
+    EGraph.RaiseUtf8('% is not accepted', [txt]);
+  aRun.Output := _ObjFast(['text', txt]);
+end;
+
+
+{ TFakeHttp }
+
+procedure TFakeHttp.Call(const aCall: THttpCall; out aReply: THttpReply);
+var
+  n: PtrInt;
+begin
+  n := length(Calls);
+  SetLength(Calls, n + 1);
+  Calls[n] := aCall;
+  aReply.Status := Status;
+  aReply.Body := Body;
+  aReply.Headers := 'Content-Type: application/json';
+end;
+
+
+{ TTestGraph }
+
+procedure TTestGraph.Wake(aRun: Int64);
+begin
+  LockedInc32(@fWoken);
+end;
+
+procedure TTestGraph.Open;
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  fHttp := TFakeHttp.Create;
+  fHttp.Status := 200;
+  fHttp.Body := '{"ok":true,"items":[{"name":"first"},{"name":"second"}]}';
+  RegisterBaseNodes(fRegistry, fHttp, nil);
+  fEcho := TEchoNode.Create;
+  fRegistry.Register(fEcho);
+  fRunner := TGraphRunner.Create(fRegistry);
+end;
+
+procedure TTestGraph.Close;
+begin
+  FreeAndNil(fRunner);
+  FreeAndNil(fRegistry);
+  fEcho := nil;
+  fHttp := nil;
+  FreeAndNil(fDb);
+end;
+
+function TTestGraph.Diamond: TGraphDef;
+begin
+  result := TGraphDef.Create;
+  result.AddNode('t', 'trigger.manual', '{"payload":"{\"go\":\"yes\"}"}');
+  result.AddNode('c', 'condition',
+    '{"value":"{{in.go}}","operator":"equals","operand":"yes"}');
+  result.AddNode('a', 'test.echo', '{"text":"A {{in.go}}"}');
+  result.AddNode('b', 'test.echo', '{"text":"B"}');
+  result.AddNode('m', 'test.echo');
+  result.AddLink('t', 'out', 'c', 'in');
+  result.AddLink('c', 'true', 'a', 'in');
+  result.AddLink('c', 'false', 'b', 'in');
+  result.AddLink('a', 'out', 'm', 'in');
+  result.AddLink('b', 'out', 'm', 'in');
+end;
+
+function TTestGraph.Run(aGraph: TGraphDef; const aFlow, aInput: RawUtf8;
+  aCancel: ICancelToken): TGraphNodeResultDynArray;
+var
+  f: TFlow;
+  input: variant;
+begin
+  if aInput <> '' then
+    input := _JsonFast(aInput);
+  f := TFlow.Create(fDb.Flows, aFlow, aCancel);
+  try
+    result := fRunner.Execute(aGraph, f, input);
+  finally
+    f.Free;
+  end;
+end;
+
+procedure TTestGraph.Templates;
+var
+  scope, v: variant;
+  paths: TRawUtf8DynArray;
+begin
+  scope := _JsonFast('{"in":{"subject":"Hi","n":3,"tags":["x","y"],' +
+    '"from":{"name":"Ann"}},"$a":{"answer":"ok"}}');
+  CheckEqual(ExpandTemplate('plain', scope), 'plain');
+  CheckEqual(ExpandTemplate('{{in.subject}}', scope), 'Hi');
+  CheckEqual(ExpandTemplate('<{{ in.subject }}> {{in.n}}', scope), '<Hi> 3');
+  CheckEqual(ExpandTemplate('{{in.tags.1}}/{{in.from.name}}', scope), 'y/Ann');
+  CheckEqual(ExpandTemplate('{{in.from}}', scope), '{"name":"Ann"}');
+  CheckEqual(ExpandTemplate('{{$a.answer}}!', scope), 'ok!');
+  CheckEqual(ExpandTemplate('open {{ never closed', scope),
+    'open {{ never closed');
+  Check(ValueByPath(scope, 'in.tags.0', v));
+  CheckEqual(ValueText(v), 'x');
+  Check(not ValueByPath(scope, 'in.tags.2', v));
+  Check(not ValueByPath(scope, 'in.subject.x', v));
+  Check(not ValueByPath(scope, '', v));
+  try
+    ExpandTemplate('{{in.missing}}', scope);
+    Check(false, 'missing');
+  except
+    on E: EGraph do
+      Check(PosEx('in.missing', StringToUtf8(E.Message)) > 0);
+  end;
+  paths := TemplatePaths('{{a.b}} and {{ $c }}');
+  CheckEqual(RawUtf8ArrayToCsv(paths), 'a.b,$c');
+end;
+
+procedure TTestGraph.Conditions;
+begin
+  Check(ConditionMatch('a', 'equals', 'a'));
+  Check(not ConditionMatch('a', 'equals', 'A'));
+  Check(ConditionMatch('a', 'differs', 'b'));
+  Check(ConditionMatch('urgent: call', 'contains', 'urgent'));
+  Check(not ConditionMatch('x', 'contains', ''));
+  Check(ConditionMatch('invoice 12', 'starts with', 'invoice'));
+  Check(ConditionMatch('a.pdf', 'ends with', '.pdf'));
+  Check(not ConditionMatch('pdf', 'ends with', 'a.pdf'));
+  Check(ConditionMatch('  ', 'is empty', ''));
+  Check(ConditionMatch('x', 'is not empty', ''));
+  Check(ConditionMatch('10', 'greater than', '9'), 'numbers');
+  Check(ConditionMatch('2.5', 'less than', '10'));
+  Check(ConditionMatch('b', 'greater than', 'a'), 'texts');
+  try
+    ConditionMatch('a', 'looks like', 'b');
+    Check(false, 'operator');
+  except
+    on EGraph do
+      ;
+  end;
+end;
+
+procedure TTestGraph.Validation;
+var
+  g: TGraphDef;
+
+  procedure Expect(const aError: RawUtf8);
+  var
+    e: TRawUtf8DynArray;
+    all: RawUtf8;
+  begin
+    e := ValidateGraph(g, fRegistry);
+    all := RawUtf8ArrayToCsv(e, '; ');
+    if aError = '' then
+      CheckEqual(all, '')
+    else
+      Check(PosEx(aError, all) > 0, all);
+  end;
+
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      Expect('no node');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      Expect('');
+      g.FromJson(g.ToJson);
+      Expect('');
+      CheckEqual(length(g.Nodes), 5);
+      CheckEqual(length(g.Links), 5);
+      CheckEqual(_Safe(g.Nodes[1].Params)^.U['operator'], 'equals');
+      g.AddNode('a', 'test.echo');
+      Expect('Several nodes are named [a]');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.AddNode('bad id', 'test.echo');
+      Expect('invalid identifier');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.AddNode('x', 'unknown.kind');
+      Expect('unknown kind [unknown.kind]');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.AddLink('a', 'nope', 'b', 'in');
+      g.AddLink('a', 'out', 'b', 'nope');
+      g.AddLink('a', 'out', 'ghost', 'in');
+      Expect('Node [a] has no output [nope]');
+      Expect('Node [b] has no input [nope]');
+      Expect('unknown node [ghost]');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.AddLink('m', 'out', 'c', 'in');
+      Expect('loop');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.AddLink('a', 'out', 'a', 'in');
+      Expect('linked to itself');
+    finally
+      g.Free;
+    end;
+    g := Diamond;
+    try
+      g.Nodes[2].Params := _JsonFast('{"text":"{{$m.text}}"}');
+      Expect('Node [a] reads [m], which is not before it');
+      g.Nodes[2].Params := _JsonFast('{"text":"{{$t.go}} {{$run.go}}"}');
+      Expect('');
+      g.Nodes[2].Params := _JsonFast('{"text":"{{other.go}}"}');
+      Expect('Node [a] reads its unknown input [other]');
+      g.Nodes[2].Params := _JsonFast('{"text":"{{$nobody}}"}');
+      Expect('unknown node [nobody]');
+    finally
+      g.Free;
+    end;
+    g := TGraphDef.Create;
+    try
+      try
+        g.FromJson('[1,2]');
+        Check(false, 'not an object');
+      except
+        on EGraph do
+          ;
+      end;
+      g.FromJson('{"nodes":[{"id":"t","kind":"trigger.manual",' +
+        '"layout":{"x":10,"y":20}}],"links":[]}');
+      Expect('');
+      CheckEqual(_Safe(g.Nodes[0].Layout)^.I['x'], 10);
+      Check(PosEx('"layout":{"x":10,"y":20}', g.ToJson) > 0, 'layout is kept');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+function Find(const aResults: TGraphNodeResultDynArray;
+  const aId: RawUtf8): TGraphNodeResult;
+var
+  i: PtrInt;
+begin
+  for i := 0 to high(aResults) do
+    if aResults[i].Id = aId then
+    begin
+      result := aResults[i];
+      exit;
+    end;
+  result.Id := '';
+  result.State := gnPending;
+end;
+
+procedure TTestGraph.Branches;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  j: TGraphNodeResultDynArray;
+  f: TID;
+begin
+  Open;
+  try
+    g := Diamond;
+    try
+      // the false branch is dead, and the join does not wait for it
+      r := Run(g, 'd', '');
+      CheckEqual(length(r), 5);
+      Check(GraphSucceeded(r));
+      Check(Find(r, 't').State = gnCompleted);
+      CheckEqual(Find(r, 'c').Route, 'true');
+      CheckEqual(_Safe(Find(r, 'a').Output)^.U['text'], 'A yes');
+      Check(Find(r, 'b').State = gnSkipped);
+      CheckEqual(_Safe(Find(r, 'm').Output)^.U['text'], '{"text":"A yes"}');
+      CheckEqual(fEcho.Count, 2);
+      Check(not Find(r, 'a').Resumed);
+      // nothing changed: nothing is executed
+      r := Run(g, 'd', '');
+      CheckEqual(fEcho.Count, 2);
+      Check(Find(r, 't').Resumed);
+      Check(Find(r, 'a').Resumed);
+      Check(Find(r, 'm').Resumed);
+      Check(Find(r, 'b').State = gnSkipped);
+      // a title is not an input
+      g.Nodes[2].Title := 'Renamed';
+      r := Run(g, 'd', '');
+      CheckEqual(fEcho.Count, 2, 'title');
+      // an edited node, and what depends on it, are executed again
+      g.Nodes[2].Params := _JsonFast('{"text":"edited"}');
+      r := Run(g, 'd', '');
+      CheckEqual(fEcho.Count, 4);
+      Check(Find(r, 't').Resumed);
+      Check(Find(r, 'c').Resumed);
+      Check(not Find(r, 'a').Resumed);
+      CheckEqual(_Safe(Find(r, 'm').Output)^.U['text'], '{"text":"edited"}');
+      // another input takes the other branch
+      r := Run(g, 'd', '{"go":"no"}');
+      Check(GraphSucceeded(r));
+      CheckEqual(Find(r, 'c').Route, 'false');
+      Check(Find(r, 'a').State = gnSkipped);
+      CheckEqual(_Safe(Find(r, 'm').Output)^.U['text'], '{"text":"B"}');
+      CheckEqual(fEcho.Count, 6);
+      // the journal tells the same story
+      f := fDb.Flows.Open('d');
+      j := JournalNodes(fDb.Flows, f);
+      CheckEqual(length(j), 5, 'every node was started once');
+      CheckEqual(Find(j, 'c').Route, 'false');
+      CheckEqual(_Safe(Find(j, 'm').Output)^.U['text'], '{"text":"B"}');
+      // two alive links to the same input make an array
+      g.Nodes[1].Kind := 'test.echo';
+      g.Nodes[1].Params := _JsonFast('{"text":"both"}');
+      g.Links[1].SourcePort := 'out';
+      g.Links[2].SourcePort := 'out';
+      r := Run(g, 'both', '');
+      Check(GraphSucceeded(r));
+      CheckEqual(_Safe(Find(r, 'm').Output)^.U['text'],
+        '[{"text":"edited"},{"text":"B"}]');
+      // a node which is not linked is executed
+      g.AddNode('alone', 'test.echo', '{"text":"{{$run.who}}"}');
+      r := Run(g, 'both', '{"who":"me"}');
+      CheckEqual(_Safe(Find(r, 'alone').Output)^.U['text'], 'me');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Failures;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  cancel: ICancelToken;
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('x', 'test.echo', '{"text":"boom"}');
+      g.AddNode('y', 'test.echo');
+      g.AddNode('z', 'test.echo', '{"text":"side"}');
+      g.AddLink('t', 'out', 'x', 'in');
+      g.AddLink('x', 'out', 'y', 'in');
+      g.AddLink('t', 'out', 'z', 'in');
+      fEcho.FailText := 'boom';
+      r := Run(g, 'f', '');
+      Check(not GraphSucceeded(r));
+      Check(Find(r, 'x').State = gnFailed);
+      Check(PosEx('boom is not accepted', Find(r, 'x').Error) > 0);
+      Check(Find(r, 'y').State = gnSkipped, 'after a failure');
+      Check(Find(r, 'z').State = gnCompleted, 'other branch');
+      CheckEqual(fEcho.Count, 2);
+      // once fixed, only what failed and what follows is executed
+      fEcho.FailText := '';
+      r := Run(g, 'f', '');
+      Check(GraphSucceeded(r));
+      Check(Find(r, 'z').Resumed);
+      Check(not Find(r, 'x').Resumed);
+      CheckEqual(_Safe(Find(r, 'y').Output)^.U['text'], '{"text":"boom"}');
+      CheckEqual(fEcho.Count, 4);
+      // a template without value fails its node, not the graph
+      g.Nodes[1].Params := _JsonFast('{"text":"{{in.nothing}}"}');
+      r := Run(g, 'f', '');
+      Check(Find(r, 'x').State = gnFailed);
+      Check(PosEx('in.nothing', Find(r, 'x').Error) > 0);
+      Check(Find(r, 'y').State = gnSkipped);
+      // a cancelled run starts nothing
+      cancel := TCancelToken.Create;
+      cancel.Cancel;
+      r := Run(g, 'cancelled', '', cancel);
+      Check(Find(r, 't').State = gnSkipped);
+      CheckEqual(Find(r, 't').Error, 'cancelled');
+      Check(Find(r, 'x').State = gnSkipped);
+      // an invalid graph is refused
+      g.AddLink('y', 'out', 't', 'nope');
+      try
+        Run(g, 'invalid', '');
+        Check(false, 'invalid');
+      except
+        on E: EGraph do
+          Check(PosEx('has no input [nope]', StringToUtf8(E.Message)) > 0);
+      end;
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Requests;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  o: PDocVariantData;
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual',
+        '{"payload":"{\"host\":\"example.test\",\"id\":7}"}');
+      g.AddNode('h', 'http.request', '{"method":"post",' +
+        '"url":"https://{{in.host}}/items/{{in.id}}",' +
+        '"headers":"X-Trace: 1","body":"{\"id\":{{in.id}}}"}');
+      g.AddNode('e', 'test.echo', '{"text":"{{in.body.items.1.name}}"}');
+      g.AddLink('t', 'out', 'h', 'in');
+      g.AddLink('h', 'out', 'e', 'in');
+      r := Run(g, 'h', '');
+      Check(GraphSucceeded(r));
+      CheckEqual(length(fHttp.Calls), 1);
+      CheckEqual(fHttp.Calls[0].Method, 'POST');
+      CheckEqual(fHttp.Calls[0].Url, 'https://example.test/items/7');
+      CheckEqual(fHttp.Calls[0].Headers, 'X-Trace: 1');
+      CheckEqual(fHttp.Calls[0].Body, '{"id":7}');
+      o := _Safe(Find(r, 'h').Output);
+      CheckEqual(o^.I['status'], 200);
+      Check(_Safe(o^.Value['body'])^.B['ok'], 'parsed body');
+      CheckEqual(_Safe(Find(r, 'e').Output)^.U['text'], 'second');
+      r := Run(g, 'h', '');
+      CheckEqual(length(fHttp.Calls), 1, 'resumed');
+      // an error status fails the node, unless asked otherwise
+      fHttp.Status := 503;
+      fHttp.Body := 'try later';
+      r := Run(g, 'h503', '');
+      Check(Find(r, 'h').State = gnFailed);
+      Check(PosEx('returned 503: try later', Find(r, 'h').Error) > 0);
+      Check(Find(r, 'e').State = gnSkipped);
+      g.Nodes[1].Params := _JsonFast(
+        '{"url":"http://example.test","failOnError":"false"}');
+      g.Nodes[2].Params := _JsonFast('{"text":"{{in.status}} {{in.body}}"}');
+      r := Run(g, 'h503', '');
+      Check(GraphSucceeded(r));
+      CheckEqual(fHttp.Calls[high(fHttp.Calls)].Method, 'GET');
+      CheckEqual(_Safe(Find(r, 'e').Output)^.U['text'], '503 try later');
+      // only web addresses
+      g.Nodes[1].Params := _JsonFast('{"url":"file:///etc/passwd"}');
+      r := Run(g, 'hfile', '');
+      Check(Find(r, 'h').State = gnFailed);
+      Check(PosEx('is not an http or https URL', Find(r, 'h').Error) > 0);
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+function TTestGraph.OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
+begin
+  if Ctxt.Url = '/missing' then
+  begin
+    result := 404;
+    exit;
+  end;
+  Ctxt.OutContent := FormatUtf8('{"method":"%","url":"%","body":%,"trace":"%"}',
+    [Ctxt.Method, Ctxt.Url, QuotedStrJson(Ctxt.InContent),
+     TrimU(RawUtf8(FindNameValue(pointer(Ctxt.InHeaders), 'X-TRACE: ')))]);
+  Ctxt.OutContentType := 'application/json';
+  result := 200;
+end;
+
+procedure TTestGraph.Network;
+var
+  server: THttpServer;
+  http: IHttpPort;
+  call: THttpCall;
+  reply: THttpReply;
+  d: PDocVariantData;
+  v: variant;
+begin
+  server := THttpServer.Create('127.0.0.1:18917', nil, nil, 'test', 2);
+  try
+    server.OnRequest := OnServer;
+    server.WaitStarted;
+    http := THttpPort.Create(5000);
+    call.Method := 'POST';
+    call.Url := 'http://127.0.0.1:18917/items?x=1';
+    call.Headers := 'X-Trace: abc'#10'Content-Type: text/plain';
+    call.Body := 'hello';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 200);
+    v := _JsonFast(reply.Body);
+    d := _Safe(v);
+    CheckEqual(d^.U['method'], 'POST');
+    CheckEqual(d^.U['url'], '/items?x=1');
+    CheckEqual(d^.U['body'], 'hello');
+    CheckEqual(d^.U['trace'], 'abc');
+    Check(PosEx('application/json', reply.Headers) > 0, reply.Headers);
+    call.Method := 'GET';
+    call.Url := 'http://127.0.0.1:18917/missing';
+    call.Headers := '';
+    call.Body := '';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 404);
+  finally
+    server.Free;
+  end;
+  // nobody listens there
+  call.Url := 'http://127.0.0.1:18918/';
+  try
+    http.Call(call, reply);
+    Check(false, 'refused');
+  except
+    on E: Exception do
+      Check(not E.InheritsFrom(EGraph));
+  end;
+end;
+
+procedure TTestGraph.Agents;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  registry: TNodeRegistry;
+  graphs: TGraphRunner;
+  g: TGraphDef;
+  f: TFlow;
+  r: TGraphNodeResultDynArray;
+  s: TOrmAgentSession;
+  input: variant;
+begin
+  fDb := THarnessDatabase.Create('');
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  runner.Prices.Add('*', 1, 10);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  registry := TNodeRegistry.Create;
+  RegisterBaseNodes(registry, nil, stage);
+  Check(registry.Find('agent') <> nil);
+  Check(registry.Find('http.request') = nil, 'no port, no kind');
+  graphs := TGraphRunner.Create(registry);
+  g := TGraphDef.Create;
+  f := TFlow.Create(fDb.Flows, 'agents');
+  try
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"topic\":\"rain\"}"}');
+    g.AddNode('writer', 'agent', '{"model":"m","system":"You write.",' +
+      '"prompt":"Write about {{in.topic}}."}');
+    g.AddNode('editor', 'agent', '{"model":"m",' +
+      '"prompt":"Shorten: {{in.answer}}"}');
+    g.AddLink('t', 'out', 'writer', 'in');
+    g.AddLink('writer', 'out', 'editor', 'in');
+    g.AddLink('writer', 'out', 'editor', 'files');
+    script.Call('write_file', '{"path":"draft.txt","content":"It rains."}');
+    script.Say('A long text about rain');
+    script.Call('read_file', '{"path":"draft.txt"}');
+    script.Say('Rain');
+    r := graphs.Execute(g, f, input);
+    Check(GraphSucceeded(r));
+    CheckEqual(script.Count, 4);
+    CheckEqual(script.LastContent(0), 'Write about rain.');
+    CheckEqual(script.LastContent(2), 'Shorten: A long text about rain');
+    CheckEqual(_Safe(r[1].Output)^.U['answer'], 'A long text about rain');
+    CheckEqual(_Safe(r[2].Output)^.U['answer'], 'Rain');
+    Check(_Safe(r[1].Output)^.U['tree'] <> '', 'files are stored');
+    CheckEqual(_Safe(r[2].Output)^.U['tree'], _Safe(r[1].Output)^.U['tree'],
+      'the editor read the files of the writer, and changed nothing');
+    Check(r[1].Usd > 0, 'cost');
+    Check(r[1].Priced);
+    CheckSame(f.SpentUsd, r[1].Usd + r[2].Usd);
+    s := fDb.Sessions.Load(_Safe(r[2].Output)^.I['session']);
+    try
+      Check(s <> nil);
+      CheckEqual(s.Agent, 'editor', 'the node identifier');
+    finally
+      s.Free;
+    end;
+    r := graphs.Execute(g, f, input);
+    CheckEqual(script.Count, 4, 'resumed');
+    Check(r[2].Resumed);
+    // an agent without model fails
+    g.Nodes[2].Params := _JsonFast('{"prompt":"x"}');
+    r := graphs.Execute(g, f, input);
+    Check(r[2].State = gnFailed);
+    Check(PosEx('has no model', r[2].Error) > 0);
+  finally
+    f.Free;
+    g.Free;
+    graphs.Free;
+    registry.Free;
+    stage.Free;
+    runner.Free;
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Storage;
+var
+  json: RawUtf8;
+  run: TOrmGraphRun;
+  runs: TOrmGraphRunObjArray;
+  id: TID;
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    Check(not fDb.Graphs.LoadGraph('one', json));
+    fDb.Graphs.SaveGraph('one', '{"nodes":[]}');
+    fDb.Graphs.SaveGraph('two', '{}');
+    fDb.Graphs.SaveGraph('one', '{"nodes":[1]}');
+    Check(fDb.Graphs.LoadGraph('one', json));
+    CheckEqual(json, '{"nodes":[1]}');
+    CheckEqual(RawUtf8ArrayToCsv(fDb.Graphs.GraphNames), 'one,two');
+    Check(fDb.Graphs.DeleteGraph('two'));
+    Check(not fDb.Graphs.DeleteGraph('two'));
+    CheckEqual(RawUtf8ArrayToCsv(fDb.Graphs.GraphNames), 'one');
+    run := TOrmGraphRun.Create;
+    try
+      run.Graph := 'one';
+      run.State := grRunning;
+      run.Input := _JsonFast('{"a":1}');
+      fDb.Graphs.SaveRun(run);
+      id := run.IDValue;
+      Check(id <> 0);
+      run.ClearProperties;
+      run.Graph := 'other';
+      run.State := grCompleted;
+      fDb.Graphs.SaveRun(run);
+    finally
+      run.Free;
+    end;
+    fDb.Graphs.CloseRuns;
+    run := TOrmGraphRun.Create;
+    try
+      Check(fDb.Graphs.LoadRun(id, run));
+      Check(run.State = grStopped, 'left running by a previous process');
+      CheckEqual(run.Error, 'interrupted');
+      CheckEqual(_Safe(run.Input)^.I['a'], 1);
+      Check(not fDb.Graphs.LoadRun(999, run));
+    finally
+      run.Free;
+    end;
+    runs := fDb.Graphs.Runs('', 10);
+    CheckEqual(length(runs), 2);
+    CheckEqual(runs[0].Graph, 'other', 'most recent first');
+    ObjArrayClear(runs);
+    runs := fDb.Graphs.Runs('one', 10);
+    CheckEqual(length(runs), 1);
+    ObjArrayClear(runs);
+  finally
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Service;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  catalog, events, run, runs, loaded, input: variant;
+  errors: TRawUtf8DynArray;
+  id, other: Int64;
+  i, seq: PtrInt;
+  e: PDocVariantData;
+  kinds, states: RawUtf8;
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  impl.OnWake := Wake;
+  g := Diamond;
+  try
+    // what an editor needs to fill its palette
+    catalog := svc.Catalog;
+    CheckEqual(_Safe(catalog)^.Count, 4);
+    kinds := '';
+    for i := 0 to _Safe(catalog)^.Count - 1 do
+      kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
+    CheckEqual(kinds, 'trigger.manual http.request condition test.echo ');
+    e := _Safe(_Safe(catalog)^.Values[2]);
+    CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
+    CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');
+    // a draft can be stored, even if it can not be executed yet
+    g.AddNode('x', 'unknown.kind');
+    errors := svc.Validate(g.ToVariant);
+    CheckEqual(length(errors), 1);
+    svc.Save('draft', g.ToVariant);
+    try
+      svc.Start('draft', input, 0);
+      Check(false, 'invalid');
+    except
+      on E: EGraph do
+        Check(PosEx('unknown kind', StringToUtf8(E.Message)) > 0);
+    end;
+    try
+      svc.Start('nothing', input, 0);
+      Check(false, 'unknown');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      svc.Save('a/b', g.ToVariant);
+      Check(false, 'slash');
+    except
+      on EGraph do
+        ;
+    end;
+    SetLength(g.Nodes, 5);
+    CheckEqual(length(svc.Validate(g.ToVariant)), 0);
+    svc.Save('diamond', g.ToVariant);
+    CheckEqual(RawUtf8ArrayToCsv(svc.Names), 'diamond,draft');
+    Check(svc.Remove('draft'));
+    loaded := svc.Load('diamond');
+    CheckEqual(_Safe(_Safe(loaded)^.Value['nodes'])^.Count, 5);
+    Check(VarIsNull(svc.Load('draft')));
+    // a run, followed by its events
+    id := svc.Start('diamond', _JsonFast('{"go":"yes"}'), 0);
+    Check(id <> 0);
+    Check(impl.WaitFor(id, 10000));
+    events := svc.Events(id, 0);
+    Check(_Safe(events)^.Count >= 6);
+    states := '';
+    seq := 0;
+    for i := 0 to _Safe(events)^.Count - 1 do
+    begin
+      e := _Safe(_Safe(events)^.Values[i]);
+      inc(seq);
+      CheckEqual(e^.I['seq'], seq);
+      if e^.U['kind'] = 'state' then
+        states := states + e^.U['state'] + ' '
+      else if (e^.U['kind'] = 'node') and
+              (e^.U['id'] = 'm') and
+              (e^.U['state'] = 'completed') then
+        CheckEqual(_Safe(e^.Value['output'])^.U['text'], '{"text":"A yes"}');
+    end;
+    CheckEqual(states, 'running completed ');
+    CheckEqual(_Safe(svc.Events(id, seq))^.Count, 0, 'nothing new');
+    CheckEqual(_Safe(svc.Events(id, seq - 1))^.Count, 1);
+    Check(fWoken >= seq);
+    CheckEqual(fEcho.Count, 2);
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(run)^.U['graph'], 'diamond');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 4, 'b never started');
+    CheckEqual(_Safe(_Safe(run)^.Value['input'])^.U['go'], 'yes');
+    Check(VarIsNull(svc.Run(999)));
+    // the same run again: nothing is executed
+    other := svc.Start('', input, id);
+    CheckEqual(other, id);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(fEcho.Count, 2);
+    events := svc.Events(id, 0);
+    e := _Safe(_Safe(events)^.Values[1]);
+    Check(e^.B['resumed'], 'events of the last execution');
+    // a new run is another journal
+    other := svc.Start('diamond', _JsonFast('{"go":"no"}'), 0);
+    Check(other <> id);
+    Check(impl.WaitFor(other, 10000));
+    CheckEqual(fEcho.Count, 4);
+    runs := svc.Runs('diamond', 10);
+    CheckEqual(_Safe(runs)^.Count, 2);
+    CheckEqual(_Safe(_Safe(runs)^.Values[0])^.I['id'], other);
+    // a failed run says which node failed
+    fEcho.FailText := 'B';
+    other := svc.Start('diamond', _JsonFast('{"go":"no"}'), 0);
+    Check(impl.WaitFor(other, 10000));
+    run := svc.Run(other);
+    CheckEqual(_Safe(run)^.U['state'], 'failed');
+    Check(PosEx('b: B is not accepted', _Safe(run)^.U['error']) > 0);
+    fEcho.FailText := '';
+    // a stopped run can be started again
+    fEcho.DelayMs := 400;
+    id := svc.Start('diamond', _JsonFast('{"go":"stop"}'), 0);
+    SleepHiRes(100);
+    try
+      svc.Start('', input, id);
+      Check(false, 'still running');
+    except
+      on EGraph do
+        ;
+    end;
+    svc.Stop(id);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'stopped');
+    fEcho.DelayMs := 0;
+    svc.Start('', input, id);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(_Safe(run)^.Value['input'])^.U['go'], 'stop',
+      'the input of the run is kept');
+  finally
+    g.Free;
+    svc := nil;
+    Close;
+  end;
+end;
+
+end.

@@ -1,0 +1,966 @@
+/// graphs of nodes drawn by a user, and the contract of a node
+// - part of the harness2-pascal project
+unit harness.dom.graph;
+
+{
+  *****************************************************************************
+
+    - TGraphDef: nodes, and links between their ports, as stored in JSON
+    - INodeKind: what a kind of node declares and executes - a connector is
+      one implementation, registered into a TNodeRegistry
+    - ValidateGraph, and the templates of the node parameters
+    - TOrmGraph / TOrmGraphRun and their IGraphRepository port
+    - IHttpPort: outgoing HTTP requests
+
+    A node receives one JSON value per input port, and produces one JSON
+    value, sent to all its output ports, or only to its Route port.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  variants,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.data,
+  mormot.core.json,
+  mormot.core.variants,
+  mormot.orm.base,
+  mormot.orm.core,
+  harness.dom.agent;
+
+type
+  /// exception raised on invalid graph or node parameter
+  EGraph = class(ESynException);
+
+  /// how a parameter is edited
+  TNodeFieldKind = (
+    nfText,
+    nfMultiline,
+    nfNumber,
+    nfBoolean,
+    nfChoice);
+
+  /// one input or output of a kind of node
+  TNodePort = record
+    Name: RawUtf8;
+    Caption: RawUtf8;
+    /// free text shown to the user, e.g. 'json' or 'files'
+    DataType: RawUtf8;
+  end;
+  TNodePortDynArray = array of TNodePort;
+
+  /// one parameter of a kind of node
+  TNodeField = record
+    Name: RawUtf8;
+    Caption: RawUtf8;
+    Kind: TNodeFieldKind;
+    /// used when the node does not set this parameter
+    Default: RawUtf8;
+    /// for nfChoice
+    Choices: TRawUtf8DynArray;
+  end;
+  TNodeFieldDynArray = array of TNodeField;
+
+  /// what a kind of node declares, e.g. to fill the palette of an editor
+  TNodeKindInfo = record
+    /// stable identifier stored in the graphs, e.g. 'http.request'
+    Id: RawUtf8;
+    Title: RawUtf8;
+    Description: RawUtf8;
+    Category: RawUtf8;
+    /// symbolic icon name, and accent color name
+    Icon: RawUtf8;
+    Accent: RawUtf8;
+    Inputs: TNodePortDynArray;
+    Outputs: TNodePortDynArray;
+    Fields: TNodeFieldDynArray;
+  end;
+  TNodeKindInfoDynArray = array of TNodeKindInfo;
+
+  /// what a node receives, and should fill
+  // - a node fails if its Execute raises an exception
+  TNodeRun = class
+  public
+    /// identifier of the node in its graph
+    NodeId: RawUtf8;
+    /// object with one value per parameter, templates being replaced
+    Params: variant;
+    /// object with one value per input port which received something
+    Inputs: variant;
+    /// what was given when the graph was started
+    RunInput: variant;
+    /// may be nil
+    Cancel: ICancelToken;
+    /// 1 for the first try
+    Attempt: integer;
+    /// why the previous attempt failed
+    PreviousError: RawUtf8;
+    /// the execution engine context, for the nodes which need it
+    Host: TObject;
+    /// the produced value
+    Output: variant;
+    /// name of the only output port to follow - '' for all of them
+    Route: RawUtf8;
+    /// cost of this execution - kept even if the node failed
+    Usd: double;
+    /// to be set to false if Usd is not the whole cost
+    Priced: boolean;
+    /// optional TOrmAgentSession identifier
+    Session: TID;
+    /// a parameter as text
+    function Param(const aName: RawUtf8): RawUtf8;
+    function ParamInt(const aName: RawUtf8; aDefault: Int64 = 0): Int64;
+    function ParamBool(const aName: RawUtf8): boolean;
+    /// the value of an input port - returns false if it received nothing
+    function Input(const aPort: RawUtf8; out aValue: variant): boolean;
+  end;
+
+  /// a kind of node: a trigger, an agent, a connector...
+  // - Execute may be called from several threads at once
+  INodeKind = interface
+    ['{7B5C0A11-2F64-4E7B-9C1D-0E5A6B7C8D91}']
+    function Info: TNodeKindInfo;
+    procedure Execute(aRun: TNodeRun);
+  end;
+
+  /// base class of the kinds of nodes
+  TNodeKind = class(TInterfacedObject, INodeKind)
+  protected
+    fInfo: TNodeKindInfo;
+    procedure AddInput(const aName, aCaption: RawUtf8;
+      const aDataType: RawUtf8 = 'json');
+    procedure AddOutput(const aName, aCaption: RawUtf8;
+      const aDataType: RawUtf8 = 'json');
+    procedure AddField(const aName, aCaption: RawUtf8;
+      aKind: TNodeFieldKind = nfText; const aDefault: RawUtf8 = '';
+      const aChoices: RawUtf8 = '');
+  public
+    constructor Create(const aId, aTitle, aDescription, aCategory, aIcon,
+      aAccent: RawUtf8); reintroduce;
+    // INodeKind methods
+    function Info: TNodeKindInfo;
+    procedure Execute(aRun: TNodeRun); virtual; abstract;
+  end;
+
+  /// the known kinds of nodes
+  // - to be filled before use, then is thread-safe
+  TNodeRegistry = class(TSynPersistent)
+  protected
+    fKinds: array of INodeKind;
+    fIds: TRawUtf8DynArray;
+  public
+    /// raise EGraph if this identifier is already known
+    procedure Register(const aKind: INodeKind);
+    /// returns nil if unknown
+    function Find(const aId: RawUtf8): INodeKind;
+    function Catalog: TNodeKindInfoDynArray;
+  end;
+
+  /// one node of a graph
+  TGraphNode = record
+    /// unique in the graph: letters, digits, '_' and '-'
+    Id: RawUtf8;
+    /// a TNodeKindInfo.Id
+    Kind: RawUtf8;
+    Title: RawUtf8;
+    /// object with the parameters which are not at their default value
+    Params: variant;
+    /// where an editor draws it: never read by the execution
+    Layout: variant;
+  end;
+  TGraphNodeDynArray = array of TGraphNode;
+
+  /// from an output port to an input port
+  TGraphLink = record
+    Source: RawUtf8;
+    SourcePort: RawUtf8;
+    Target: RawUtf8;
+    TargetPort: RawUtf8;
+  end;
+  TGraphLinkDynArray = array of TGraphLink;
+
+  /// a graph, as drawn
+  TGraphDef = class(TSynPersistent)
+  public
+    Nodes: TGraphNodeDynArray;
+    Links: TGraphLinkDynArray;
+    /// raise EGraph if this is not the JSON of a graph
+    // - only the structure is checked: see ValidateGraph()
+    procedure FromJson(const aJson: RawUtf8);
+    procedure FromVariant(const aValue: variant);
+    function ToVariant: variant;
+    function ToJson: RawUtf8;
+    /// returns -1 if unknown
+    function IndexOf(const aId: RawUtf8): PtrInt;
+    function AddNode(const aId, aKind: RawUtf8;
+      const aParams: RawUtf8 = ''): PtrInt;
+    procedure AddLink(const aSource, aSourcePort, aTarget, aTargetPort: RawUtf8);
+  end;
+
+  TGraphRunState = (
+    grRunning,
+    grCompleted,
+    grFailed,
+    grStopped);
+
+  /// a stored graph
+  TOrmGraph = class(TOrm)
+  protected
+    fName: RawUtf8;
+    fDefinition: RawUtf8;
+    fUpdatedAt: TUnixMSTime;
+  published
+    property Name: RawUtf8 index 250
+      read fName write fName stored AS_UNIQUE;
+    /// TGraphDef.ToJson
+    property Definition: RawUtf8
+      read fDefinition write fDefinition;
+    property UpdatedAt: TUnixMSTime
+      read fUpdatedAt write fUpdatedAt;
+  end;
+
+  /// one execution of a graph
+  TOrmGraphRun = class(TOrm)
+  protected
+    fGraph: RawUtf8;
+    fFlow: TID;
+    fState: TGraphRunState;
+    fInput: variant;
+    fError: RawUtf8;
+    fUsd: double;
+    fStartedAt, fEndedAt: TUnixMSTime;
+  published
+    /// the TOrmGraph.Name
+    property Graph: RawUtf8 index 250
+      read fGraph write fGraph;
+    /// the TOrmFlow which is its journal
+    property Flow: TID
+      read fFlow write fFlow;
+    property State: TGraphRunState
+      read fState write fState;
+    property Input: variant
+      read fInput write fInput;
+    property Error: RawUtf8
+      read fError write fError;
+    property Usd: double
+      read fUsd write fUsd;
+    property StartedAt: TUnixMSTime
+      read fStartedAt write fStartedAt;
+    property EndedAt: TUnixMSTime
+      read fEndedAt write fEndedAt;
+  end;
+  TOrmGraphRunObjArray = array of TOrmGraphRun;
+
+  /// persistence of the graphs and of their executions
+  // - every method is thread-safe
+  IGraphRepository = interface
+    ['{2C9F4D60-8A13-4B0E-A6D2-91E3B7F5C0A4}']
+    procedure SaveGraph(const aName, aDefinition: RawUtf8);
+    function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
+    function DeleteGraph(const aName: RawUtf8): boolean;
+    function GraphNames: TRawUtf8DynArray;
+    /// add a new run, or update an existing one
+    procedure SaveRun(aRun: TOrmGraphRun);
+    function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
+    /// most recent first, to be freed by ObjArrayClear()
+    function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
+    /// any grRunning run was interrupted by the end of its process
+    procedure CloseRuns;
+  end;
+
+  /// an outgoing HTTP request
+  THttpCall = record
+    Method: RawUtf8;
+    Url: RawUtf8;
+    /// one 'Name: value' per line
+    Headers: RawUtf8;
+    Body: RawUtf8;
+  end;
+
+  THttpReply = record
+    Status: integer;
+    Headers: RawUtf8;
+    Body: RawUtf8;
+  end;
+
+  /// port to the network
+  // - raise an exception if the server could not be reached
+  IHttpPort = interface
+    ['{E41B6D2A-5C77-4F09-8B3E-6A0D9C1F2E58}']
+    procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+/// what is wrong in a graph - returns nil if it can be executed
+function ValidateGraph(aGraph: TGraphDef;
+  aRegistry: TNodeRegistry): TRawUtf8DynArray;
+
+/// indexes of the nodes so that each one is after the nodes it depends on
+// - returns false if there is a loop
+function GraphOrder(aGraph: TGraphDef; out aOrder: TIntegerDynArray): boolean;
+
+/// replace each {{path}} of a text by its value in aScope
+// - a path is made of names and array indexes separated by dots
+// - a text value is used as such, any other value as JSON
+// - raise EGraph if a path has no value
+function ExpandTemplate(const aText: RawUtf8; const aScope: variant): RawUtf8;
+
+/// the paths of the {{path}} of a text
+function TemplatePaths(const aText: RawUtf8): TRawUtf8DynArray;
+
+/// a value as text: a string as such, anything else as JSON
+function ValueText(const aValue: variant): RawUtf8;
+
+/// retrieve a value from its path - returns false if there is none
+function ValueByPath(const aScope: variant; const aPath: RawUtf8;
+  out aValue: variant): boolean;
+
+/// retrieve a member of an object - returns false if there is none
+function DocGet(const aDoc: variant; const aName: RawUtf8;
+  out aValue: variant): boolean;
+
+function ToVariant(const aInfo: TNodeKindInfo): variant; overload;
+function ToVariant(const aCatalog: TNodeKindInfoDynArray): variant; overload;
+
+function ToText(aKind: TNodeFieldKind): RawUtf8; overload;
+function ToText(aState: TGraphRunState): RawUtf8; overload;
+
+
+implementation
+
+const
+  FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
+    'text', 'multiline', 'number', 'boolean', 'choice');
+  RUN_TXT: array[TGraphRunState] of RawUtf8 = (
+    'running', 'completed', 'failed', 'stopped');
+
+function ToText(aKind: TNodeFieldKind): RawUtf8;
+begin
+  result := FIELD_TXT[aKind];
+end;
+
+function ToText(aState: TGraphRunState): RawUtf8;
+begin
+  result := RUN_TXT[aState];
+end;
+
+function DocGet(const aDoc: variant; const aName: RawUtf8;
+  out aValue: variant): boolean;
+var
+  d: PDocVariantData;
+  i: PtrInt;
+begin
+  result := false;
+  if not _SafeObject(aDoc, d) then
+    exit;
+  i := d^.GetValueIndex(aName);
+  if i < 0 then
+    exit;
+  aValue := d^.Values[i];
+  result := true;
+end;
+
+function ValueText(const aValue: variant): RawUtf8;
+begin
+  if VarIsEmptyOrNull(aValue) then
+    result := ''
+  else if VarIsStr(aValue) then
+    VariantToUtf8(aValue, result)
+  else
+    result := VariantSaveJson(aValue);
+end;
+
+function ValueByPath(const aScope: variant; const aPath: RawUtf8;
+  out aValue: variant): boolean;
+var
+  p: PUtf8Char;
+  name: RawUtf8;
+  d: PDocVariantData;
+  cur: variant;
+  i: PtrInt;
+  err: integer;
+begin
+  result := false;
+  cur := aScope;
+  p := pointer(aPath);
+  if p = nil then
+    exit;
+  repeat
+    GetNextItem(p, '.', name);
+    if not _SafeObject(cur, d) and
+       not _SafeArray(cur, d) then
+      exit;
+    if d^.IsObject then
+      i := d^.GetValueIndex(name)
+    else
+    begin
+      i := GetInteger(pointer(name), err);
+      if (err <> 0) or
+         (i < 0) or
+         (i >= d^.Count) or
+         (name = '') then
+        i := -1;
+    end;
+    if i < 0 then
+      exit;
+    cur := d^.Values[i];
+  until p = nil;
+  aValue := cur;
+  result := true;
+end;
+
+/// returns false at the end of the text
+function NextTemplate(var aPos: PtrInt; const aText: RawUtf8;
+  out aStart, aStop: PtrInt; out aPath: RawUtf8): boolean;
+begin
+  result := false;
+  aStart := PosEx('{{', aText, aPos);
+  if aStart = 0 then
+    exit;
+  aStop := PosEx('}}', aText, aStart + 2);
+  if aStop = 0 then
+    exit;
+  aPath := TrimU(copy(aText, aStart + 2, aStop - aStart - 2));
+  aPos := aStop + 2;
+  result := true;
+end;
+
+function TemplatePaths(const aText: RawUtf8): TRawUtf8DynArray;
+var
+  pos, start, stop: PtrInt;
+  path: RawUtf8;
+begin
+  result := nil;
+  pos := 1;
+  while NextTemplate(pos, aText, start, stop, path) do
+    AddRawUtf8(result, path);
+end;
+
+function ExpandTemplate(const aText: RawUtf8; const aScope: variant): RawUtf8;
+var
+  pos, start, stop, done: PtrInt;
+  path: RawUtf8;
+  value: variant;
+begin
+  result := '';
+  pos := 1;
+  done := 1;
+  while NextTemplate(pos, aText, start, stop, path) do
+  begin
+    if not ValueByPath(aScope, path, value) then
+      EGraph.RaiseUtf8('{{%}} has no value', [path]);
+    result := result + copy(aText, done, start - done) + ValueText(value);
+    done := pos;
+  end;
+  if done = 1 then
+    result := aText
+  else
+    result := result + copy(aText, done, maxInt);
+end;
+
+
+{ TNodeRun }
+
+function TNodeRun.Param(const aName: RawUtf8): RawUtf8;
+var
+  v: variant;
+begin
+  if DocGet(Params, aName, v) then
+    result := ValueText(v)
+  else
+    result := '';
+end;
+
+function TNodeRun.ParamInt(const aName: RawUtf8; aDefault: Int64): Int64;
+var
+  txt: RawUtf8;
+  err: integer;
+begin
+  txt := TrimU(Param(aName));
+  result := GetInt64(pointer(txt), err);
+  if (txt = '') or
+     (err <> 0) then
+    result := aDefault;
+end;
+
+function TNodeRun.ParamBool(const aName: RawUtf8): boolean;
+var
+  txt: RawUtf8;
+begin
+  txt := TrimU(Param(aName));
+  result := (txt = '1') or
+            IdemPropNameU(txt, 'true') or
+            IdemPropNameU(txt, 'yes');
+end;
+
+function TNodeRun.Input(const aPort: RawUtf8; out aValue: variant): boolean;
+begin
+  result := DocGet(Inputs, aPort, aValue);
+end;
+
+
+{ TNodeKind }
+
+constructor TNodeKind.Create(const aId, aTitle, aDescription, aCategory, aIcon,
+  aAccent: RawUtf8);
+begin
+  inherited Create;
+  fInfo.Id := aId;
+  fInfo.Title := aTitle;
+  fInfo.Description := aDescription;
+  fInfo.Category := aCategory;
+  fInfo.Icon := aIcon;
+  fInfo.Accent := aAccent;
+end;
+
+procedure TNodeKind.AddInput(const aName, aCaption, aDataType: RawUtf8);
+var
+  n: PtrInt;
+begin
+  n := length(fInfo.Inputs);
+  SetLength(fInfo.Inputs, n + 1);
+  fInfo.Inputs[n].Name := aName;
+  fInfo.Inputs[n].Caption := aCaption;
+  fInfo.Inputs[n].DataType := aDataType;
+end;
+
+procedure TNodeKind.AddOutput(const aName, aCaption, aDataType: RawUtf8);
+var
+  n: PtrInt;
+begin
+  n := length(fInfo.Outputs);
+  SetLength(fInfo.Outputs, n + 1);
+  fInfo.Outputs[n].Name := aName;
+  fInfo.Outputs[n].Caption := aCaption;
+  fInfo.Outputs[n].DataType := aDataType;
+end;
+
+procedure TNodeKind.AddField(const aName, aCaption: RawUtf8;
+  aKind: TNodeFieldKind; const aDefault, aChoices: RawUtf8);
+var
+  n: PtrInt;
+begin
+  n := length(fInfo.Fields);
+  SetLength(fInfo.Fields, n + 1);
+  fInfo.Fields[n].Name := aName;
+  fInfo.Fields[n].Caption := aCaption;
+  fInfo.Fields[n].Kind := aKind;
+  fInfo.Fields[n].Default := aDefault;
+  CsvToRawUtf8DynArray(pointer(aChoices), fInfo.Fields[n].Choices);
+end;
+
+function TNodeKind.Info: TNodeKindInfo;
+begin
+  result := fInfo;
+end;
+
+
+{ TNodeRegistry }
+
+procedure TNodeRegistry.Register(const aKind: INodeKind);
+var
+  id: RawUtf8;
+  n: PtrInt;
+begin
+  id := aKind.Info.Id;
+  if (id = '') or
+     (FindRawUtf8(fIds, id) >= 0) then
+    EGraph.RaiseUtf8('%.Register: [%] is empty or already known', [self, id]);
+  AddRawUtf8(fIds, id);
+  n := length(fKinds);
+  SetLength(fKinds, n + 1);
+  fKinds[n] := aKind;
+end;
+
+function TNodeRegistry.Find(const aId: RawUtf8): INodeKind;
+var
+  i: PtrInt;
+begin
+  i := FindRawUtf8(fIds, aId);
+  if i < 0 then
+    result := nil
+  else
+    result := fKinds[i];
+end;
+
+function TNodeRegistry.Catalog: TNodeKindInfoDynArray;
+var
+  i: PtrInt;
+begin
+  result := nil;
+  SetLength(result, length(fKinds));
+  for i := 0 to high(fKinds) do
+    result[i] := fKinds[i].Info;
+end;
+
+function PortsToVariant(const aPorts: TNodePortDynArray): variant;
+var
+  i: PtrInt;
+begin
+  TDocVariantData(result).InitFast(length(aPorts), dvArray);
+  for i := 0 to high(aPorts) do
+    TDocVariantData(result).AddItem(_ObjFast([
+      'name', aPorts[i].Name,
+      'caption', aPorts[i].Caption,
+      'type', aPorts[i].DataType]));
+end;
+
+function ToVariant(const aInfo: TNodeKindInfo): variant;
+var
+  fields, choices: variant;
+  i, j: PtrInt;
+begin
+  TDocVariantData(fields).InitFast(length(aInfo.Fields), dvArray);
+  for i := 0 to high(aInfo.Fields) do
+  begin
+    TDocVariantData(choices).InitFast(dvArray);
+    for j := 0 to high(aInfo.Fields[i].Choices) do
+      TDocVariantData(choices).AddItemText(aInfo.Fields[i].Choices[j]);
+    TDocVariantData(fields).AddItem(_ObjFast([
+      'name', aInfo.Fields[i].Name,
+      'caption', aInfo.Fields[i].Caption,
+      'kind', FIELD_TXT[aInfo.Fields[i].Kind],
+      'default', aInfo.Fields[i].Default,
+      'choices', choices]));
+    VarClear(choices);
+  end;
+  result := _ObjFast([
+    'id', aInfo.Id,
+    'title', aInfo.Title,
+    'description', aInfo.Description,
+    'category', aInfo.Category,
+    'icon', aInfo.Icon,
+    'accent', aInfo.Accent,
+    'inputs', PortsToVariant(aInfo.Inputs),
+    'outputs', PortsToVariant(aInfo.Outputs),
+    'fields', fields]);
+end;
+
+function ToVariant(const aCatalog: TNodeKindInfoDynArray): variant;
+var
+  i: PtrInt;
+begin
+  TDocVariantData(result).InitFast(length(aCatalog), dvArray);
+  for i := 0 to high(aCatalog) do
+    TDocVariantData(result).AddItem(ToVariant(aCatalog[i]));
+end;
+
+
+{ TGraphDef }
+
+procedure TGraphDef.FromJson(const aJson: RawUtf8);
+var
+  v: variant;
+begin
+  v := _JsonFast(aJson);
+  if not _Safe(v)^.IsObject then
+    EGraph.RaiseU('A graph should be a JSON object');
+  FromVariant(v);
+end;
+
+procedure TGraphDef.FromVariant(const aValue: variant);
+var
+  doc, list, item: PDocVariantData;
+  i: PtrInt;
+begin
+  Nodes := nil;
+  Links := nil;
+  if not _SafeObject(aValue, doc) then
+    EGraph.RaiseU('A graph should be a JSON object');
+  if doc^.GetAsArray('nodes', list) then
+  begin
+    SetLength(Nodes, list^.Count);
+    for i := 0 to list^.Count - 1 do
+    begin
+      if not _SafeObject(list^.Values[i], item) then
+        EGraph.RaiseUtf8('Node % should be a JSON object', [i + 1]);
+      Nodes[i].Id := item^.U['id'];
+      Nodes[i].Kind := item^.U['kind'];
+      Nodes[i].Title := item^.U['title'];
+      if not DocGet(list^.Values[i], 'params', Nodes[i].Params) or
+         not _Safe(Nodes[i].Params)^.IsObject then
+        Nodes[i].Params := _ObjFast([]);
+      DocGet(list^.Values[i], 'layout', Nodes[i].Layout);
+    end;
+  end;
+  if doc^.GetAsArray('links', list) then
+  begin
+    SetLength(Links, list^.Count);
+    for i := 0 to list^.Count - 1 do
+    begin
+      if not _SafeObject(list^.Values[i], item) then
+        EGraph.RaiseUtf8('Link % should be a JSON object', [i + 1]);
+      Links[i].Source := item^.U['from'];
+      Links[i].SourcePort := item^.U['fromPort'];
+      Links[i].Target := item^.U['to'];
+      Links[i].TargetPort := item^.U['toPort'];
+    end;
+  end;
+end;
+
+function TGraphDef.ToVariant: variant;
+var
+  n, l, item: variant;
+  i: PtrInt;
+begin
+  TDocVariantData(n).InitFast(length(Nodes), dvArray);
+  for i := 0 to high(Nodes) do
+  begin
+    item := _ObjFast([
+      'id', Nodes[i].Id,
+      'kind', Nodes[i].Kind]);
+    if Nodes[i].Title <> '' then
+      TDocVariantData(item).AddValueFromText('title', Nodes[i].Title);
+    if _Safe(Nodes[i].Params)^.Count > 0 then
+      TDocVariantData(item).AddValue('params', Nodes[i].Params);
+    if not VarIsEmptyOrNull(Nodes[i].Layout) then
+      TDocVariantData(item).AddValue('layout', Nodes[i].Layout);
+    TDocVariantData(n).AddItem(item);
+    VarClear(item);
+  end;
+  TDocVariantData(l).InitFast(length(Links), dvArray);
+  for i := 0 to high(Links) do
+    TDocVariantData(l).AddItem(_ObjFast([
+      'from', Links[i].Source,
+      'fromPort', Links[i].SourcePort,
+      'to', Links[i].Target,
+      'toPort', Links[i].TargetPort]));
+  result := _ObjFast([
+    'nodes', n,
+    'links', l]);
+end;
+
+function TGraphDef.ToJson: RawUtf8;
+begin
+  result := VariantSaveJson(ToVariant);
+end;
+
+function TGraphDef.IndexOf(const aId: RawUtf8): PtrInt;
+begin
+  for result := 0 to high(Nodes) do
+    if Nodes[result].Id = aId then
+      exit;
+  result := -1;
+end;
+
+function TGraphDef.AddNode(const aId, aKind, aParams: RawUtf8): PtrInt;
+begin
+  result := length(Nodes);
+  SetLength(Nodes, result + 1);
+  Nodes[result].Id := aId;
+  Nodes[result].Kind := aKind;
+  if aParams = '' then
+    Nodes[result].Params := _ObjFast([])
+  else
+  begin
+    Nodes[result].Params := _JsonFast(aParams);
+    if not _Safe(Nodes[result].Params)^.IsObject then
+      EGraph.RaiseUtf8('Parameters of [%] should be a JSON object', [aId]);
+  end;
+end;
+
+procedure TGraphDef.AddLink(const aSource, aSourcePort, aTarget,
+  aTargetPort: RawUtf8);
+var
+  n: PtrInt;
+begin
+  n := length(Links);
+  SetLength(Links, n + 1);
+  Links[n].Source := aSource;
+  Links[n].SourcePort := aSourcePort;
+  Links[n].Target := aTarget;
+  Links[n].TargetPort := aTargetPort;
+end;
+
+
+function GraphOrder(aGraph: TGraphDef; out aOrder: TIntegerDynArray): boolean;
+var
+  pending: TIntegerDynArray;
+  i, s, t, n: PtrInt;
+  found: boolean;
+begin
+  aOrder := nil;
+  SetLength(pending, length(aGraph.Nodes));
+  for i := 0 to high(aGraph.Links) do
+  begin
+    t := aGraph.IndexOf(aGraph.Links[i].Target);
+    if (t >= 0) and
+       (aGraph.IndexOf(aGraph.Links[i].Source) >= 0) then
+      inc(pending[t]);
+  end;
+  n := 0;
+  SetLength(aOrder, length(aGraph.Nodes));
+  repeat
+    found := false;
+    for i := 0 to high(pending) do
+      if pending[i] = 0 then
+      begin
+        pending[i] := -1;
+        aOrder[n] := i;
+        inc(n);
+        found := true;
+        for s := 0 to high(aGraph.Links) do
+          if aGraph.Links[s].Source = aGraph.Nodes[i].Id then
+          begin
+            t := aGraph.IndexOf(aGraph.Links[s].Target);
+            if (t >= 0) and
+               (pending[t] > 0) then
+              dec(pending[t]);
+          end;
+      end;
+  until not found;
+  result := n = length(aGraph.Nodes);
+  if not result then
+    aOrder := nil;
+end;
+
+function ValidId(const aId: RawUtf8): boolean;
+var
+  i: PtrInt;
+begin
+  result := false;
+  if aId = '' then
+    exit;
+  for i := 1 to length(aId) do
+    if not (aId[i] in ['a'..'z', 'A'..'Z', '0'..'9', '_', '-']) then
+      exit;
+  result := true;
+end;
+
+function HasPort(const aPorts: TNodePortDynArray; const aName: RawUtf8): boolean;
+var
+  i: PtrInt;
+begin
+  result := true;
+  for i := 0 to high(aPorts) do
+    if aPorts[i].Name = aName then
+      exit;
+  result := false;
+end;
+
+function ValidateGraph(aGraph: TGraphDef;
+  aRegistry: TNodeRegistry): TRawUtf8DynArray;
+var
+  infos: TNodeKindInfoDynArray;
+  known: array of boolean;
+  upstream: array of TIntegerDynArray;
+  order: TIntegerDynArray;
+  paths: TRawUtf8DynArray;
+  kind: INodeKind;
+  name, head: RawUtf8;
+  i, j, k, s, t, o: PtrInt;
+  p: PUtf8Char;
+  d: PDocVariantData;
+
+  procedure Error(const aFormat: RawUtf8; const aArgs: array of const);
+  begin
+    AddRawUtf8(result, FormatUtf8(aFormat, aArgs));
+  end;
+
+begin
+  result := nil;
+  if aGraph.Nodes = nil then
+  begin
+    Error('The graph has no node', []);
+    exit;
+  end;
+  SetLength(infos, length(aGraph.Nodes));
+  SetLength(known, length(aGraph.Nodes));
+  for i := 0 to high(aGraph.Nodes) do
+  begin
+    name := aGraph.Nodes[i].Id;
+    if not ValidId(name) then
+      Error('Node % has an invalid identifier [%]', [i + 1, name])
+    else if aGraph.IndexOf(name) <> i then
+      Error('Several nodes are named [%]', [name]);
+    kind := aRegistry.Find(aGraph.Nodes[i].Kind);
+    if kind = nil then
+      Error('Node [%] has an unknown kind [%]', [name, aGraph.Nodes[i].Kind])
+    else
+    begin
+      infos[i] := kind.Info;
+      known[i] := true;
+    end;
+  end;
+  for i := 0 to high(aGraph.Links) do
+    with aGraph.Links[i] do
+    begin
+      s := aGraph.IndexOf(Source);
+      t := aGraph.IndexOf(Target);
+      if s < 0 then
+        Error('A link starts from the unknown node [%]', [Source])
+      else if known[s] and
+              not HasPort(infos[s].Outputs, SourcePort) then
+        Error('Node [%] has no output [%]', [Source, SourcePort]);
+      if t < 0 then
+        Error('A link ends at the unknown node [%]', [Target])
+      else if known[t] and
+              not HasPort(infos[t].Inputs, TargetPort) then
+        Error('Node [%] has no input [%]', [Target, TargetPort]);
+      if (s >= 0) and
+         (s = t) then
+        Error('Node [%] is linked to itself', [Source]);
+    end;
+  if result <> nil then
+    exit;
+  if not GraphOrder(aGraph, order) then
+  begin
+    Error('The graph has a loop', []);
+    exit;
+  end;
+  // a template may only read the node inputs, or a node which is before it
+  SetLength(upstream, length(aGraph.Nodes));
+  for o := 0 to high(order) do
+  begin
+    i := order[o];
+    for j := 0 to high(aGraph.Links) do
+      if aGraph.Links[j].Target = aGraph.Nodes[i].Id then
+      begin
+        s := aGraph.IndexOf(aGraph.Links[j].Source);
+        AddInteger(upstream[i], s, {nodup=}true);
+        for k := 0 to high(upstream[s]) do
+          AddInteger(upstream[i], upstream[s][k], {nodup=}true);
+      end;
+    d := _Safe(aGraph.Nodes[i].Params);
+    for j := 0 to d^.Count - 1 do
+    begin
+      if not VarIsStr(d^.Values[j]) then
+        continue;
+      paths := TemplatePaths(ValueText(d^.Values[j]));
+      for k := 0 to high(paths) do
+      begin
+        p := pointer(paths[k]);
+        GetNextItem(p, '.', head);
+        if head = '' then
+          Error('Node [%] has an empty {{}} in [%]',
+            [aGraph.Nodes[i].Id, d^.Names[j]])
+        else if head[1] = '$' then
+        begin
+          name := copy(head, 2, maxInt);
+          if name = 'run' then
+            continue;
+          s := aGraph.IndexOf(name);
+          if s < 0 then
+            Error('Node [%] reads the unknown node [%]',
+              [aGraph.Nodes[i].Id, name])
+          else if not IntegerScanExists(pointer(upstream[i]),
+                    length(upstream[i]), s) then
+            Error('Node [%] reads [%], which is not before it',
+              [aGraph.Nodes[i].Id, name]);
+        end
+        else if not HasPort(infos[i].Inputs, head) then
+          Error('Node [%] reads its unknown input [%]',
+            [aGraph.Nodes[i].Id, head]);
+      end;
+    end;
+  end;
+end;
+
+end.

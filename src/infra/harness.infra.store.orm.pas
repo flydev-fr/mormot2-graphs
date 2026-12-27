@@ -20,7 +20,8 @@ uses
   harness.dom.tree,
   harness.dom.store,
   harness.dom.agent,
-  harness.dom.flow;
+  harness.dom.flow,
+  harness.dom.graph;
 
 type
   /// ITreeRepository over any IRestOrm storage
@@ -64,6 +65,23 @@ type
     function Spent(aFlow: TID): double;
   end;
 
+  /// IGraphRepository over any IRestOrm storage
+  TGraphRepositoryOrm = class(TInterfacedObject, IGraphRepository)
+  protected
+    fOrm: IRestOrm;
+  public
+    constructor Create(const aOrm: IRestOrm); reintroduce;
+    // IGraphRepository methods
+    procedure SaveGraph(const aName, aDefinition: RawUtf8);
+    function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
+    function DeleteGraph(const aName: RawUtf8): boolean;
+    function GraphNames: TRawUtf8DynArray;
+    procedure SaveRun(aRun: TOrmGraphRun);
+    function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
+    function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
+    procedure CloseRuns;
+  end;
+
   /// owns the SQLite3 database, and publishes its repositories
   THarnessDatabase = class(TSynPersistent)
   protected
@@ -72,6 +90,7 @@ type
     fTrees: ITreeRepository;
     fSessions: ISessionRepository;
     fFlows: IFlowRepository;
+    fGraphs: IGraphRepository;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -88,6 +107,9 @@ type
     /// the workflows journal
     property Flows: IFlowRepository
       read fFlows;
+    /// the graphs and their executions
+    property Graphs: IGraphRepository
+      read fGraphs;
   end;
 
 
@@ -310,6 +332,109 @@ begin
 end;
 
 
+{ TGraphRepositoryOrm }
+
+constructor TGraphRepositoryOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fOrm := aOrm;
+end;
+
+procedure TGraphRepositoryOrm.SaveGraph(const aName, aDefinition: RawUtf8);
+var
+  rec: TOrmGraph;
+  ok: boolean;
+begin
+  if aName = '' then
+    EHarnessStore.RaiseUtf8('%.SaveGraph: a name is required', [self]);
+  rec := TOrmGraph.Create;
+  try
+    fOrm.Retrieve('Name=?', [], [aName], rec);
+    rec.Name := aName;
+    rec.Definition := aDefinition;
+    rec.UpdatedAt := UnixMSTimeUtc;
+    if rec.IDValue = 0 then
+      ok := fOrm.Add(rec, {senddata=}true) <> 0
+    else
+      ok := fOrm.Update(rec);
+    if not ok then
+      EHarnessStore.RaiseUtf8('%.SaveGraph failed for [%]', [self, aName]);
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.LoadGraph(const aName: RawUtf8;
+  out aDefinition: RawUtf8): boolean;
+var
+  rec: TOrmGraph;
+begin
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec);
+    if result then
+      aDefinition := rec.Definition;
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.DeleteGraph(const aName: RawUtf8): boolean;
+var
+  id: TID;
+begin
+  id := GetInt64(pointer(fOrm.OneFieldValue(TOrmGraph, 'RowID', 'Name=?',
+    [], [aName])));
+  result := (id <> 0) and
+            fOrm.Delete(TOrmGraph, id);
+end;
+
+function TGraphRepositoryOrm.GraphNames: TRawUtf8DynArray;
+begin
+  result := nil;
+  fOrm.OneFieldValues(TOrmGraph, 'Name', '1=1 order by Name', result);
+end;
+
+procedure TGraphRepositoryOrm.SaveRun(aRun: TOrmGraphRun);
+var
+  ok: boolean;
+begin
+  if aRun.IDValue = 0 then
+    ok := fOrm.Add(aRun, {senddata=}true) <> 0
+  else
+    ok := fOrm.Update(aRun);
+  if not ok then
+    EHarnessStore.RaiseUtf8('%.SaveRun failed for [%]', [self, aRun.Graph]);
+end;
+
+function TGraphRepositoryOrm.LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
+begin
+  result := fOrm.Retrieve(aID, aRun);
+end;
+
+function TGraphRepositoryOrm.Runs(const aGraph: RawUtf8;
+  aLimit: integer): TOrmGraphRunObjArray;
+begin
+  result := nil;
+  if aLimit <= 0 then
+    aLimit := 50;
+  if aGraph = '' then
+    fOrm.RetrieveListObjArray(result, TOrmGraphRun,
+      '1=1 order by RowID desc limit ?', [aLimit])
+  else
+    fOrm.RetrieveListObjArray(result, TOrmGraphRun,
+      'Graph=? order by RowID desc limit ?', [aGraph, aLimit]);
+end;
+
+procedure TGraphRepositoryOrm.CloseRuns;
+begin
+  if not fOrm.ExecuteFmt(
+      'update GraphRun set State=?, Error=? where State=?',
+      [], [ord(grStopped), 'interrupted', ord(grRunning)]) then
+    EHarnessStore.RaiseUtf8('%.CloseRuns failed', [self]);
+end;
+
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -322,7 +447,7 @@ begin
     fn := SQLITE_MEMORY_DATABASE_NAME;
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
-    TOrmFlow, TOrmFlowStep], fn);
+    TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun], fn);
   if aFileName <> '' then
   begin
     fRest.DB.WalMode := true;
@@ -332,12 +457,15 @@ begin
   fTrees := TTreeRepositoryOrm.Create(fOrm);
   fSessions := TSessionRepositoryOrm.Create(fOrm);
   fFlows := TFlowRepositoryOrm.Create(fOrm);
+  fGraphs := TGraphRepositoryOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmAgentSession, ['ParentSession'], false);
+  fRest.Server.CreateSqlMultiIndex(TOrmGraphRun, ['Graph'], false);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fGraphs := nil;
   fFlows := nil;
   fSessions := nil;
   fTrees := nil;

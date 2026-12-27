@@ -22,7 +22,8 @@ uses
   test.harness.improve,
   test.harness.native,
   test.harness.cli,
-  test.harness.monitor;
+  test.harness.monitor,
+  test.harness.graph;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -51,7 +52,7 @@ end;
 
 procedure THarnessTests.Orchestration;
 begin
-  AddCase([TTestFlow]);
+  AddCase([TTestFlow, TTestGraph]);
 end;
 
 procedure THarnessTests.Improvement;

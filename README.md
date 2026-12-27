@@ -11,6 +11,7 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 | `harness.app.session`, `.tools` | agents: tools, sub-agents, limits, retries, costs |
 | `harness.app.flow`, `.stage` | workflows: steps, parallelism, journal, resume, budget |
 | `harness.app.improve`, `.evidence`, `.native`, `.report` | improvement loop |
+| `harness.app.graph`, `.nodes` | graphs of nodes drawn by a user, over the workflows |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
 | `src/serv` | composition of everything, and the `harness2` program |
@@ -70,6 +71,55 @@ An improved harness can be used in any program with `CreateHarnessAgent()`.
 `AllowRun` lets an agent execute commands with the rights of the current user. This is not a
 sandbox: use a container if you can not trust what the model runs.
 
+## Graphs of nodes
+
+A graph is drawn by a user instead of being written in pascal: nodes, and links between their
+ports, stored as JSON.
+
+```json
+{
+  "nodes": [
+    { "id": "start", "kind": "trigger.manual", "params": { "payload": "{\"city\":\"Paris\"}" } },
+    { "id": "weather", "kind": "http.request",
+      "params": { "url": "https://example.org/weather?q={{in.city}}" } },
+    { "id": "cold", "kind": "condition",
+      "params": { "value": "{{in.body.celsius}}", "operator": "less than", "operand": "5" } },
+    { "id": "advice", "kind": "agent",
+      "params": { "model": "small-model", "prompt": "It is {{in.body.celsius}} C in {{$start.city}}. What should I wear?" } }
+  ],
+  "links": [
+    { "from": "start", "fromPort": "out", "to": "weather", "toPort": "in" },
+    { "from": "weather", "fromPort": "out", "to": "cold", "toPort": "in" },
+    { "from": "cold", "fromPort": "true", "to": "advice", "toPort": "in" }
+  ]
+}
+```
+
+A node receives one JSON value per input port, and produces one JSON value. A text parameter may
+contain `{{port.path}}` for a value of its inputs, `{{$node.path}}` for the output of a node which
+is before it, and `{{$run.path}}` for what was given at start.
+
+`harness.app.graph` executes a graph over a `TFlow`: each node is a durable step, whose key is the
+node identifier, and whose fingerprint is its parameters and inputs. So a graph executed again
+only runs the nodes which changed, failed or were not reached, and the nodes after them. Nodes
+whose inputs are known run together, then the next ones are computed. A node whose incoming links
+are all dead is skipped: their source failed, was skipped, or chose another output.
+
+A kind of node is an `INodeKind` registered into a `TNodeRegistry`: it declares its ports and
+parameters, and executes. A connector is one more implementation. `harness.app.nodes` has the
+kinds which need none: `trigger.manual`, `http.request`, `agent` and `condition`.
+
+`IGraphService` in `harness.serv.graph` is what an editor or a remote client needs: the catalog
+of the kinds, `Validate`, `Save`, `Load`, `Start`, `Stop`, the `Events` of a run after a sequence
+number, and `Run` for its state from the journal. It only exchanges names, numbers and JSON
+values, so that it can be published later as a mORMot interface-based service. `TGraphService`
+is its implementation in the current process.
+
+Not done: loops, triggers other than a user, stored credentials, a server. A graph can not
+contain a loop. An `agent` node reads and writes stored files only, and runs no command. But
+`http.request` reaches any address the process can reach, internal ones included: do not run
+the graph of someone else where that matters. `MaxUsd` is checked before a node starts, so
+nodes running together may exceed it.
 ## Compared to the original
 
 `tests/fixtures/harness2.py` executes the original code to produce the reference values.

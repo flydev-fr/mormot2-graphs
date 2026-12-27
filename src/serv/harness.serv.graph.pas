@@ -1,0 +1,678 @@
+/// what a user interface or a remote client needs to draw and run graphs
+// - part of the harness2-pascal project
+unit harness.serv.graph;
+
+{
+  *****************************************************************************
+
+    IGraphService only exchanges names, numbers and JSON values, so that the
+    same interface can be used in the same process, or published later over
+    HTTP as a mORMot interface-based service.
+
+    A run is executed in a background thread. Its progress is read by Events,
+    with the sequence number of the last event already received.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  classes,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.data,
+  mormot.core.variants,
+  mormot.orm.core,
+  harness.dom.agent,
+  harness.dom.flow,
+  harness.dom.graph,
+  harness.app.flow,
+  harness.app.session,
+  harness.app.graph,
+  harness.infra.store.orm;
+
+type
+  /// draw, store, execute and follow graphs
+  // - every method is thread-safe, and raises an exception on error
+  IGraphService = interface(IInvokable)
+    ['{9A3E5F17-6B2C-4D80-A1F4-3C7E8B9D0E26}']
+    /// the kinds of nodes, as an array of objects - see ToVariant()
+    function Catalog: variant;
+    /// what is wrong in a graph - returns nothing if it can be executed
+    function Validate(const aGraph: variant): TRawUtf8DynArray;
+    /// store a graph, which may not be valid yet
+    procedure Save(const aName: RawUtf8; const aGraph: variant);
+    /// returns null if there is no such graph
+    function Load(const aName: RawUtf8): variant;
+    function Names: TRawUtf8DynArray;
+    function Remove(const aName: RawUtf8): boolean;
+    /// execute a stored graph, and returns the identifier of its run
+    // - aInput is given to the trigger of the graph
+    // - aRun is 0 for a new run, or a previous run to execute again: only
+    // the nodes which changed, failed or were not reached are executed
+    function Start(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
+    /// no new node is started - running ones are not interrupted
+    procedure Stop(aRun: Int64);
+    /// the events of a run of this process after a sequence number, as an
+    // array of objects with "seq" and "kind": "node", "agent" or "state"
+    function Events(aRun: Int64; aAfter: integer): variant;
+    /// the state of a run and of its nodes, from the journal
+    // - returns null if there is no such run
+    function Run(aRun: Int64): variant;
+    /// the last runs of a graph, or of all graphs if aName is ''
+    function Runs(const aName: RawUtf8; aLimit: integer): variant;
+  end;
+
+  /// TGraphService.OnWake callback
+  TOnGraphWake = procedure(aRun: Int64) of object;
+
+  /// IGraphService in the current process
+  TGraphService = class(TInterfacedObject, IGraphService)
+  protected
+    fDatabase: THarnessDatabase;
+    fRegistry: TNodeRegistry;
+    fRunner: TGraphRunner;
+    fLock: TOSLock;
+    fJobs: array of TObject;
+    fMaxUsd: double;
+    fOnWake: TOnGraphWake;
+    function FindJob(aRun: Int64): TObject;
+    procedure Trim;
+    function GetConcurrency: integer;
+    procedure SetConcurrency(aValue: integer);
+    function GetAttempts: integer;
+    procedure SetAttempts(aValue: integer);
+  public
+    /// aDatabase and aRegistry are not owned
+    constructor Create(aDatabase: THarnessDatabase;
+      aRegistry: TNodeRegistry); reintroduce;
+    /// ask every run to stop, and wait for them
+    destructor Destroy; override;
+    /// to be set to TAgentRunner.OnEvent, to follow what the agents do
+    procedure AgentEvent(const aEvent: TAgentEvent);
+    /// wait for the end of a run of this process - returns false on timeout
+    function WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
+    // IGraphService methods
+    function Catalog: variant;
+    function Validate(const aGraph: variant): TRawUtf8DynArray;
+    procedure Save(const aName: RawUtf8; const aGraph: variant);
+    function Load(const aName: RawUtf8): variant;
+    function Names: TRawUtf8DynArray;
+    function Remove(const aName: RawUtf8): boolean;
+    function Start(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
+    procedure Stop(aRun: Int64);
+    function Events(aRun: Int64; aAfter: integer): variant;
+    function Run(aRun: Int64): variant;
+    function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    /// no new node of a run starts once it has cost this amount - 0 for none
+    // - the previous executions of the same run are included
+    property MaxUsd: double
+      read fMaxUsd write fMaxUsd;
+    property Concurrency: integer
+      read GetConcurrency write SetConcurrency;
+    property Attempts: integer
+      read GetAttempts write SetAttempts;
+    /// called from a background thread each time an event is queued
+    property OnWake: TOnGraphWake
+      read fOnWake write fOnWake;
+  end;
+
+/// name of the flow which is the journal of a run
+function GraphFlowName(const aGraph: RawUtf8; aRun: Int64): RawUtf8;
+
+
+implementation
+
+const
+  /// finished runs kept in memory for Events()
+  KEPT_JOBS = 20;
+  AGENT_TXT: array[TAgentEventKind] of RawUtf8 = (
+    'start', 'answer', 'tool call', 'tool result', 'retry', 'stop');
+
+function GraphFlowName(const aGraph: RawUtf8; aRun: Int64): RawUtf8;
+begin
+  FormatUtf8('graph/%/%', [aGraph, aRun], result);
+end;
+
+type
+  TGraphJob = class;
+
+  TGraphThread = class(TThread)
+  protected
+    fJob: TGraphJob;
+    procedure Execute; override;
+  end;
+
+  /// one run in execution, or just finished
+  TGraphJob = class
+  public
+    Service: TGraphService;
+    Run: Int64;
+    Name: RawUtf8;
+    Graph: TGraphDef;
+    Input: variant;
+    Cancel: ICancelToken;
+    Thread: TGraphThread;
+    Lock: TLightLock;
+    Events: TVariantDynArray;
+    Count: integer;
+    Finished: boolean;
+    destructor Destroy; override;
+    procedure Push(const aEvent: variant);
+    procedure PushState(const aState, aError: RawUtf8);
+    procedure Node(const aNode: TGraphNodeResult);
+    procedure Execute;
+  end;
+
+procedure TGraphThread.Execute;
+begin
+  fJob.Execute;
+end;
+
+destructor TGraphJob.Destroy;
+begin
+  if Thread <> nil then
+  begin
+    Thread.WaitFor;
+    Thread.Free;
+  end;
+  Graph.Free;
+  inherited Destroy;
+end;
+
+procedure TGraphJob.Push(const aEvent: variant);
+var
+  wake: TOnGraphWake;
+  v: variant;
+begin
+  v := aEvent;
+  Lock.Lock;
+  try
+    if Count = length(Events) then
+      SetLength(Events, NextGrow(Count));
+    inc(Count);
+    TDocVariantData(v).AddValue('seq', Count);
+    Events[Count - 1] := v;
+  finally
+    Lock.UnLock;
+  end;
+  wake := Service.fOnWake;
+  if Assigned(wake) then
+    try
+      wake(Run);
+    except
+    end;
+end;
+
+procedure TGraphJob.PushState(const aState, aError: RawUtf8);
+begin
+  Push(_ObjFast([
+    'kind', 'state',
+    'state', aState,
+    'error', aError]));
+end;
+
+procedure TGraphJob.Node(const aNode: TGraphNodeResult);
+var
+  v: variant;
+begin
+  v := ToVariant(aNode);
+  TDocVariantData(v).AddValue('kind', 'node');
+  Push(v);
+end;
+
+procedure TGraphJob.Execute;
+var
+  flow: TFlow;
+  rec: TOrmGraphRun;
+  results: TGraphNodeResultDynArray;
+  state: TGraphRunState;
+  error: RawUtf8;
+  usd: double;
+  i: PtrInt;
+begin
+  state := grFailed;
+  error := '';
+  usd := 0;
+  try
+    flow := TFlow.Create(Service.fDatabase.Flows, GraphFlowName(Name, Run),
+      Cancel);
+    try
+      flow.MaxUsd := Service.fMaxUsd;
+      rec := TOrmGraphRun.Create;
+      try
+        if Service.fDatabase.Graphs.LoadRun(Run, rec) then
+        begin
+          rec.Flow := flow.ID;
+          Service.fDatabase.Graphs.SaveRun(rec);
+        end;
+      finally
+        rec.Free;
+      end;
+      PushState('running', '');
+      results := Service.fRunner.Execute(Graph, flow, Input, Node);
+      usd := flow.SpentUsd;
+      if GraphSucceeded(results) then
+        state := grCompleted
+      else
+        for i := 0 to high(results) do
+          if results[i].State = gnFailed then
+          begin
+            FormatUtf8('%: %', [results[i].Id, results[i].Error], error);
+            break;
+          end;
+      if Cancel.Cancelled and
+         (state <> grCompleted) then
+      begin
+        state := grStopped;
+        error := '';
+      end;
+    finally
+      flow.Free;
+    end;
+  except
+    on E: Exception do
+    begin
+      state := grFailed;
+      FormatUtf8('%: %', [E, E.Message], error);
+    end;
+  end;
+  try
+    rec := TOrmGraphRun.Create;
+    try
+      if Service.fDatabase.Graphs.LoadRun(Run, rec) then
+      begin
+        rec.State := state;
+        rec.Error := error;
+        rec.Usd := usd;
+        rec.EndedAt := UnixMSTimeUtc;
+        Service.fDatabase.Graphs.SaveRun(rec);
+      end;
+    finally
+      rec.Free;
+    end;
+  except
+  end;
+  PushState(ToText(state), error);
+  Finished := true;
+end;
+
+
+{ TGraphService }
+
+constructor TGraphService.Create(aDatabase: THarnessDatabase;
+  aRegistry: TNodeRegistry);
+begin
+  inherited Create;
+  fLock.Init;
+  fDatabase := aDatabase;
+  fRegistry := aRegistry;
+  fRunner := TGraphRunner.Create(aRegistry);
+  // a run left as running belongs to a process which ended
+  fDatabase.Graphs.CloseRuns;
+end;
+
+destructor TGraphService.Destroy;
+var
+  i: PtrInt;
+begin
+  fOnWake := nil;
+  for i := 0 to high(fJobs) do
+    TGraphJob(fJobs[i]).Cancel.Cancel;
+  for i := 0 to high(fJobs) do
+    fJobs[i].Free;
+  fJobs := nil;
+  fRunner.Free;
+  fLock.Done;
+  inherited Destroy;
+end;
+
+function TGraphService.GetConcurrency: integer;
+begin
+  result := fRunner.Concurrency;
+end;
+
+procedure TGraphService.SetConcurrency(aValue: integer);
+begin
+  fRunner.Concurrency := aValue;
+end;
+
+function TGraphService.GetAttempts: integer;
+begin
+  result := fRunner.Attempts;
+end;
+
+procedure TGraphService.SetAttempts(aValue: integer);
+begin
+  fRunner.Attempts := aValue;
+end;
+
+function TGraphService.FindJob(aRun: Int64): TObject;
+var
+  i: PtrInt;
+begin
+  // the most recent execution of this run
+  for i := high(fJobs) downto 0 do
+    if TGraphJob(fJobs[i]).Run = aRun then
+    begin
+      result := fJobs[i];
+      exit;
+    end;
+  result := nil;
+end;
+
+procedure TGraphService.Trim;
+var
+  i, n, finished: PtrInt;
+begin
+  finished := 0;
+  for i := 0 to high(fJobs) do
+    if TGraphJob(fJobs[i]).Finished then
+      inc(finished);
+  if finished <= KEPT_JOBS then
+    exit;
+  // the oldest ones are first
+  n := 0;
+  for i := 0 to high(fJobs) do
+    if TGraphJob(fJobs[i]).Finished and
+       (finished > KEPT_JOBS) then
+    begin
+      fJobs[i].Free;
+      dec(finished);
+    end
+    else
+    begin
+      fJobs[n] := fJobs[i];
+      inc(n);
+    end;
+  SetLength(fJobs, n);
+end;
+
+procedure TGraphService.AgentEvent(const aEvent: TAgentEvent);
+var
+  i: PtrInt;
+  job: TGraphJob;
+  targets: array of TGraphJob;
+begin
+  targets := nil;
+  fLock.Lock;
+  try
+    for i := 0 to high(fJobs) do
+    begin
+      job := TGraphJob(fJobs[i]);
+      if not job.Finished and
+         (job.Graph.IndexOf(aEvent.Agent) >= 0) then
+      begin
+        SetLength(targets, length(targets) + 1);
+        targets[high(targets)] := job;
+      end;
+    end;
+  finally
+    fLock.UnLock;
+  end;
+  for i := 0 to high(targets) do
+    targets[i].Push(_ObjFast([
+      'kind', 'agent',
+      'id', aEvent.Agent,
+      'what', AGENT_TXT[aEvent.Kind],
+      'tool', aEvent.Tool,
+      'text', copy(aEvent.Text, 1, 2000)]));
+end;
+
+function TGraphService.WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
+var
+  job: TGraphJob;
+  stop: Int64;
+begin
+  stop := GetTickCount64 + aTimeoutMs;
+  repeat
+    fLock.Lock;
+    try
+      job := TGraphJob(FindJob(aRun));
+      result := (job = nil) or
+                job.Finished;
+    finally
+      fLock.UnLock;
+    end;
+    if result or
+       (GetTickCount64 >= stop) then
+      exit;
+    SleepHiRes(5);
+  until false;
+end;
+
+function TGraphService.Catalog: variant;
+begin
+  result := ToVariant(fRegistry.Catalog);
+end;
+
+function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;
+var
+  g: TGraphDef;
+begin
+  result := nil;
+  g := TGraphDef.Create;
+  try
+    try
+      g.FromVariant(aGraph);
+      result := ValidateGraph(g, fRegistry);
+    except
+      on E: EGraph do
+        AddRawUtf8(result, StringToUtf8(E.Message));
+    end;
+  finally
+    g.Free;
+  end;
+end;
+
+procedure TGraphService.Save(const aName: RawUtf8; const aGraph: variant);
+var
+  g: TGraphDef;
+begin
+  if TrimU(aName) = '' then
+    EGraph.RaiseU('A graph needs a name');
+  if PosExChar('/', aName) > 0 then
+    EGraph.RaiseUtf8('[%] should not contain a slash', [aName]);
+  g := TGraphDef.Create;
+  try
+    g.FromVariant(aGraph);
+    fDatabase.Graphs.SaveGraph(aName, g.ToJson);
+  finally
+    g.Free;
+  end;
+end;
+
+function TGraphService.Load(const aName: RawUtf8): variant;
+var
+  json: RawUtf8;
+begin
+  if fDatabase.Graphs.LoadGraph(aName, json) then
+    result := _JsonFast(json)
+  else
+    SetVariantNull(result);
+end;
+
+function TGraphService.Names: TRawUtf8DynArray;
+begin
+  result := fDatabase.Graphs.GraphNames;
+end;
+
+function TGraphService.Remove(const aName: RawUtf8): boolean;
+begin
+  result := fDatabase.Graphs.DeleteGraph(aName);
+end;
+
+function TGraphService.Start(const aName: RawUtf8; const aInput: variant;
+  aRun: Int64): Int64;
+var
+  job, previous: TGraphJob;
+  rec: TOrmGraphRun;
+  json, name: RawUtf8;
+  errors: TRawUtf8DynArray;
+begin
+  job := TGraphJob.Create;
+  rec := TOrmGraphRun.Create;
+  try
+    name := aName;
+    if aRun <> 0 then
+    begin
+      if not fDatabase.Graphs.LoadRun(aRun, rec) then
+        EGraph.RaiseUtf8('Unknown run %', [aRun]);
+      if name = '' then
+        name := rec.Graph
+      else if name <> rec.Graph then
+        EGraph.RaiseUtf8('Run % is a run of [%]', [aRun, rec.Graph]);
+    end;
+    if not fDatabase.Graphs.LoadGraph(name, json) then
+      EGraph.RaiseUtf8('Unknown graph [%]', [name]);
+    job.Graph := TGraphDef.Create;
+    job.Graph.FromJson(json);
+    errors := ValidateGraph(job.Graph, fRegistry);
+    if errors <> nil then
+      EGraph.RaiseUtf8('Invalid graph: %', [RawUtf8ArrayToCsv(errors, '; ')]);
+    fLock.Lock;
+    try
+      if aRun <> 0 then
+      begin
+        previous := TGraphJob(FindJob(aRun));
+        if (previous <> nil) and
+           not previous.Finished then
+          EGraph.RaiseUtf8('Run % is still running', [aRun]);
+      end;
+      rec.Graph := name;
+      rec.State := grRunning;
+      rec.Error := '';
+      if (aRun = 0) or
+         not VarIsEmptyOrNull(aInput) then
+        rec.Input := aInput;
+      if aRun = 0 then
+        rec.StartedAt := UnixMSTimeUtc;
+      rec.EndedAt := 0;
+      fDatabase.Graphs.SaveRun(rec);
+      job.Service := self;
+      job.Run := rec.IDValue;
+      job.Name := name;
+      job.Input := rec.Input;
+      job.Cancel := TCancelToken.Create;
+      Trim;
+      SetLength(fJobs, length(fJobs) + 1);
+      fJobs[high(fJobs)] := job;
+      result := job.Run;
+      job.Thread := TGraphThread.Create({suspended=}true);
+      job.Thread.fJob := job;
+      job := nil; // owned by fJobs
+      TGraphJob(fJobs[high(fJobs)]).Thread.Start;
+    finally
+      fLock.UnLock;
+    end;
+  finally
+    rec.Free;
+    job.Free;
+  end;
+end;
+
+procedure TGraphService.Stop(aRun: Int64);
+var
+  job: TGraphJob;
+begin
+  fLock.Lock;
+  try
+    job := TGraphJob(FindJob(aRun));
+    if (job = nil) or
+       job.Finished then
+      exit;
+    job.Cancel.Cancel;
+  finally
+    fLock.UnLock;
+  end;
+  job.PushState('stopping', '');
+end;
+
+function TGraphService.Events(aRun: Int64; aAfter: integer): variant;
+var
+  job: TGraphJob;
+  i: PtrInt;
+begin
+  TDocVariantData(result).InitFast(dvArray);
+  fLock.Lock;
+  try
+    job := TGraphJob(FindJob(aRun));
+    if job = nil then
+      exit;
+    job.Lock.Lock;
+    try
+      if aAfter < 0 then
+        aAfter := 0;
+      for i := aAfter to job.Count - 1 do
+        TDocVariantData(result).AddItem(job.Events[i]);
+    finally
+      job.Lock.UnLock;
+    end;
+  finally
+    fLock.UnLock;
+  end;
+end;
+
+function RunToVariant(aRun: TOrmGraphRun): variant;
+begin
+  result := _ObjFast([
+    'id', aRun.IDValue,
+    'graph', aRun.Graph,
+    'state', ToText(aRun.State),
+    'error', aRun.Error,
+    'usd', aRun.Usd,
+    'input', aRun.Input,
+    'startedAt', aRun.StartedAt,
+    'endedAt', aRun.EndedAt]);
+end;
+
+function TGraphService.Run(aRun: Int64): variant;
+var
+  rec: TOrmGraphRun;
+  nodes: TGraphNodeResultDynArray;
+  list: variant;
+  i: PtrInt;
+begin
+  SetVariantNull(result);
+  rec := TOrmGraphRun.Create;
+  try
+    if not fDatabase.Graphs.LoadRun(aRun, rec) then
+      exit;
+    result := RunToVariant(rec);
+    TDocVariantData(list).InitFast(dvArray);
+    if rec.Flow <> 0 then
+    begin
+      nodes := JournalNodes(fDatabase.Flows, rec.Flow);
+      for i := 0 to high(nodes) do
+        TDocVariantData(list).AddItem(ToVariant(nodes[i]));
+    end;
+    TDocVariantData(result).AddValue('nodes', list);
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphService.Runs(const aName: RawUtf8; aLimit: integer): variant;
+var
+  runs: TOrmGraphRunObjArray;
+  i: PtrInt;
+begin
+  TDocVariantData(result).InitFast(dvArray);
+  runs := fDatabase.Graphs.Runs(aName, aLimit);
+  try
+    for i := 0 to high(runs) do
+      TDocVariantData(result).AddItem(RunToVariant(runs[i]));
+  finally
+    ObjArrayClear(runs);
+  end;
+end;
+
+end.
