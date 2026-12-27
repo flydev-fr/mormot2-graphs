@@ -165,6 +165,11 @@ begin
     end;
     sessions := SessionList(job.Database);
     Check(length(sessions) > 0);
+    for i := 0 to high(sessions) do
+    begin
+      Check(sessions[i].ID <> 0, 'identified');
+      Check(sessions[i].Agent <> '');
+    end;
     found := false;
     for i := 0 to high(steps) do
       if steps[i].Session <> 0 then

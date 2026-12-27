@@ -402,7 +402,7 @@ begin
   result := nil;
   n := 0;
   s := TOrmAgentSession.CreateAndFillPrepare(aDatabase.Orm, '', [],
-    'ParentSession,Agent,Model,Stop,Error,Turns,PromptTokens,' +
+    'RowID,ParentSession,Agent,Model,Stop,Error,Turns,PromptTokens,' +
     'CompletionTokens,Usd,Priced,StartedAt,ElapsedMs');
   try
     while s.FillOne do
