@@ -43,14 +43,27 @@ function DeleteFolder(const aFolder: TFileName): boolean;
 
 implementation
 
-function IsLink(const aName: TFileName; const F: TSearchRec): boolean;
+{$ifdef OSPOSIX}
+uses
+  baseunix;
+{$endif OSPOSIX}
+
+/// true for anything but a plain file or folder: links, junctions, pipes...
+function IsSpecial(const aName: TFileName; const F: TSearchRec): boolean;
+{$ifdef OSWINDOWS}
 begin
-  {$ifdef OSWINDOWS}
   result := F.Attr and $400 <> 0; // FILE_ATTRIBUTE_REPARSE_POINT
-  {$else}
-  result := FileIsSymLink(aName);
-  {$endif OSWINDOWS}
 end;
+{$else}
+var
+  st: TStat;
+begin
+  // FileIsSymLink() can not be used here, since it follows the link
+  result := (fpLstat(pointer(aName), @st) <> 0) or
+            not (fpS_ISREG(st.st_mode) or
+                 fpS_ISDIR(st.st_mode));
+end;
+{$endif OSWINDOWS}
 
 procedure TreeToFolder(aTree: TFileTree; const aFolder: TFileName);
 var
@@ -83,7 +96,7 @@ begin
          (f.Name = '..') then
         continue;
       fn := aFolder + f.Name;
-      if IsLink(fn, f) then
+      if IsSpecial(fn, f) then
         continue;
       name := aPrefix + StringToUtf8(f.Name);
       if f.Attr and faDirectory <> 0 then
@@ -146,7 +159,7 @@ begin
          (f.Name = '..') then
         continue;
       fn := root + f.Name;
-      if IsLink(fn, f) then
+      if IsSpecial(fn, f) then
       begin
         // remove the link itself, never its target
         if not RemoveDir(fn) then

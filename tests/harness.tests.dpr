@@ -16,13 +16,15 @@ uses
   mormot.core.test,
   mormot.db.raw.sqlite3.static,
   test.harness.tree,
-  test.harness.store;
+  test.harness.store,
+  test.harness.agent;
 
 type
   THarnessTests = class(TSynTestsLogged)
   published
     procedure Domain;
     procedure Infrastructure;
+    procedure Agents;
   end;
 
 procedure THarnessTests.Domain;
@@ -33,6 +35,11 @@ end;
 procedure THarnessTests.Infrastructure;
 begin
   AddCase([TTestStore, TTestFolder]);
+end;
+
+procedure THarnessTests.Agents;
+begin
+  AddCase([TTestTools, TTestSession, TTestProcess]);
 end;
 
 begin

@@ -12,12 +12,14 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.json,
   mormot.crypt.core,
   mormot.orm.core,
   mormot.rest.sqlite3,
   mormot.db.raw.sqlite3,
   harness.dom.tree,
-  harness.dom.store;
+  harness.dom.store,
+  harness.dom.agent;
 
 type
   /// ITreeRepository over any IRestOrm storage
@@ -34,12 +36,25 @@ type
     function BlobCount: Int64;
   end;
 
+  /// ISessionRepository over any IRestOrm storage
+  TSessionRepositoryOrm = class(TInterfacedObject, ISessionRepository)
+  protected
+    fOrm: IRestOrm;
+  public
+    constructor Create(const aOrm: IRestOrm); reintroduce;
+    // ISessionRepository methods
+    function Save(aSession: TOrmAgentSession): TID;
+    function Load(aID: TID): TOrmAgentSession;
+    function ChildrenOf(aID: TID): TIDDynArray;
+  end;
+
   /// owns the SQLite3 database, and publishes its repositories
   THarnessDatabase = class(TSynPersistent)
   protected
     fRest: TRestServerDB;
     fOrm: IRestOrm;
     fTrees: ITreeRepository;
+    fSessions: ISessionRepository;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -50,6 +65,9 @@ type
     /// the file contents and trees
     property Trees: ITreeRepository
       read fTrees;
+    /// the agent sessions
+    property Sessions: ISessionRepository
+      read fSessions;
   end;
 
 
@@ -167,6 +185,44 @@ begin
 end;
 
 
+{ TSessionRepositoryOrm }
+
+constructor TSessionRepositoryOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fOrm := aOrm;
+end;
+
+function TSessionRepositoryOrm.Save(aSession: TOrmAgentSession): TID;
+var
+  i: PtrInt;
+begin
+  result := fOrm.Add(aSession, {senddata=}true);
+  if result = 0 then
+    EHarnessStore.RaiseUtf8('%.Save failed for %', [self, aSession.Agent]);
+  for i := 0 to high(aSession.Children) do
+  begin
+    aSession.Children[i].ParentSession := result;
+    Save(aSession.Children[i]);
+  end;
+end;
+
+function TSessionRepositoryOrm.Load(aID: TID): TOrmAgentSession;
+begin
+  result := TOrmAgentSession.Create;
+  if fOrm.Retrieve(aID, result) then
+    exit;
+  FreeAndNil(result);
+end;
+
+function TSessionRepositoryOrm.ChildrenOf(aID: TID): TIDDynArray;
+begin
+  result := nil;
+  fOrm.OneFieldValues(TOrmAgentSession, 'RowID',
+    FormatUtf8('ParentSession=? order by RowID', [], [aID]),
+    TInt64DynArray(result));
+end;
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -177,7 +233,8 @@ begin
   fn := aFileName;
   if fn = '' then
     fn := SQLITE_MEMORY_DATABASE_NAME;
-  fRest := TRestServerDB.CreateSqlite3([TOrmFileBlob, TOrmTreeManifest], fn);
+  fRest := TRestServerDB.CreateSqlite3([
+    TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession], fn);
   if aFileName <> '' then
   begin
     fRest.DB.WalMode := true;
@@ -185,10 +242,12 @@ begin
   end;
   fOrm := fRest.Orm;
   fTrees := TTreeRepositoryOrm.Create(fOrm);
+  fSessions := TSessionRepositoryOrm.Create(fOrm);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fSessions := nil;
   fTrees := nil;
   fOrm := nil; // to be released before its fRest owner
   fRest.Free;

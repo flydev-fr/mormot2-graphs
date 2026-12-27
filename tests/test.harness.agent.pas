@@ -1,0 +1,853 @@
+/// regression tests for harness.app.tools and harness.app.session
+unit test.harness.agent;
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.variants,
+  mormot.core.test,
+  mormot.orm.core,
+  mormot.ai.llm.types,
+  mormot.ai.llm.sse,
+  mormot.ai.llm,
+  mormot.ai.agent,
+  harness.dom.tree,
+  harness.dom.agent,
+  harness.app.tools,
+  harness.app.session,
+  harness.infra.process,
+  harness.infra.store.orm;
+
+type
+  /// scripted ILlmClient, which also records the received requests
+  TScriptedClient = class(TInterfacedObject, ILlmClient)
+  protected
+    fSteps: array of record
+      Response: TLlmChatResponse;
+      Error: RawUtf8;
+      DelayMs: integer;
+    end;
+    fRequests: array of TLlmChatRequest;
+    function NewStep: PtrInt;
+  public
+    /// answer some text
+    procedure Say(const aText: RawUtf8; aFinish: TLlmFinishReason = lfrStop;
+      aDelayMs: integer = 0);
+    /// ask for a tool
+    procedure Call(const aTool, aArgs: RawUtf8;
+      aFinish: TLlmFinishReason = lfrToolCalls);
+    /// ask for another tool within the same turn
+    procedure AndCall(const aTool, aArgs: RawUtf8);
+    /// raise an ELlmClient
+    procedure Fail(const aMessage: RawUtf8);
+    function Count: integer;
+    /// last message content of a given request
+    function LastContent(aRequest: integer): RawUtf8;
+    function Request(aIndex: integer): TLlmChatRequest;
+    // ILlmClient methods
+    function ChatComplete(const aRequest: TLlmChatRequest): TLlmChatResponse;
+    procedure ChatStream(const aRequest: TLlmChatRequest;
+      const aOnDelta: TLlmStreamDeltaEvent);
+    function Config: TLlmProviderConfig;
+  end;
+
+  TTestTools = class(TSynTestCase)
+  protected
+    fTree: TFileTree;
+    fTools: ILlmToolbox;
+    procedure MethodSetup; override;
+    procedure MethodCleanUp; override;
+    function Refused(const aTool, aArgs: RawUtf8): RawUtf8;
+  published
+    procedure Files;
+    procedure Edit;
+    procedure Search;
+    procedure Confinement;
+    procedure Rights;
+    procedure Limits;
+  end;
+
+  TTestSession = class(TSynTestCase)
+  protected
+    fTree: TFileTree;
+    fScript: TScriptedClient;
+    fClient: ILlmClient;
+    fAgent: TAgent;
+    fRunner: TAgentRunner;
+    fCancel: ICancelToken;
+    fDenied: RawUtf8;
+    procedure MethodSetup; override;
+    procedure MethodCleanUp; override;
+    function OnPermission(const aAgent, aTool, aArgs: RawUtf8;
+      out aReason: RawUtf8): boolean;
+    procedure OnEventCancel(const aEvent: TAgentEvent);
+  published
+    procedure Conversation;
+    procedure ToolErrors;
+    procedure Truncated;
+    procedure MaxTurns;
+    procedure Timeout;
+    procedure Budget;
+    procedure Cancellation;
+    procedure Permissions;
+    procedure Retries;
+    procedure SubAgents;
+    procedure SubAgentsShareLimits;
+    procedure Persistence;
+  end;
+
+  TTestProcess = class(TSynTestCase)
+  published
+    procedure RunAndHarvest;
+    procedure Environment;
+    procedure TimeoutKills;
+    procedure Cancel;
+    procedure OutputIsBounded;
+    procedure AsTool;
+  end;
+
+implementation
+
+{ TScriptedClient }
+
+function TScriptedClient.NewStep: PtrInt;
+begin
+  result := length(fSteps);
+  SetLength(fSteps, result + 1);
+  fSteps[result].Response.Usage.PromptTokens := 1000;
+  fSteps[result].Response.Usage.CompletionTokens := 100;
+  fSteps[result].Response.Usage.TotalTokens := 1100;
+end;
+
+procedure TScriptedClient.Say(const aText: RawUtf8; aFinish: TLlmFinishReason;
+  aDelayMs: integer);
+var
+  n: PtrInt;
+begin
+  n := NewStep;
+  fSteps[n].Response.Content := aText;
+  fSteps[n].Response.FinishReason := aFinish;
+  fSteps[n].DelayMs := aDelayMs;
+end;
+
+procedure TScriptedClient.Call(const aTool, aArgs: RawUtf8;
+  aFinish: TLlmFinishReason);
+var
+  n: PtrInt;
+begin
+  n := NewStep;
+  fSteps[n].Response.FinishReason := aFinish;
+  AndCall(aTool, aArgs);
+end;
+
+procedure TScriptedClient.AndCall(const aTool, aArgs: RawUtf8);
+var
+  n: PtrInt;
+begin
+  with fSteps[high(fSteps)].Response do
+  begin
+    n := length(ToolCalls);
+    SetLength(ToolCalls, n + 1);
+    ToolCalls[n].Id := FormatUtf8('call_%_%', [length(fSteps), n]);
+    ToolCalls[n].Name := aTool;
+    ToolCalls[n].ArgumentsJson := aArgs;
+  end;
+end;
+
+procedure TScriptedClient.Fail(const aMessage: RawUtf8);
+var
+  n: PtrInt;
+begin
+  n := NewStep; // may reallocate fSteps[]
+  fSteps[n].Error := aMessage;
+end;
+
+function TScriptedClient.Count: integer;
+begin
+  result := length(fRequests);
+end;
+
+function TScriptedClient.Request(aIndex: integer): TLlmChatRequest;
+begin
+  result := fRequests[aIndex];
+end;
+
+function TScriptedClient.LastContent(aRequest: integer): RawUtf8;
+begin
+  with fRequests[aRequest] do
+    result := Messages[high(Messages)].Content;
+end;
+
+function TScriptedClient.ChatComplete(
+  const aRequest: TLlmChatRequest): TLlmChatResponse;
+var
+  n: PtrInt;
+begin
+  n := length(fRequests);
+  SetLength(fRequests, n + 1);
+  fRequests[n] := aRequest;
+  if n > high(fSteps) then
+    ELlmClient.RaiseUtf8('unexpected request #%', [n]);
+  if fSteps[n].DelayMs > 0 then
+    SleepHiRes(fSteps[n].DelayMs);
+  if fSteps[n].Error <> '' then
+    ELlmClient.RaiseUtf8('%', [fSteps[n].Error]);
+  result := fSteps[n].Response;
+end;
+
+procedure TScriptedClient.ChatStream(const aRequest: TLlmChatRequest;
+  const aOnDelta: TLlmStreamDeltaEvent);
+begin
+end;
+
+function TScriptedClient.Config: TLlmProviderConfig;
+begin
+  Finalize(result);
+  FillCharFast(result, SizeOf(result), 0);
+end;
+
+{ TTestTools }
+
+procedure TTestTools.MethodSetup;
+begin
+  fTree := TFileTree.Create;
+  fTools := TWorkspaceToolbox.Create(fTree, [wrRead, wrWrite]);
+end;
+
+procedure TTestTools.MethodCleanUp;
+begin
+  fTools := nil;
+  FreeAndNil(fTree);
+end;
+
+function TTestTools.Refused(const aTool, aArgs: RawUtf8): RawUtf8;
+begin
+  result := '';
+  try
+    fTools.Execute(aTool, aArgs);
+    Check(false, 'should raise');
+  except
+    on E: Exception do
+      result := StringToUtf8(E.Message);
+  end;
+end;
+
+procedure TTestTools.Files;
+begin
+  fTools.Execute('write_file', '{"path":"a/b.txt","content":"one\ntwo\nthree"}');
+  fTools.Execute('write_file', '{"path":"c.txt","content":""}');
+  CheckEqual(fTools.Execute('list_files', '{}'), 'a/b.txt (13 bytes)'#10'c.txt (0 bytes)'#10);
+  CheckEqual(fTools.Execute('list_files', '{"folder":"a"}'), 'a/b.txt (13 bytes)'#10);
+  CheckEqual(fTools.Execute('read_file', '{"path":"a/b.txt"}'), 'one'#10'two'#10'three');
+  CheckEqual(fTools.Execute('read_file', '{"path":"a/b.txt","offset":2,"limit":1}'), 'two'#10);
+  fTools.Execute('delete_file', '{"path":"c.txt"}');
+  Check(not fTree.Exists('c.txt'));
+  Check(Refused('delete_file', '{"path":"c.txt"}') <> '');
+  Check(PosEx('no such file', Refused('read_file', '{"path":"nope"}')) > 0);
+  Check(Refused('read_file', 'not json') <> '');
+  Check(Refused('read_file', '[]') <> '');
+  Check(Refused('read_file', '{}') <> '');
+  Check(Refused('write_file', '{"path":"x"}') <> '', 'content is mandatory');
+  Check(not fTree.Exists('x'));
+  Check(Refused('nope', '{}') <> '');
+  fTree.Write('bin', #0#1#2);
+  Check(PosEx('binary', Refused('read_file', '{"path":"bin"}')) > 0);
+end;
+
+procedure TTestTools.Edit;
+var
+  s: RawByteString;
+begin
+  fTree.Write('a', 'x y x');
+  Check(PosEx('2 times', Refused('edit_file',
+    '{"path":"a","old_text":"x","new_text":"z"}')) > 0);
+  Check(PosEx('not found', Refused('edit_file',
+    '{"path":"a","old_text":"q","new_text":"z"}')) > 0);
+  Check(Refused('edit_file', '{"path":"a","old_text":"","new_text":"z"}') <> '');
+  fTools.Execute('edit_file', '{"path":"a","old_text":"y x","new_text":"Y"}');
+  Check(fTree.Read('a', s));
+  CheckEqual(s, 'x Y');
+  fTree.Write('a', 'x y x');
+  fTools.Execute('edit_file',
+    '{"path":"a","old_text":"x","new_text":"xx","replace_all":true}');
+  Check(fTree.Read('a', s));
+  CheckEqual(s, 'xx y xx');
+end;
+
+procedure TTestTools.Search;
+begin
+  fTree.Write('a', 'hello'#13#10'world');
+  fTree.Write('d/b', 'say hello');
+  fTree.Write('bin', #0'hello');
+  CheckEqual(fTools.Execute('search_files', '{"text":"hello"}'),
+    'a:1: hello'#10'd/b:1: say hello'#10);
+  CheckEqual(fTools.Execute('search_files', '{"text":"hello","folder":"d"}'),
+    'd/b:1: say hello'#10);
+  CheckEqual(fTools.Execute('search_files', '{"text":"none"}'), 'no match');
+end;
+
+procedure TTestTools.Confinement;
+begin
+  Refused('write_file', '{"path":"../x","content":"y"}');
+  Refused('write_file', '{"path":"C:/x","content":"y"}');
+  Refused('write_file', '{"path":"/etc/x","content":"y"}');
+  Refused('read_file', '{"path":"../../secret"}');
+  CheckEqual(fTree.Count, 0);
+end;
+
+procedure TTestTools.Rights;
+var
+  i: PtrInt;
+begin
+  CheckEqual(length(fTools.List), 6);
+  fTools := TWorkspaceToolbox.Create(fTree, [wrRead]);
+  CheckEqual(length(fTools.List), 3);
+  for i := 0 to high(fTools.List) do
+    Check(_Safe(_JsonFast(fTools.List[i].ParametersJson))^.U['type'] = 'object');
+  Refused('write_file', '{"path":"x","content":"y"}');
+  Refused('run_command', '{"command":"dir"}');
+  CheckEqual(fTree.Count, 0);
+end;
+
+procedure TTestTools.Limits;
+var
+  box: TWorkspaceToolbox;
+  s: RawUtf8;
+begin
+  box := TWorkspaceToolbox.Create(fTree, [wrRead, wrWrite]);
+  fTools := box;
+  box.MaxTreeSize := 10;
+  fTools.Execute('write_file', '{"path":"a","content":"12345678"}');
+  Refused('write_file', '{"path":"b","content":"123"}');
+  fTools.Execute('write_file', '{"path":"a","content":"1234567890"}');
+  CheckEqual(fTree.TotalSize, 10);
+  box.MaxResultSize := 5;
+  s := fTools.Execute('read_file', '{"path":"a"}');
+  Check(StartWithExact(s, '12345'#10'[truncated'), string(s));
+end;
+
+{ TTestSession }
+
+procedure TTestSession.MethodSetup;
+begin
+  fTree := TFileTree.Create;
+  fScript := TScriptedClient.Create;
+  fClient := fScript;
+  fAgent := TAgent.Create('main', 'test-model', 'You are a test.',
+    TWorkspaceToolbox.Create(fTree, [wrRead, wrWrite]));
+  fRunner := TAgentRunner.Create(fClient);
+  fRunner.Prices.Add('test-*', 1, 10); // 0.001 + 0.001 USD per turn
+  fRunner.RetryDelayMs := 1;
+  fCancel := TCancelToken.Create;
+  fDenied := '';
+end;
+
+procedure TTestSession.MethodCleanUp;
+begin
+  FreeAndNil(fRunner);
+  FreeAndNil(fAgent);
+  fClient := nil;
+  fCancel := nil;
+  FreeAndNil(fTree);
+end;
+
+function TTestSession.OnPermission(const aAgent, aTool, aArgs: RawUtf8;
+  out aReason: RawUtf8): boolean;
+begin
+  result := aTool <> fDenied;
+  if not result then
+    aReason := 'not today';
+end;
+
+procedure TTestSession.OnEventCancel(const aEvent: TAgentEvent);
+begin
+  if aEvent.Kind = aeToolCall then
+    fCancel.Cancel;
+end;
+
+procedure TTestSession.Conversation;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('write_file', '{"path":"a","content":"1"}');
+  fScript.AndCall('write_file', '{"path":"b","content":"2"}');
+  fScript.Say('done');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(s.Answer, 'done');
+    CheckEqual(s.Turns, 2);
+    CheckEqual(s.PromptTokens, 2000);
+    CheckEqual(s.CompletionTokens, 200);
+    CheckSame(s.Usd, 0.004);
+    Check(s.Priced);
+    CheckEqual(fTree.Count, 2);
+    CheckEqual(length(s.Messages), 6); // system user assistant tool tool assistant
+    Check(s.Messages[2].Role = lrAssistant);
+    CheckEqual(s.Messages[4].ToolCallId, 'call_1_1');
+    CheckEqual(length(fScript.Request(1).Messages), 5);
+    CheckEqual(fScript.Request(0).Model, 'test-model');
+    CheckEqual(length(fScript.Request(0).Tools), 6);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.ToolErrors;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('read_file', '{"path":"nope"}');
+  fScript.Call('unknown', '{}');
+  fScript.Say('ok');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted, 'the model can recover from any tool error');
+    Check(StartWithExact(fScript.LastContent(1), 'Error: '));
+    Check(StartWithExact(fScript.LastContent(2), 'Error: '));
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Truncated;
+var
+  s: TOrmAgentSession;
+begin
+  // a truncated tool call should never be executed
+  fScript.Call('write_file', '{"path":"a","content":"1"}', lfrLength);
+  fScript.Say('partial', lfrLength);
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asTruncated);
+    CheckEqual(s.Answer, 'partial');
+    CheckEqual(fTree.Count, 0);
+    Check(PosEx('truncated', fScript.LastContent(1)) > 0);
+  finally
+    s.Free;
+  end;
+  MethodCleanUp;
+  MethodSetup;
+  fScript.Say('', lfrContentFilter);
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asFailed);
+    Check(s.Error <> '');
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.MaxTurns;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('list_files', '{}');
+  fScript.Call('list_files', '{}');
+  fAgent.Limits.MaxTurns := 2;
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asMaxTurns);
+    CheckEqual(s.Turns, 2);
+    CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Timeout;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('list_files', '{}');
+  fScript.fSteps[0].DelayMs := 60;
+  fAgent.Limits.TimeoutMs := 30;
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asTimeout);
+    CheckEqual(fScript.Count, 1);
+    Check(s.ElapsedMs >= 30);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Budget;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('list_files', '{}');
+  fScript.Call('list_files', '{}');
+  fScript.Say('too expensive');
+  fAgent.Limits.MaxUsd := 0.003;
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asBudget);
+    CheckSame(s.Usd, 0.004);
+    CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+  // a budget can not be enforced without any price
+  fAgent.Model := 'unknown-model';
+  try
+    fRunner.Run(fAgent, 'work').Free;
+    Check(false, 'should raise');
+  except
+    on E: Exception do
+      Check(E.ClassType = EAgent);
+  end;
+  CheckEqual(fScript.Count, 2);
+  // unknown prices are reported as such, not as free of charge
+  fAgent.Limits.MaxUsd := 0;
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted);
+    Check(not s.Priced);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Cancellation;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Call('write_file', '{"path":"a","content":"1"}');
+  fScript.AndCall('write_file', '{"path":"b","content":"2"}');
+  fRunner.OnEvent := OnEventCancel; // cancel as soon as the first tool starts
+  s := fRunner.Run(fAgent, 'work', fCancel);
+  try
+    Check(s.Stop = asCancelled);
+    CheckEqual(fScript.Count, 1);
+    CheckEqual(fTree.Count, 1, 'second tool not executed');
+    CheckEqual(length(s.Messages), 5, 'each tool call has its result');
+  finally
+    s.Free;
+  end;
+  s := fRunner.Run(fAgent, 'work', fCancel);
+  try
+    Check(s.Stop = asCancelled);
+    CheckEqual(fScript.Count, 1);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Permissions;
+var
+  s: TOrmAgentSession;
+begin
+  fRunner.OnPermission := OnPermission;
+  fDenied := 'write_file';
+  fScript.Call('write_file', '{"path":"a","content":"1"}');
+  fScript.Call('list_files', '{}');
+  fScript.Say('ok');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(fTree.Count, 0);
+    Check(PosEx('not today', fScript.LastContent(1)) > 0);
+    CheckEqual(fScript.LastContent(2), 'no file');
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Retries;
+var
+  s: TOrmAgentSession;
+begin
+  fScript.Fail('ChatComplete: HTTP 429 - slow down');
+  fScript.Fail('ChatComplete: HTTP 503 - later');
+  fScript.Say('ok');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(s.Turns, 1);
+    CheckEqual(fScript.Count, 3);
+  finally
+    s.Free;
+  end;
+  MethodCleanUp;
+  MethodSetup;
+  fScript.Fail('ChatComplete: HTTP 401 - who are you?');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asFailed, 'no retry on a definitive error');
+    Check(PosEx('401', s.Error) > 0);
+    CheckEqual(fScript.Count, 1);
+  finally
+    s.Free;
+  end;
+  MethodCleanUp;
+  MethodSetup;
+  fRunner.MaxRetries := 1;
+  fScript.Fail('ChatComplete: HTTP 500 - oops');
+  fScript.Fail('ChatComplete: HTTP 500 - oops');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asFailed);
+    CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.SubAgents;
+var
+  s: TOrmAgentSession;
+  sub: TAgent;
+begin
+  sub := TAgent.Create('reader', 'test-small', 'You only read.',
+    TWorkspaceToolbox.Create(fTree, [wrRead]));
+  sub.Description := 'reads files';
+  fAgent.AddSubAgent(sub);
+  fTree.Write('a', 'secret');
+  fScript.Call('delegate', '{"agent":"reader","task":"read a"}');
+  fScript.Call('read_file', '{"path":"a"}'); // sub-agent
+  fScript.Say('it is secret');               // sub-agent
+  fScript.Call('delegate', '{"agent":"nobody","task":"x"}');
+  fScript.Say('done');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(fScript.Request(1).Model, 'test-small');
+    CheckEqual(fScript.LastContent(1), 'read a');
+    CheckEqual(length(fScript.Request(1).Messages), 2, 'isolated context');
+    CheckEqual(length(fScript.Request(1).Tools), 3, 'no nested delegate');
+    CheckEqual(length(fScript.Request(0).Tools), 7);
+    CheckEqual(fScript.LastContent(3), 'it is secret');
+    Check(StartWithExact(fScript.LastContent(4), 'Error: '));
+    CheckEqual(length(s.Children), 1);
+    CheckEqual(s.Children[0].Agent, 'reader');
+    CheckEqual(s.Children[0].Turns, 2);
+    CheckEqual(s.Turns, 3);
+    CheckSame(s.Children[0].Usd, 0.004);
+    CheckSame(s.Usd, 0.010, DOUBLE_SAME, 'includes the sub-agents');
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.SubAgentsShareLimits;
+var
+  s: TOrmAgentSession;
+begin
+  fAgent.AddSubAgent(TAgent.Create('sub', 'test-small', 'x', nil));
+  fAgent.Limits.MaxUsd := 0.003;
+  fScript.Call('delegate', '{"agent":"sub","task":"t"}'); // 0.002
+  fScript.Call('nothing', '{}');                          // 0.004 in sub
+  fScript.Say('never reached');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    Check(s.Stop = asBudget);
+    CheckEqual(length(s.Children), 1);
+    Check(s.Children[0].Stop = asBudget);
+    CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.Persistence;
+var
+  db: THarnessDatabase;
+  s, r: TOrmAgentSession;
+  id: TID;
+  sub: TIDDynArray;
+begin
+  fAgent.AddSubAgent(TAgent.Create('sub', 'test-small', 'x', nil));
+  fScript.Call('delegate', '{"agent":"sub","task":"t"}');
+  fScript.Say('from sub');
+  fScript.Say('done');
+  db := THarnessDatabase.Create('');
+  s := fRunner.Run(fAgent, 'work');
+  try
+    s.TreeAfter := db.Trees.SaveTree(fTree);
+    id := db.Sessions.Save(s);
+    Check(id <> 0);
+    r := db.Sessions.Load(id);
+    Check(r <> nil);
+    if r <> nil then
+    try
+      CheckEqual(r.Agent, 'main');
+      CheckEqual(r.Answer, 'done');
+      Check(r.Stop = asCompleted);
+      CheckSame(r.Usd, s.Usd);
+      CheckEqual(r.TreeAfter, s.TreeAfter);
+      CheckEqual(_Safe(r.Transcript)^.Count, 5);
+      CheckEqual(_Safe(_Safe(r.Transcript)^.Values[1])^.U['content'], 'work');
+      Check(r.StartedAt > 0);
+    finally
+      r.Free;
+    end;
+    sub := db.Sessions.ChildrenOf(id);
+    CheckEqual(length(sub), 1);
+    r := db.Sessions.Load(sub[0]);
+    try
+      CheckEqual(r.Answer, 'from sub');
+      CheckEqual(r.ParentSession, id);
+    finally
+      r.Free;
+    end;
+    Check(db.Sessions.Load(12345) = nil);
+  finally
+    s.Free;
+    db.Free;
+  end;
+end;
+
+{ TTestProcess }
+
+const
+  {$ifdef OSWINDOWS}
+  CMD_ENV = 'set';
+  CMD_WAIT = 'ping -n 30 127.0.0.1';
+  CMD_FLOOD = 'for /L %i in (1,1,20000) do @echo 0123456789';
+  CMD_TOUCH = 'type in.txt> out.txt& del in.txt& echo said& exit 3';
+  {$else}
+  CMD_ENV = 'env';
+  CMD_WAIT = 'sleep 30';
+  CMD_FLOOD = 'yes 0123456789 | head -n 20000';
+  CMD_TOUCH = 'cat in.txt> out.txt; rm in.txt; echo said; exit 3';
+  {$endif OSWINDOWS}
+
+procedure TTestProcess.RunAndHarvest;
+var
+  t: TFileTree;
+  r: TProcessResult;
+  run: IProcessRunner;
+  s: RawByteString;
+begin
+  run := TProcessRunner.Create;
+  t := TFileTree.Create;
+  try
+    t.Write('in.txt', 'content');
+    r := run.Run(CMD_TOUCH, t, 10000, nil);
+    Check(r.State = psExited);
+    CheckEqual(r.ExitCode, 3);
+    CheckEqual(TrimU(r.Output), 'said');
+    CheckEqual(RawUtf8ArrayToCsv(t.Paths), 'out.txt');
+    Check(t.Read('out.txt', s));
+    CheckEqual(TrimU(s), 'content');
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestProcess.Environment;
+var
+  t: TFileTree;
+  r: TProcessResult;
+  run: IProcessRunner;
+  home: RawUtf8;
+begin
+  // secrets of the host, e.g. API keys, are not visible from the sub-process
+  run := TProcessRunner.Create;
+  t := TFileTree.Create;
+  try
+    r := run.Run(CMD_ENV, t, 10000, nil);
+    Check(r.State = psExited);
+    Check(PosEx('PATH=', UpperCaseU(r.Output)) > 0);
+    {$ifdef OSWINDOWS}
+    Check(GetEnvironmentVariable('APPDATA') <> '');
+    CheckEqual(PosEx('APPDATA=', UpperCaseU(r.Output)), 0);
+    home := 'USERPROFILE=' + StringToUtf8(GetEnvironmentVariable('USERPROFILE'));
+    {$else}
+    home := 'HOME=' + StringToUtf8(GetEnvironmentVariable('HOME'));
+    {$endif OSWINDOWS}
+    r.Output := StringReplaceAll(r.Output, #13, '');
+    Check(PosEx(home + #10, r.Output) = 0, 'has its own home');
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestProcess.TimeoutKills;
+var
+  t: TFileTree;
+  r: TProcessResult;
+  run: IProcessRunner;
+  start: Int64;
+begin
+  run := TProcessRunner.Create;
+  t := TFileTree.Create;
+  try
+    start := GetTickCount64;
+    r := run.Run(CMD_WAIT, t, 200, nil);
+    Check(r.State = psTimeout);
+    Check(GetTickCount64 - start < 5000);
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestProcess.Cancel;
+var
+  t: TFileTree;
+  r: TProcessResult;
+  run: IProcessRunner;
+  token: ICancelToken;
+begin
+  run := TProcessRunner.Create;
+  token := TCancelToken.Create;
+  token.Cancel;
+  t := TFileTree.Create;
+  try
+    r := run.Run(CMD_WAIT, t, 20000, token);
+    Check(r.State = psCancelled);
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestProcess.OutputIsBounded;
+var
+  t: TFileTree;
+  r: TProcessResult;
+  p: TProcessRunner;
+  run: IProcessRunner;
+begin
+  p := TProcessRunner.Create;
+  run := p;
+  p.MaxOutput := 1000;
+  t := TFileTree.Create;
+  try
+    r := run.Run(CMD_FLOOD, t, 30000, nil);
+    Check(r.State = psExited);
+    CheckEqual(length(r.Output), 1000);
+    Check(r.Truncated);
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestProcess.AsTool;
+var
+  t: TFileTree;
+  box: ILlmToolbox;
+  s: RawUtf8;
+begin
+  t := TFileTree.Create;
+  try
+    box := TWorkspaceToolbox.Create(t, [wrRead, wrRun], TProcessRunner.Create);
+    CheckEqual(length(box.List), 4);
+    s := box.Execute('run_command', '{"command":"echo hi> f.txt&echo there"}');
+    Check(StartWithExact(s, 'exit code 0'#10), string(s));
+    Check(PosEx('there', s) > 0);
+    Check(t.Exists('f.txt'));
+    box := nil;
+  finally
+    t.Free;
+  end;
+end;
+
+end.

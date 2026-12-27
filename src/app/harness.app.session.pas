@@ -1,0 +1,541 @@
+/// execution of tool-calling agents, with limits and sub-agents
+// - part of the harness2-pascal project
+unit harness.app.session;
+
+{
+  *****************************************************************************
+
+    TLlmAgent from mormot.ai.agent is a minimal tool loop. TAgentRunner adds
+    what an unattended execution needs: turns, time and cost limits,
+    cancellation, permissions, retries, sub-agents and a full record.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.variants,
+  mormot.core.datetime,
+  mormot.net.sock,
+  mormot.orm.core,
+  mormot.ai.llm.types,
+  mormot.ai.llm,
+  mormot.ai.agent,
+  harness.dom.agent,
+  harness.app.tools;
+
+const
+  /// name of the tool used to call a sub-agent
+  DELEGATE_TOOL = 'delegate';
+
+type
+  /// definition of an agent: model, instructions, tools and limits
+  TAgent = class
+  protected
+    fName, fSystemPrompt: RawUtf8;
+    fToolbox: ILlmToolbox;
+    fSubAgents: array of TAgent;
+  public
+    /// what this agent may consume in each session
+    Limits: TAgentLimits;
+    /// the model name
+    Model: RawUtf8;
+    /// tells a parent agent when to delegate some work to this one
+    Description: RawUtf8;
+    /// aToolbox may be nil
+    constructor Create(const aName, aModel, aSystemPrompt: RawUtf8;
+      const aToolbox: ILlmToolbox);
+    destructor Destroy; override;
+    /// allow this agent to delegate some work - aAgent will be owned
+    procedure AddSubAgent(aAgent: TAgent);
+    /// search a sub-agent by name - returns nil if unknown
+    function SubAgent(const aName: RawUtf8): TAgent;
+    /// all tools, including the one calling the sub-agents
+    function Tools: TLlmToolDynArray;
+    property Name: RawUtf8
+      read fName;
+    property SystemPrompt: RawUtf8
+      read fSystemPrompt;
+  end;
+
+  TAgentEventKind = (
+    aeStart,
+    aeAnswer,
+    aeToolCall,
+    aeToolResult,
+    aeRetry,
+    aeStop);
+
+  /// notification of an agent progress
+  TAgentEvent = record
+    Kind: TAgentEventKind;
+    Agent: RawUtf8;
+    /// the tool name, for aeToolCall/aeToolResult
+    Tool: RawUtf8;
+    /// the answer, arguments, result or error
+    Text: RawUtf8;
+  end;
+
+  /// TAgentRunner.OnEvent callback
+  TOnAgentEvent = procedure(const aEvent: TAgentEvent) of object;
+
+  /// TAgentRunner.OnPermission callback
+  // - should return true to allow this tool call, or false with aReason
+  TOnAgentPermission = function(const aAgent, aTool, aArgs: RawUtf8;
+    out aReason: RawUtf8): boolean of object;
+
+  /// execute some agents
+  // - Run() can be called from several threads, if the client, the toolboxes
+  // and the callbacks can
+  TAgentRunner = class(TSynPersistent)
+  protected
+    fClient: ILlmClient;
+    fPrices: TModelPrices;
+    fMaxRetries: integer;
+    fRetryDelayMs: cardinal;
+    fOnEvent: TOnAgentEvent;
+    fOnPermission: TOnAgentPermission;
+    procedure Notify(aKind: TAgentEventKind; const aAgent, aTool, aText: RawUtf8);
+    procedure CheckAgent(aAgent: TAgent; aBudget: boolean);
+    function Execute(aAgent: TAgent; const aPrompt: RawUtf8;
+      const aCancel: ICancelToken; aDeadline: Int64;
+      aBudget: double): TOrmAgentSession;
+    function Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
+      const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
+    function CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
+      const aCall: TLlmToolCall; const aCancel: ICancelToken;
+      aDeadline: Int64; aBudget: double): RawUtf8;
+  public
+    constructor Create(const aClient: ILlmClient); reintroduce;
+    destructor Destroy; override;
+    /// run a new session until its end, and return its record
+    // - the result is owned by the caller
+    // - raise EAgent on invalid definition: anything happening during the
+    // execution is reported in the Stop and Error properties
+    function Run(aAgent: TAgent; const aPrompt: RawUtf8;
+      const aCancel: ICancelToken = nil): TOrmAgentSession;
+    /// the models cost, needed for TAgentLimits.MaxUsd
+    property Prices: TModelPrices
+      read fPrices;
+    /// how many times a request is sent again on temporary error - default 3
+    property MaxRetries: integer
+      read fMaxRetries write fMaxRetries;
+    /// initial delay between retries, then doubled - default 1000
+    property RetryDelayMs: cardinal
+      read fRetryDelayMs write fRetryDelayMs;
+    /// called before each tool execution
+    property OnPermission: TOnAgentPermission
+      read fOnPermission write fOnPermission;
+    /// called at each step
+    property OnEvent: TOnAgentEvent
+      read fOnEvent write fOnEvent;
+  end;
+
+/// check if a failed request may succeed later
+// - i.e. on network errors, or HTTP status 408, 409, 425, 429 and 5xx
+function IsTemporaryError(E: Exception): boolean;
+
+
+implementation
+
+const
+  NO_BUDGET = 1e300;
+
+function IsTemporaryError(E: Exception): boolean;
+var
+  msg: RawUtf8;
+  i, status: PtrInt;
+begin
+  result := E.InheritsFrom(ENetSock);
+  if result then
+    exit;
+  msg := StringToUtf8(E.Message);
+  i := PosEx('HTTP ', msg);
+  if i = 0 then
+    exit;
+  status := GetInteger(@PUtf8Char(pointer(msg))[i + 4]);
+  case status of
+    408, 409, 425, 429, 500 .. 599:
+      result := true;
+  end;
+end;
+
+function Expired(aDeadline: Int64): boolean;
+begin
+  result := (aDeadline <> 0) and
+            (GetTickCount64 >= aDeadline);
+end;
+
+function IsCancelled(const aCancel: ICancelToken): boolean;
+begin
+  result := (aCancel <> nil) and
+            aCancel.Cancelled;
+end;
+
+
+{ TAgent }
+
+constructor TAgent.Create(const aName, aModel, aSystemPrompt: RawUtf8;
+  const aToolbox: ILlmToolbox);
+begin
+  inherited Create;
+  fName := aName;
+  Model := aModel;
+  fSystemPrompt := aSystemPrompt;
+  fToolbox := aToolbox;
+  Limits.MaxTurns := 50;
+end;
+
+destructor TAgent.Destroy;
+var
+  i: PtrInt;
+begin
+  for i := 0 to high(fSubAgents) do
+    fSubAgents[i].Free;
+  inherited Destroy;
+end;
+
+procedure TAgent.AddSubAgent(aAgent: TAgent);
+var
+  n: PtrInt;
+begin
+  if SubAgent(aAgent.Name) <> nil then
+    EAgent.RaiseUtf8('Duplicated sub-agent [%]', [aAgent.Name]);
+  n := length(fSubAgents);
+  SetLength(fSubAgents, n + 1);
+  fSubAgents[n] := aAgent;
+end;
+
+function TAgent.SubAgent(const aName: RawUtf8): TAgent;
+var
+  i: PtrInt;
+begin
+  for i := 0 to high(fSubAgents) do
+  begin
+    result := fSubAgents[i];
+    if result.Name = aName then
+      exit;
+  end;
+  result := nil;
+end;
+
+function TAgent.Tools: TLlmToolDynArray;
+var
+  n, i: PtrInt;
+  desc: RawUtf8;
+  names: TDocVariantData;
+begin
+  result := nil;
+  if fToolbox <> nil then
+    result := copy(fToolbox.List);
+  if fSubAgents = nil then
+    exit;
+  desc := 'Delegate a task to another agent, which does not see this ' +
+    'conversation, and return its answer. Available agents:';
+  names.InitFast(dvArray);
+  for i := 0 to high(fSubAgents) do
+  begin
+    Append(desc, [#10'- ', fSubAgents[i].Name, ': ', fSubAgents[i].Description]);
+    names.AddItemText(fSubAgents[i].Name);
+  end;
+  n := length(result);
+  SetLength(result, n + 1);
+  result[n].Name := DELEGATE_TOOL;
+  result[n].Description := desc;
+  result[n].ParametersJson := Join(['{"type":"object","properties":{"agent":' +
+    '{"type":"string","enum":', names.ToJson, '},"task":{"type":"string",' +
+    '"description":"complete and self-sufficient instructions"}},' +
+    '"required":["agent","task"]}']);
+end;
+
+
+{ TAgentRunner }
+
+constructor TAgentRunner.Create(const aClient: ILlmClient);
+begin
+  inherited Create;
+  fClient := aClient;
+  fPrices := TModelPrices.Create;
+  fMaxRetries := 3;
+  fRetryDelayMs := 1000;
+end;
+
+destructor TAgentRunner.Destroy;
+begin
+  fPrices.Free;
+  inherited Destroy;
+end;
+
+procedure TAgentRunner.Notify(aKind: TAgentEventKind;
+  const aAgent, aTool, aText: RawUtf8);
+var
+  e: TAgentEvent;
+begin
+  if not Assigned(fOnEvent) then
+    exit;
+  e.Kind := aKind;
+  e.Agent := aAgent;
+  e.Tool := aTool;
+  e.Text := aText;
+  fOnEvent(e);
+end;
+
+procedure TAgentRunner.CheckAgent(aAgent: TAgent; aBudget: boolean);
+var
+  i: PtrInt;
+  t: TLlmToolDynArray;
+begin
+  if aAgent.Model = '' then
+    EAgent.RaiseUtf8('No model for agent [%]', [aAgent.Name]);
+  aBudget := aBudget or
+             (aAgent.Limits.MaxUsd > 0);
+  if aBudget and
+     not fPrices.Known(aAgent.Model) then
+    EAgent.RaiseUtf8('MaxUsd needs a price for model [%] of agent [%]',
+      [aAgent.Model, aAgent.Name]);
+  if aAgent.fSubAgents = nil then
+    exit;
+  if aAgent.fToolbox <> nil then
+  begin
+    t := aAgent.fToolbox.List;
+    for i := 0 to high(t) do
+      if t[i].Name = DELEGATE_TOOL then
+        EAgent.RaiseUtf8('Reserved tool name [%] in agent [%]',
+          [DELEGATE_TOOL, aAgent.Name]);
+  end;
+  for i := 0 to high(aAgent.fSubAgents) do
+    CheckAgent(aAgent.fSubAgents[i], aBudget);
+end;
+
+function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
+  const aCancel: ICancelToken): TOrmAgentSession;
+begin
+  CheckAgent(aAgent, false);
+  result := Execute(aAgent, aPrompt, aCancel, 0, NO_BUDGET);
+end;
+
+function TAgentRunner.Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
+  const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
+var
+  retry: integer;
+  delay, next: Int64;
+begin
+  retry := 0;
+  delay := fRetryDelayMs;
+  repeat
+    try
+      result := fClient.ChatComplete(aRequest);
+      exit;
+    except
+      on E: Exception do
+      begin
+        if (retry >= fMaxRetries) or
+           not IsTemporaryError(E) then
+          raise;
+        Notify(aeRetry, aAgent.Name, '', StringToUtf8(E.Message));
+        next := GetTickCount64 + delay;
+        while GetTickCount64 < next do
+          if IsCancelled(aCancel) or
+             Expired(aDeadline) then
+            raise
+          else
+            SleepHiRes(MinPtrInt(20, delay));
+      end;
+    end;
+    inc(retry);
+    delay := delay * 2;
+  until false;
+end;
+
+function TAgentRunner.CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
+  const aCall: TLlmToolCall; const aCancel: ICancelToken; aDeadline: Int64;
+  aBudget: double): RawUtf8;
+var
+  reason: RawUtf8;
+  args: TDocVariantData;
+  sub: TAgent;
+  child: TOrmAgentSession;
+  n: PtrInt;
+begin
+  try
+    Notify(aeToolCall, aAgent.Name, aCall.Name, aCall.ArgumentsJson);
+    if Assigned(fOnPermission) and
+       not fOnPermission(aAgent.Name, aCall.Name, aCall.ArgumentsJson, reason) then
+      EAgentTool.RaiseUtf8('permission denied: %', [reason]);
+    if (aCall.Name = DELEGATE_TOOL) and
+       (aAgent.fSubAgents <> nil) then
+    begin
+      ParseToolArgs(aCall.ArgumentsJson, args);
+      sub := aAgent.SubAgent(ToolArg(args, 'agent'));
+      if sub = nil then
+        EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
+      child := Execute(sub, ToolArg(args, 'task'), aCancel, aDeadline,
+        aBudget - aSession.Usd);
+      n := length(aSession.Children);
+      SetLength(aSession.Children, n + 1);
+      aSession.Children[n] := child;
+      aSession.PromptTokens := aSession.PromptTokens + child.PromptTokens;
+      aSession.CompletionTokens :=
+        aSession.CompletionTokens + child.CompletionTokens;
+      aSession.Usd := aSession.Usd + child.Usd;
+      aSession.Priced := aSession.Priced and
+                         child.Priced;
+      result := child.Answer;
+      if child.Stop <> asCompleted then
+        result := FormatUtf8('Error: agent "%" stopped: % %'#10'%',
+          [sub.Name, ToText(child.Stop), child.Error, child.Answer]);
+    end
+    else if aAgent.fToolbox = nil then
+      EAgentTool.RaiseUtf8('unknown tool "%"', [aCall.Name])
+    else
+      result := aAgent.fToolbox.Execute(aCall.Name, aCall.ArgumentsJson);
+  except
+    on E: Exception do
+      // let the model recover
+      result := 'Error: ' + StringToUtf8(E.Message);
+  end;
+  Notify(aeToolResult, aAgent.Name, aCall.Name, result);
+end;
+
+function TAgentRunner.Execute(aAgent: TAgent; const aPrompt: RawUtf8;
+  const aCancel: ICancelToken; aDeadline: Int64;
+  aBudget: double): TOrmAgentSession;
+var
+  req: TLlmChatRequest;
+  resp: TLlmChatResponse;
+  msg: TLlmMessage;
+  start, own: Int64;
+  i: PtrInt;
+  usd: double;
+  session: TOrmAgentSession;
+
+  function Exhausted: boolean;
+  begin
+    if IsCancelled(aCancel) then
+      session.Stop := asCancelled
+    else if Expired(aDeadline) then
+      session.Stop := asTimeout
+    else if session.Usd >= aBudget then
+      session.Stop := asBudget;
+    result := session.Stop <> asNone;
+  end;
+
+begin
+  start := GetTickCount64;
+  // a sub-agent is also restricted by what remains to its parent
+  if aAgent.Limits.TimeoutMs <> 0 then
+  begin
+    own := start + aAgent.Limits.TimeoutMs;
+    if (aDeadline = 0) or
+       (own < aDeadline) then
+      aDeadline := own;
+  end;
+  if (aAgent.Limits.MaxUsd > 0) and
+     (aAgent.Limits.MaxUsd < aBudget) then
+    aBudget := aAgent.Limits.MaxUsd;
+  session := TOrmAgentSession.Create;
+  try
+    session.StartedAt := UnixMSTimeUtc;
+    session.Agent := aAgent.Name;
+    session.Model := aAgent.Model;
+    session.Prompt := aPrompt;
+    session.Priced := true;
+    if aAgent.SystemPrompt <> '' then
+      session.AddMessage(LlmMessage(lrSystem, aAgent.SystemPrompt));
+    session.AddMessage(LlmMessage(lrUser, aPrompt));
+    Notify(aeStart, aAgent.Name, '', aPrompt);
+    while not Exhausted do
+    begin
+      if (aAgent.Limits.MaxTurns > 0) and
+         (session.Turns >= aAgent.Limits.MaxTurns) then
+      begin
+        session.Stop := asMaxTurns;
+        break;
+      end;
+      req := LlmChatRequest(aAgent.Model, copy(session.Messages));
+      req.Tools := aAgent.Tools;
+      req.MaxTokens := aAgent.Limits.MaxTokens;
+      try
+        resp := Ask(aAgent, req, aCancel, aDeadline);
+      except
+        on E: Exception do
+        begin
+          session.Error := StringToUtf8(E.Message);
+          if not Exhausted then // may have been interrupted between retries
+            session.Stop := asFailed;
+          break;
+        end;
+      end;
+      session.Turns := session.Turns + 1;
+      session.PromptTokens := session.PromptTokens + resp.Usage.PromptTokens;
+      session.CompletionTokens :=
+        session.CompletionTokens + resp.Usage.CompletionTokens;
+      if fPrices.Cost(aAgent.Model, resp.Usage, usd) and
+         (resp.Usage.PromptTokens + resp.Usage.CompletionTokens > 0) then
+        session.Usd := session.Usd + usd
+      else
+      begin
+        session.Priced := false;
+        if aBudget < NO_BUDGET then
+        begin
+          session.Error := 'no usage reported: the budget can not be enforced';
+          session.Stop := asFailed;
+        end;
+      end;
+      if resp.Content <> '' then
+        session.Answer := resp.Content;
+      msg := LlmMessage(lrAssistant, resp.Content);
+      msg.ToolCalls := resp.ToolCalls;
+      session.AddMessage(msg);
+      Notify(aeAnswer, aAgent.Name, '', resp.Content);
+      if resp.ToolCalls = nil then
+      begin
+        if session.Stop = asNone then
+          case resp.FinishReason of
+            lfrLength:
+              session.Stop := asTruncated;
+            lfrContentFilter:
+              begin
+                session.Error := 'answer blocked by the provider';
+                session.Stop := asFailed;
+              end;
+          else
+            session.Stop := asCompleted;
+          end;
+        break;
+      end;
+      for i := 0 to high(resp.ToolCalls) do
+      begin
+        // each call needs its session, for the conversation to remain valid
+        if resp.FinishReason = lfrLength then
+          msg := LlmMessage(lrTool, 'Error: not executed, since your answer ' +
+            'was truncated: use smaller steps')
+        else if Exhausted then
+          msg := LlmMessage(lrTool, 'Error: not executed')
+        else
+          msg := LlmMessage(lrTool, CallTool(aAgent, session,
+            resp.ToolCalls[i], aCancel, aDeadline, aBudget));
+        msg.ToolCallId := resp.ToolCalls[i].Id;
+        msg.Name := resp.ToolCalls[i].Name;
+        session.AddMessage(msg);
+      end;
+    end;
+    session.ElapsedMs := GetTickCount64 - start;
+    session.FillTranscript;
+    Notify(aeStop, aAgent.Name, '', ToText(session.Stop));
+    result := session;
+  except
+    session.Free;
+    raise;
+  end;
+end;
+
+end.

@@ -6,6 +6,9 @@ interface
 {$I mormot.defines.inc}
 
 uses
+  {$ifdef OSPOSIX}
+  baseunix,
+  {$endif OSPOSIX}
   sysutils,
   mormot.core.base,
   mormot.core.os,
@@ -229,7 +232,8 @@ begin
     RunCommand('cmd /c mklink /J "' + dir + 'link" "' +
       ExcludeTrailingPathDelimiter(outside) + '" >nul');
     {$else}
-    RunCommand('ln -s "' + outside + '" "' + dir + 'link"');
+    CheckEqual(fpSymlink(pointer(ExcludeTrailingPathDelimiter(outside)),
+      pointer(dir + 'link')), 0);
     {$endif OSWINDOWS}
     Check(FileExists(dir + 'link' + PathDelim + 'secret.txt'), 'link created');
     FolderToTree(dir, t);
