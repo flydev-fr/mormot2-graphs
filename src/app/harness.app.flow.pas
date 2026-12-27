@@ -100,6 +100,11 @@ type
   end;
   TFlowResultDynArray = array of TFlowResult;
 
+  /// TFlow.OnJournal callback
+  // - aStep is fsRunning when an attempt starts, then has its final state
+  // - called from the thread of the step, and should not raise any exception
+  TOnFlowJournal = procedure(aFlow: TFlow; aStep: TOrmFlowStep) of object;
+
   /// a workflow in execution
   // - Step and Parallel are thread-safe, and can be nested
   // - a given flow should not be executed by several processes at once
@@ -114,6 +119,7 @@ type
     fUnpriced: boolean;
     fExecuted: integer;
     fActive: TRawUtf8DynArray;
+    fOnJournal: TOnFlowJournal;
     procedure Enter(const aKey: RawUtf8);
     procedure Leave(const aKey: RawUtf8);
     function CanStart(out aReason: RawUtf8): boolean;
@@ -157,6 +163,10 @@ type
     // - stays 0 if the whole flow has been resumed from its journal
     property Executed: integer
       read fExecuted;
+    /// called each time an attempt is written to the journal
+    // - a step read from the journal is not executed, so is not notified
+    property OnJournal: TOnFlowJournal
+      read fOnJournal write fOnJournal;
   end;
 
 type
@@ -426,6 +436,8 @@ begin
         rec.State := fsRunning;
         rec.StartedAt := UnixMSTimeUtc;
         fRepository.Save(rec);
+        if Assigned(fOnJournal) then
+          fOnJournal(self, rec);
         start := GetTickCount64;
         try
           aStep.OnExecute(ctx);
@@ -446,6 +458,8 @@ begin
         rec.Session := ctx.Session;
         Spend(ctx.Usd, ctx.Priced);
         fRepository.Save(rec);
+        if Assigned(fOnJournal) then
+          fOnJournal(self, rec);
         result.Attempts := attempt;
         result.Usd := result.Usd + ctx.Usd;
         result.Priced := result.Priced and

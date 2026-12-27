@@ -21,7 +21,8 @@ uses
   test.harness.flow,
   test.harness.improve,
   test.harness.native,
-  test.harness.cli;
+  test.harness.cli,
+  test.harness.monitor;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -56,7 +57,7 @@ end;
 procedure THarnessTests.Improvement;
 begin
   AddCase([TTestReference, TTestImprover, TTestNative,
-    TTestCli]);
+    TTestCli, TTestMonitor]);
 end;
 
 begin

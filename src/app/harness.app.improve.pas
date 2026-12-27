@@ -178,6 +178,7 @@ type
     fMaxTaskUsd: double;
     fOnCheckScript: TOnCheckScript;
     fOnLog: TOnImproverLog;
+    fOnStep: TOnFlowJournal;
     procedure Log(const aFmt: RawUtf8; const aArgs: array of const);
   public
     /// aSelector is aProposer if not supplied
@@ -230,6 +231,10 @@ type
       read fOnCheckScript write fOnCheckScript;
     property OnLog: TOnImproverLog
       read fOnLog write fOnLog;
+    /// called when an attempt of any step starts, and when it ends
+    // - may be called from several threads
+    property OnStep: TOnFlowJournal
+      read fOnStep write fOnStep;
   end;
 
 function ToText(aStatus: TTaskStatus): RawUtf8; overload;
@@ -759,6 +764,7 @@ begin
   SetMode(hmParallel); // the initial runs are shared
   fFlow := TFlow.Create(aOwner.fFlows, Join([fSpace, '/', fTask]), aOwner.fCancel);
   fFlow.MaxUsd := aOwner.fMaxTaskUsd;
+  fFlow.OnJournal := aOwner.fOnStep;
 end;
 
 destructor TTaskRun.Destroy;
@@ -1540,6 +1546,7 @@ begin
   flow := TFlow.Create(fFlows, Join([RunNamespace(fBench, hmParallel, fK,
     fSeed, fTag), '/', aResult.Task, '/judge']), fCancel);
   try
+    flow.OnJournal := fOnStep;
     for i := 0 to high(aResult.Modes) do
     begin
       mode := aResult.Modes[i];

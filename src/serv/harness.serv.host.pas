@@ -249,6 +249,9 @@ type
       read fImprover;
     property Database: THarnessDatabase
       read fDatabase;
+    /// executes the Worker and the Judge, e.g. to follow them by its OnEvent
+    property Runner: TAgentRunner
+      read fRunner;
   end;
 
 /// raise EHarnessConfig if this folder contains any file

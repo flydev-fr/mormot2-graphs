@@ -54,6 +54,17 @@ the `Provider`. The `Worker` and the `Judge` always use the `Provider`.
   `claude` edits files but runs no command, unless `AllowRun` is set. `codex` runs its commands in
   its own sandbox. Other environment variables, e.g. API keys, are not transmitted.
 
+## From a user interface
+
+`harness.serv.job` executes a configuration in a background thread. `THarnessJob.Create` raises
+any configuration error at once, then `Start` returns immediately. Each start and end of a step,
+log line and agent action is queued as an event: `OnWake` is called from the background thread,
+and `Poll` returns the events from any thread. `Stop` starts no new step, and the same
+configuration can be started again later to resume. `CreateDemo` needs no model.
+
+`harness.serv.monitor` gives what is needed to display a run: `TaskPlan` is the boxes of one task
+with their place and inputs, `JournalSteps` is the state of a previous run, and `SessionList` is
+the sessions without their transcript.
 An improved harness can be used in any program with `CreateHarnessAgent()`.
 
 `AllowRun` lets an agent execute commands with the rights of the current user. This is not a
