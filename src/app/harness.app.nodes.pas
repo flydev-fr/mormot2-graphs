@@ -9,6 +9,7 @@ unit harness.app.nodes;
     - http.request: call a server
     - agent: a model working on a prompt, and optionally on some stored files
     - condition: follow its "true" or its "false" output
+    - compose: build a text or a JSON value from a template
 
   *****************************************************************************
 }
@@ -76,6 +77,15 @@ type
     procedure Execute(aRun: TNodeRun); override;
   end;
 
+  /// compose
+  // - its output is its "value" parameter: the parsed JSON if it is an object
+  // or an array, or the text
+  TComposeNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
 /// compare two texts as the condition node does
 // - raise EGraph on unknown operator
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -101,6 +111,7 @@ begin
   if aStage <> nil then
     aRegistry.Register(TAgentNode.Create(aStage));
   aRegistry.Register(TConditionNode.Create);
+  aRegistry.Register(TComposeNode.Create);
 end;
 
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -288,6 +299,30 @@ begin
     'answer', res.Answer,
     'tree', res.Tree,
     'session', res.Session]);
+end;
+
+
+{ TComposeNode }
+
+constructor TComposeNode.Create;
+begin
+  inherited Create('compose', 'Compose',
+    'Builds a text or a JSON value', 'Logic',
+    'document-edit-symbolic', 'teal');
+  AddInput('in', 'Value');
+  AddOutput('out', 'Result');
+  AddField('value', 'Value', nfMultiline, '{{in}}');
+end;
+
+procedure TComposeNode.Execute(aRun: TNodeRun);
+var
+  txt: RawUtf8;
+begin
+  txt := aRun.Param('value');
+  aRun.Output := _JsonFast(txt);
+  if not _Safe(aRun.Output)^.IsObject and
+     not _Safe(aRun.Output)^.IsArray then
+    RawUtf8ToVariant(txt, aRun.Output);
 end;
 
 

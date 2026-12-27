@@ -441,6 +441,17 @@ begin
       Check(GraphSucceeded(r));
       CheckEqual(_Safe(Find(r, 'm').Output)^.U['text'],
         '[{"text":"edited"},{"text":"B"}]');
+      // a composed value is a text, or JSON when it is an object or an array
+      g.AddNode('words', 'compose', '{"value":"Hello {{$t.go}}"}');
+      g.AddNode('json', 'compose', '{"value":"{\"who\":\"{{$t.go}}\",\"n\":[1,2]}"}');
+      g.AddNode('read', 'compose', '{"value":"{{in.who}} {{in.n.1}}"}');
+      g.AddLink('t', 'out', 'words', 'in');
+      g.AddLink('t', 'out', 'json', 'in');
+      g.AddLink('json', 'out', 'read', 'in');
+      r := Run(g, 'both', '');
+      CheckEqual(ValueText(Find(r, 'words').Output), 'Hello yes');
+      CheckEqual(_Safe(Find(r, 'json').Output)^.U['who'], 'yes');
+      CheckEqual(ValueText(Find(r, 'read').Output), 'yes 2');
       // a node which is not linked is executed
       g.AddNode('alone', 'test.echo', '{"text":"{{$run.who}}"}');
       r := Run(g, 'both', '{"who":"me"}');
@@ -867,11 +878,11 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 4);
+    CheckEqual(_Safe(catalog)^.Count, 5);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
-    CheckEqual(kinds, 'trigger.manual http.request condition test.echo ');
+    CheckEqual(kinds, 'trigger.manual http.request condition compose test.echo ');
     e := _Safe(_Safe(catalog)^.Values[2]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');

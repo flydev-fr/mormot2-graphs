@@ -254,6 +254,10 @@ type
       read fRunner;
   end;
 
+/// the client of a provider
+// - raise EHarnessConfig if its kind is unknown, or its key is not set
+function NewLlmClient(aProvider: TProviderConfig): ILlmClient;
+
 /// raise EHarnessConfig if this folder contains any file
 procedure CheckVoidFolder(const aFolder: TFileName);
 
@@ -332,7 +336,7 @@ end;
 
 { THarnessHost }
 
-function NewClient(aProvider: TProviderConfig): ILlmClient;
+function NewLlmClient(aProvider: TProviderConfig): ILlmClient;
 var
   c: TLlmProviderConfig;
   key: RawUtf8;
@@ -433,7 +437,7 @@ begin
   inherited Create;
   client := aClient;
   if client = nil then
-    client := NewClient(aConfig.Provider);
+    client := NewLlmClient(aConfig.Provider);
   if aConfig.Database <> '' then
     db := Located(aFolder, aConfig.Database);
   fDatabase := THarnessDatabase.Create(db);
