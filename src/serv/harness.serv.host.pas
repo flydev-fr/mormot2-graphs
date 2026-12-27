@@ -41,6 +41,7 @@ uses
   harness.app.improve,
   harness.infra.folder,
   harness.infra.process,
+  harness.infra.cli,
   harness.infra.python,
   harness.infra.store.orm;
 
@@ -74,7 +75,7 @@ type
   /// settings of one agent
   TAgentConfig = class(TSynPersistent)
   protected
-    fModel: RawUtf8;
+    fModel, fCli, fConfigDir: RawUtf8;
     fAllowRun: boolean;
     fMaxTurns, fMaxTokens, fTimeoutSeconds: integer;
     fMaxUsd: double;
@@ -85,6 +86,15 @@ type
     /// default is the Worker model
     property Model: RawUtf8
       read fModel write fModel;
+    /// use an installed program instead of the Provider: claude, codex or agy
+    // - only for the Proposer and the Selector
+    // - MaxTurns is then ignored, and Model may be void for its default one
+    property Cli: RawUtf8
+      read fCli write fCli;
+    /// optional configuration folder of this program, i.e. which account to use
+    // - set as CLAUDE_CONFIG_DIR or CODEX_HOME, e.g. '~/.claude-work'
+    property ConfigDir: RawUtf8
+      read fConfigDir write fConfigDir;
     /// allow this agent to execute commands on this computer
     property AllowRun: boolean
       read fAllowRun write fAllowRun;
@@ -225,6 +235,8 @@ type
     fPython: TPythonCheck;
     fBench: IWorkbench;
     fImprover: TImprover;
+    function NewProposer(aAgent: TAgentConfig;
+      const aDefaultModel: RawUtf8): IProposer;
   public
     /// aClient would replace the Provider settings
     constructor Create(aConfig: THarnessConfig; const aFolder: TFileName;
@@ -307,6 +319,9 @@ begin
     EHarnessConfig.RaiseU('"Worker":{"Model":...} is required');
   if fTasks = nil then
     EHarnessConfig.RaiseU('"Tasks" is required');
+  if (fWorker.Cli <> '') or
+     (fJudge.Cli <> '') then
+    EHarnessConfig.RaiseU('"Cli" is only for the "Proposer" and the "Selector"');
   if not (fParallel or fSequential) then
     EHarnessConfig.RaiseU('"Parallel" or "Sequential" should be true');
 end;
@@ -369,12 +384,38 @@ begin
   FolderToTree(dir, aTree);
 end;
 
+function THarnessHost.NewProposer(aAgent: TAgentConfig;
+  const aDefaultModel: RawUtf8): IProposer;
+var
+  o: TCliOptions;
+begin
+  if aAgent.Cli = '' then
+  begin
+    if aAgent.ConfigDir <> '' then
+      EHarnessConfig.RaiseU('"ConfigDir" needs "Cli"');
+    result := TAgentProposer.Create(fExecutor, aAgent.Options(aDefaultModel));
+    exit;
+  end;
+  if aAgent.MaxTokens > 0 then
+    EHarnessConfig.RaiseU('"MaxTokens" is not supported with "Cli"');
+  o := CliOptions(CliKind(aAgent.Cli));
+  o.Model := aAgent.Model;
+  o.ConfigDir := Utf8ToString(aAgent.ConfigDir);
+  o.AllowRun := aAgent.AllowRun;
+  o.MaxUsd := aAgent.MaxUsd;
+  if aAgent.TimeoutSeconds > 0 then
+    o.TimeoutMs := aAgent.TimeoutSeconds * 1000;
+  result := TCliProposer.Create(o, fRunner.Prices, fDatabase.Trees,
+    fDatabase.Sessions);
+end;
+
 constructor THarnessHost.Create(aConfig: THarnessConfig;
   const aFolder: TFileName; const aClient: ILlmClient);
 var
   client: ILlmClient;
   process: IProcessRunner;
   proposer, selector: IProposer;
+  selecting: TAgentConfig;
   prompts: TWorkPrompts;
   worker, study: TAgentOptions;
   bench: TAgentWorkbench;
@@ -395,7 +436,7 @@ begin
   fDatabase := THarnessDatabase.Create(db);
   if aConfig.Worker.AllowRun or
      aConfig.Proposer.AllowRun or
-     aConfig.Selector.AllowRun then
+     aConfig.Selector.AllowRun then // also used to check the scripts
     process := TProcessRunner.Create;
   fRunner := TAgentRunner.Create(client);
   for i := 0 to high(aConfig.Prices) do
@@ -449,9 +490,13 @@ begin
     tree.Free;
   end;
   study := aConfig.Proposer.Options(worker.Model);
-  proposer := TAgentProposer.Create(fExecutor, study);
-  selector := TAgentProposer.Create(fExecutor,
-    aConfig.Selector.Options(study.Model));
+  proposer := NewProposer(aConfig.Proposer, worker.Model);
+  selecting := aConfig.Selector;
+  if (selecting.Cli = '') and
+     (selecting.Model = '') and
+     (aConfig.Proposer.Cli <> '') then
+    selecting := aConfig.Proposer; // same program and account by default
+  selector := NewProposer(selecting, study.Model);
   fImprover := TImprover.Create(fDatabase.Flows, fDatabase.Trees, fBench,
     proposer, selector);
   modes := [];

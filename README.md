@@ -36,6 +36,24 @@ FPC 3.2.3 or later (Win64, Linux x86_64) or Delphi (Win64). Set `mormot2`, `morm
 Run the same command again to resume: finished steps are read from the journal, and only
 what depends on a modified input is executed. The exit code is 0 only if every task succeeded.
 
+## Claude Code, Codex and Antigravity
+
+The `Proposer` and the `Selector` can use an installed program with its own login, instead of
+the `Provider`. The `Worker` and the `Judge` always use the `Provider`.
+
+    "Proposer": { "Cli": "claude", "ConfigDir": "~/.claude-work", "Model": "opus" }
+
+- `Cli` is `claude`, `codex` or `agy`. A `Selector` with no `Cli` nor `Model` uses the same one.
+- `ConfigDir` selects the account: it is set as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. `agy` has
+  no such option. The default is the usual folder of the program. It can be changed between two
+  runs: finished work is not executed again.
+- `Model` is optional, `TimeoutSeconds` is 1800 by default, `MaxUsd` is only for `claude`.
+- `claude` returns its cost. The others need a `Prices` entry for their `Model`, or `MaxTaskUsd`
+  stops the task; cached tokens are then counted at full price.
+- the program works in a temporary folder and ignores the personal settings where it can.
+  `claude` edits files but runs no command, unless `AllowRun` is set. `codex` runs its commands in
+  its own sandbox. Other environment variables, e.g. API keys, are not transmitted.
+
 An improved harness can be used in any program with `CreateHarnessAgent()`.
 
 `AllowRun` lets an agent execute commands with the rights of the current user. This is not a
@@ -49,7 +67,7 @@ the mission and evidence of each session of the demo.
 
 Differences:
 
-- agents run in process: there is no opencode nor codex command line. Their file layouts
+- the worker runs in process, not in an opencode nor codex command line. Their file layouts
   are supported, and our own agents use the `native` one;
 - the experience library is computed from the journal, so a modified early task executes
   the later ones again if what they learn from it changed;

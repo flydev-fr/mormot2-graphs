@@ -193,6 +193,8 @@ type
     ExitCode: integer;
     /// standard output and errors, as UTF-8
     Output: RawUtf8;
+    /// standard errors, if the implementation does not merge them in Output
+    Errors: RawUtf8;
     /// if Output is not complete
     Truncated: boolean;
   end;
@@ -203,8 +205,10 @@ type
     /// run a shell command from a folder containing the aTree files
     // - aTree is then updated with the files left by the command
     // - aTimeoutMs is mandatory, and aCancel may be nil
+    // - aInput is sent to the standard input
     function Run(const aCommand: RawUtf8; aTree: TFileTree;
-      aTimeoutMs: cardinal; const aCancel: ICancelToken): TProcessResult;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString = ''): TProcessResult;
   end;
 
 /// human readable text of a session end reason, e.g. 'max turns'

@@ -22,21 +22,36 @@ type
   // system environment variables, so no API key would leak this way
   // - warning: it still has the rights of the current user on the whole
   // computer and network - run it in a container if you can not trust it
+  // - properties should be set before the first execution, then is thread-safe
   TProcessRunner = class(TInterfacedObject, IProcessRunner)
   protected
     fMaxOutput: integer;
     fMaxTreeSize: Int64;
+    fUserProfile, fSplitErrors: boolean;
+    fVariables: TRawUtf8DynArray;
   public
     constructor Create; reintroduce;
     // IProcessRunner method
     function Run(const aCommand: RawUtf8; aTree: TFileTree;
-      aTimeoutMs: cardinal; const aCancel: ICancelToken): TProcessResult;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString = ''): TProcessResult;
     /// maximum bytes kept from the console output - 1MB by default
     property MaxOutput: integer
       read fMaxOutput write fMaxOutput;
     /// maximum bytes of files left by the command - 256MB by default
     property MaxTreeSize: Int64
       read fMaxTreeSize write fMaxTreeSize;
+    /// give access to the actual home folders of the current user
+    // - needed by the programs which have their own login
+    // - other environment variables, e.g. the API keys, are still hidden
+    property UserProfile: boolean
+      read fUserProfile write fUserProfile;
+    /// additional 'name=value' environment variables
+    property Variables: TRawUtf8DynArray
+      read fVariables write fVariables;
+    /// fill TProcessResult.Errors instead of appending errors to Output
+    property SplitErrors: boolean
+      read fSplitErrors write fSplitErrors;
   end;
 
 
@@ -49,7 +64,19 @@ type
     Max: integer;
     Truncated: boolean;
     function OnOutput(const aText: RawByteString; aPid: cardinal): boolean;
+    function AsUtf8: RawUtf8;
   end;
+
+function TOutputCollector.AsUtf8: RawUtf8;
+begin
+  if IsValidUtf8(Text) or
+     (Truncated and
+      IsValidUtf8(copy(Text, 1,
+        Utf8TruncatedLength(Text, length(Text) - 1)))) then
+    result := Text
+  else
+    result := AnsiToUtf8(Text, CP_OEM);
+end;
 
 function TOutputCollector.OnOutput(const aText: RawByteString;
   aPid: cardinal): boolean;
@@ -74,7 +101,8 @@ begin
   fMaxTreeSize := 256 shl 20;
 end;
 
-function MinimalEnvironment(const aHome, aTemp: TFileName): TRunArg;
+function MinimalEnvironment(const aHome, aTemp: TFileName;
+  aUserProfile: boolean; const aVariables: TRawUtf8DynArray): TRunArg;
 
   procedure Add(const aName, aValue: TFileName);
   begin
@@ -90,28 +118,49 @@ const
     {$else}
     'PATH', 'LANG', 'LC_ALL'
     {$endif OSWINDOWS});
+  PROFILE: array[0..{$ifdef OSWINDOWS} 9 {$else} 5 {$endif}] of TFileName = (
+    {$ifdef OSWINDOWS}
+    'APPDATA', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'ProgramData',
+    'ProgramFiles', 'PUBLIC', 'USERDOMAIN', 'USERNAME', 'USERPROFILE'
+    {$else}
+    'HOME', 'USER', 'LOGNAME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
+    'XDG_RUNTIME_DIR'
+    {$endif OSWINDOWS});
 var
   i: PtrInt;
 begin
   result := '';
   for i := 0 to high(KEPT) do
     Add(KEPT[i], GetEnvironmentVariable(KEPT[i]));
-  Add('HOME', aHome);
+  if aUserProfile then
+    for i := 0 to high(PROFILE) do
+      Add(PROFILE[i], GetEnvironmentVariable(PROFILE[i]))
+  else
+  begin
+    Add('HOME', aHome);
+    {$ifdef OSWINDOWS}
+    Add('USERPROFILE', aHome);
+    {$endif OSWINDOWS}
+  end;
   {$ifdef OSWINDOWS}
   Add('TEMP', aTemp);
   Add('TMP', aTemp);
-  Add('USERPROFILE', aHome);
   {$else}
   Add('TMPDIR', aTemp);
   {$endif OSWINDOWS}
+  for i := 0 to high(aVariables) do
+    result := result + TRunArg(Utf8ToString(aVariables[i])) + #0;
 end;
 
 function TProcessRunner.Run(const aCommand: RawUtf8; aTree: TFileTree;
-  aTimeoutMs: cardinal; const aCancel: ICancelToken): TProcessResult;
+  aTimeoutMs: cardinal; const aCancel: ICancelToken;
+  const aInput: RawByteString): TProcessResult;
 var
+  env: TRunArg;
+  options: TRunOptions;
   root, work, home, temp: TFileName;
   p: TExternalProcess;
-  output: TOutputCollector;
+  output, errors: TOutputCollector;
   deadline: Int64;
   started: boolean;
 begin
@@ -120,24 +169,34 @@ begin
   result.ExitCode := -1;
   root := NewTemporaryFolder;
   output := TOutputCollector.Create;
+  errors := TOutputCollector.Create;
   try
     work := EnsureDirectoryExists(root + 'work');
     home := EnsureDirectoryExists(root + 'home');
     temp := EnsureDirectoryExists(root + 'temp');
     TreeToFolder(aTree, work);
     output.Max := fMaxOutput;
+    errors.Max := fMaxOutput;
+    env := MinimalEnvironment(home, temp, fUserProfile, fVariables);
+    options := RUN_PROCESS + [roCloseChildren];
+    if aInput <> '' then
+      options := options - [roStdinNull] + [roStdinPipe];
+    if fSplitErrors then
+      options := options - [roStderrMerge] + [roStderrPipe];
     p := TExternalProcess.Create;
     try
       p.OnOutput := output.OnOutput;
+      if fSplitErrors then
+        p.OnError := errors.OnOutput;
+      if aInput <> '' then
+        p.StdinContent := aInput;
       deadline := GetTickCount64 + aTimeoutMs;
       {$ifdef OSWINDOWS}
       // cmd.exe has its own quoting rules: /s only removes the outer quotes
       started := p.Start(TRunArg('cmd.exe /d /s /c "' +
-        Utf8ToString(aCommand) + '"'), MinimalEnvironment(home, temp), work,
-        RUN_PROCESS + [roCloseChildren]);
+        Utf8ToString(aCommand) + '"'), env, work, options);
       {$else}
-      started := p.Start(['/bin/sh', '-c', aCommand],
-        MinimalEnvironment(home, temp), work, RUN_PROCESS + [roCloseChildren]);
+      started := p.Start(['/bin/sh', '-c', aCommand], env, work, options);
       {$endif OSWINDOWS}
       if not started then
         result.State := psNotStarted
@@ -168,16 +227,12 @@ begin
       p.Free; // also kills any remaining child, and its background thread
     end;
     result.Truncated := output.Truncated;
-    if IsValidUtf8(output.Text) or
-       output.Truncated and
-       IsValidUtf8(copy(output.Text, 1,
-         Utf8TruncatedLength(output.Text, length(output.Text) - 1))) then
-      result.Output := output.Text
-    else
-      result.Output := AnsiToUtf8(output.Text, CP_OEM);
+    result.Output := output.AsUtf8;
+    result.Errors := errors.AsUtf8;
     if result.State <> psNotStarted then
       FolderToTree(work, aTree, fMaxTreeSize);
   finally
+    errors.Free;
     output.Free;
     DeleteFolder(root);
   end;
