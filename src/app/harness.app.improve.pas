@@ -200,6 +200,8 @@ type
     procedure Judge(aResult: TTaskResult);
     /// all tasks of the workbench, in their order of execution
     function Streams: TTaskStreamDynArray;
+    /// prefix of the name of every flow of this execution
+    function Space: RawUtf8;
     /// number of candidates or rounds - default 1
     property K: integer
       read fK write fK;
@@ -1442,6 +1444,11 @@ begin
   fConcurrency := 2;
   fDomainConcurrency := 1;
   fAttempts := 2;
+end;
+
+function TImprover.Space: RawUtf8;
+begin
+  result := RunNamespace(fBench, hmParallel, fK, fSeed, fTag);
 end;
 
 procedure TImprover.Log(const aFmt: RawUtf8; const aArgs: array of const);

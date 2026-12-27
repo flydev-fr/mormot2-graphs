@@ -70,6 +70,8 @@ type
   /// one attempt of a step, as plain values
   TStepInfo = record
     Flow: TID;
+    /// what identifies an execution: see TImprover.Space
+    Space: RawUtf8;
     Task: RawUtf8;
     /// the TPlanNode.Name
     Node: RawUtf8;
@@ -315,6 +317,7 @@ begin
   Finalize(result);
   FillCharFast(result, SizeOf(result), 0);
   ParseStepKey(aFlowName, aStep.Key, result.Task, result.Node, result.Part);
+  result.Space := copy(aFlowName, 1, PosExChar('/', aFlowName) - 1);
   result.Flow := aStep.Flow;
   result.Key := aStep.Key;
   result.State := aStep.State;

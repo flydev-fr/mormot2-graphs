@@ -147,6 +147,7 @@ begin
     for i := 0 to high(steps) do
     begin
       Check(steps[i].State = fsCompleted);
+      CheckEqual(steps[i].Space, job.Improver.Space);
       found := false;
       for j := 0 to high(plan) do
         if plan[j].Name = steps[i].Node then
