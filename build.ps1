@@ -58,7 +58,7 @@ if ($NoRun) { exit 0 }
 $result = if ($Compiler -eq 'linux') { wsl -e (ConvertTo-Wsl $exe) } else { & $exe --noenter }
 $code = $LASTEXITCODE
 $result
-# an exception within a test is displayed, but not counted as a failure
+# just to be sure: a failure or an exception already sets the exit code to 1
 if ($code -eq 0 -and (($result | Select-String '^! Raised') -or
     -not ($result | Select-String 'All tests passed successfully'))) { exit 1 }
 exit $code
