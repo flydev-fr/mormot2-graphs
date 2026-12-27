@@ -19,7 +19,8 @@ uses
   mormot.db.raw.sqlite3,
   harness.dom.tree,
   harness.dom.store,
-  harness.dom.agent;
+  harness.dom.agent,
+  harness.dom.flow;
 
 type
   /// ITreeRepository over any IRestOrm storage
@@ -48,6 +49,21 @@ type
     function ChildrenOf(aID: TID): TIDDynArray;
   end;
 
+  /// IFlowRepository over any IRestOrm storage
+  TFlowRepositoryOrm = class(TInterfacedObject, IFlowRepository)
+  protected
+    fOrm: IRestOrm;
+  public
+    constructor Create(const aOrm: IRestOrm); reintroduce;
+    // IFlowRepository methods
+    function Open(const aName: RawUtf8): TID;
+    procedure Save(aStep: TOrmFlowStep);
+    function FindCompleted(aFlow: TID; const aKey, aFingerprint: RawUtf8;
+      aStep: TOrmFlowStep): boolean;
+    function Steps(aFlow: TID): TOrmFlowStepObjArray;
+    function Spent(aFlow: TID): double;
+  end;
+
   /// owns the SQLite3 database, and publishes its repositories
   THarnessDatabase = class(TSynPersistent)
   protected
@@ -55,6 +71,7 @@ type
     fOrm: IRestOrm;
     fTrees: ITreeRepository;
     fSessions: ISessionRepository;
+    fFlows: IFlowRepository;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -68,6 +85,9 @@ type
     /// the agent sessions
     property Sessions: ISessionRepository
       read fSessions;
+    /// the workflows journal
+    property Flows: IFlowRepository
+      read fFlows;
   end;
 
 
@@ -223,6 +243,73 @@ begin
     TInt64DynArray(result));
 end;
 
+{ TFlowRepositoryOrm }
+
+constructor TFlowRepositoryOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fOrm := aOrm;
+end;
+
+function TFlowRepositoryOrm.Open(const aName: RawUtf8): TID;
+var
+  rec: TOrmFlow;
+begin
+  rec := TOrmFlow.Create;
+  try
+    if fOrm.Retrieve('Name=?', [], [aName], rec) then
+    begin
+      result := rec.IDValue;
+      if not fOrm.ExecuteFmt('update FlowStep set State=? where Flow=? and State=?',
+          [], [ord(fsInterrupted), result, ord(fsRunning)]) then
+        EHarnessStore.RaiseUtf8('%.Open failed for [%]', [self, aName]);
+      exit;
+    end;
+    rec.Name := aName;
+    rec.CreatedAt := UnixMSTimeUtc;
+    result := fOrm.Add(rec, {senddata=}true);
+    if result = 0 then
+      EHarnessStore.RaiseUtf8('%.Open failed for [%]', [self, aName]);
+  finally
+    rec.Free;
+  end;
+end;
+
+procedure TFlowRepositoryOrm.Save(aStep: TOrmFlowStep);
+var
+  ok: boolean;
+begin
+  if aStep.IDValue = 0 then
+    ok := fOrm.Add(aStep, {senddata=}true) <> 0
+  else
+    ok := fOrm.Update(aStep);
+  if not ok then
+    EHarnessStore.RaiseUtf8('%.Save failed for [%]', [self, aStep.Key]);
+end;
+
+function TFlowRepositoryOrm.FindCompleted(aFlow: TID;
+  const aKey, aFingerprint: RawUtf8; aStep: TOrmFlowStep): boolean;
+begin
+  result := fOrm.Retrieve(
+    'Flow=? and Key=? and Fingerprint=? and State=? order by RowID desc limit 1',
+    [], [aFlow, aKey, aFingerprint, ord(fsCompleted)], aStep);
+end;
+
+function TFlowRepositoryOrm.Steps(aFlow: TID): TOrmFlowStepObjArray;
+begin
+  result := nil;
+  fOrm.RetrieveListObjArray(result, TOrmFlowStep, 'Flow=? order by RowID', [aFlow]);
+end;
+
+function TFlowRepositoryOrm.Spent(aFlow: TID): double;
+var
+  usd: RawUtf8;
+begin
+  usd := fOrm.OneFieldValue(TOrmFlowStep, 'sum(Usd)', 'Flow=?', [], [aFlow]);
+  result := GetExtended(pointer(usd));
+end;
+
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -234,7 +321,8 @@ begin
   if fn = '' then
     fn := SQLITE_MEMORY_DATABASE_NAME;
   fRest := TRestServerDB.CreateSqlite3([
-    TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession], fn);
+    TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
+    TOrmFlow, TOrmFlowStep], fn);
   if aFileName <> '' then
   begin
     fRest.DB.WalMode := true;
@@ -243,10 +331,14 @@ begin
   fOrm := fRest.Orm;
   fTrees := TTreeRepositoryOrm.Create(fOrm);
   fSessions := TSessionRepositoryOrm.Create(fOrm);
+  fFlows := TFlowRepositoryOrm.Create(fOrm);
+  fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
+  fRest.Server.CreateSqlMultiIndex(TOrmAgentSession, ['ParentSession'], false);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fFlows := nil;
   fSessions := nil;
   fTrees := nil;
   fOrm := nil; // to be released before its fRest owner

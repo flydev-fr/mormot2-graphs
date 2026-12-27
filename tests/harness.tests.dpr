@@ -17,7 +17,8 @@ uses
   mormot.db.raw.sqlite3.static,
   test.harness.tree,
   test.harness.store,
-  test.harness.agent;
+  test.harness.agent,
+  test.harness.flow;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -25,6 +26,7 @@ type
     procedure Domain;
     procedure Infrastructure;
     procedure Agents;
+    procedure Orchestration;
   end;
 
 procedure THarnessTests.Domain;
@@ -40,6 +42,11 @@ end;
 procedure THarnessTests.Agents;
 begin
   AddCase([TTestTools, TTestSession, TTestProcess]);
+end;
+
+procedure THarnessTests.Orchestration;
+begin
+  AddCase([TTestFlow]);
 end;
 
 begin

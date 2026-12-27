@@ -1,0 +1,472 @@
+/// durable execution of workflows, as regular pascal code
+// - part of the harness2-pascal project
+unit harness.app.flow;
+
+{
+  *****************************************************************************
+
+    A workflow is a method calling TFlow.Step and TFlow.Parallel. Each step is
+    journaled with a key and the fingerprint of its inputs. When the same code
+    is executed again, e.g. after a crash, finished steps are not executed:
+    their stored output is returned.
+
+    A step should therefore get all what it needs from its fingerprinted
+    inputs, and return all what is needed after it as its Output.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  classes,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.variants,
+  mormot.core.threads,
+  mormot.orm.core,
+  harness.dom.agent,
+  harness.dom.flow;
+
+type
+  TFlow = class;
+
+  /// what a step callback receives, and should fill
+  // - a step fails if its callback raises an exception
+  TFlowContext = class
+  protected
+    fFlow: TFlow;
+    fKey, fPreviousError: RawUtf8;
+    fIndex, fAttempt: integer;
+    fCancel: ICancelToken;
+  public
+    /// the JSON result to be stored
+    Output: variant;
+    /// cost of this execution - kept even if the step failed
+    Usd: double;
+    /// to be set to false if Usd is not the whole cost
+    Priced: boolean;
+    /// optional TOrmAgentSession identifier
+    Session: TID;
+    property Flow: TFlow
+      read fFlow;
+    property Key: RawUtf8
+      read fKey;
+    /// position in the TFlow.Parallel array, or 0
+    property Index: integer
+      read fIndex;
+    /// 1 for the first try
+    property Attempt: integer
+      read fAttempt;
+    /// why the previous attempt failed, e.g. to be given to the model
+    property PreviousError: RawUtf8
+      read fPreviousError;
+    /// may be nil
+    property Cancel: ICancelToken
+      read fCancel;
+  end;
+
+  /// the code of a step
+  // - executed from a background thread by TFlow.Parallel
+  TOnFlowStep = procedure(aContext: TFlowContext) of object;
+
+  /// definition of a step
+  TFlowStep = record
+    Key: RawUtf8;
+    Fingerprint: RawUtf8;
+    OnExecute: TOnFlowStep;
+    /// how many times the step may be executed until it succeeds
+    Attempts: integer;
+  end;
+  TFlowStepDynArray = array of TFlowStep;
+
+  /// outcome of a step
+  TFlowResult = record
+    State: TFlowState;
+    Output: variant;
+    Error: RawUtf8;
+    /// true if the step was not executed, thanks to the journal
+    Resumed: boolean;
+  end;
+  TFlowResultDynArray = array of TFlowResult;
+
+  /// a workflow in execution
+  // - Step and Parallel are thread-safe, and can be nested
+  // - a given flow should not be executed by several processes at once
+  TFlow = class(TSynPersistent)
+  protected
+    fRepository: IFlowRepository;
+    fCancel: ICancelToken;
+    fSafe: TOSLightLock;
+    fID: TID;
+    fName: RawUtf8;
+    fSpent, fMaxUsd: double;
+    fUnpriced: boolean;
+    fActive: TRawUtf8DynArray;
+    procedure Enter(const aKey: RawUtf8);
+    procedure Leave(const aKey: RawUtf8);
+    function CanStart(out aReason: RawUtf8): boolean;
+    procedure Spend(aUsd: double; aPriced: boolean);
+    function GetSpentUsd: double;
+    function DoStep(const aStep: TFlowStep; aIndex: integer): TFlowResult;
+  public
+    /// create a new flow, or resume an existing one
+    constructor Create(const aRepository: IFlowRepository;
+      const aName: RawUtf8; const aCancel: ICancelToken = nil); reintroduce;
+    destructor Destroy; override;
+    /// execute one step - never raise an exception from the callback
+    function TryStep(const aKey, aFingerprint: RawUtf8;
+      const aOnExecute: TOnFlowStep; aAttempts: integer = 1): TFlowResult;
+    /// execute one step, and return its output
+    // - raise EFlow if it did not complete
+    function Step(const aKey, aFingerprint: RawUtf8;
+      const aOnExecute: TOnFlowStep; aAttempts: integer = 1): variant;
+    /// execute several steps, at most aConcurrency at the same time
+    // - results are in the same order as the steps: a failure is reported in
+    // its own result, with no impact on the others
+    function Parallel(const aSteps: TFlowStepDynArray;
+      aConcurrency: integer): TFlowResultDynArray;
+    /// stable name of this flow
+    property Name: RawUtf8
+      read fName;
+    /// identifier in the journal
+    property ID: TID
+      read fID;
+    /// no new step will start once this amount is reached - 0 for no limit
+    // - previous executions of the same flow are included
+    property MaxUsd: double
+      read fMaxUsd write fMaxUsd;
+    /// total cost, previous executions and failed attempts included
+    property SpentUsd: double
+      read GetSpentUsd;
+    /// true if some costs are unknown during this execution
+    property Unpriced: boolean
+      read fUnpriced;
+  end;
+
+/// create a step definition
+function FlowStep(const aKey, aFingerprint: RawUtf8;
+  const aOnExecute: TOnFlowStep; aAttempts: integer = 1): TFlowStep;
+
+/// compute a step fingerprint from its inputs
+// - values are delimited, so ['ab','c'] differs from ['a','bc']
+function Fingerprint(const aInputs: array of RawUtf8): RawUtf8;
+
+
+implementation
+
+uses
+  mormot.crypt.core;
+
+function FlowStep(const aKey, aFingerprint: RawUtf8;
+  const aOnExecute: TOnFlowStep; aAttempts: integer): TFlowStep;
+begin
+  result.Key := aKey;
+  result.Fingerprint := aFingerprint;
+  result.OnExecute := aOnExecute;
+  result.Attempts := aAttempts;
+end;
+
+function Fingerprint(const aInputs: array of RawUtf8): RawUtf8;
+var
+  sha: TSha256;
+  dig: TSha256Digest;
+  i: PtrInt;
+begin
+  sha.Init;
+  for i := 0 to high(aInputs) do
+  begin
+    sha.Update(FormatUtf8('%:', [length(aInputs[i])]));
+    sha.Update(aInputs[i]);
+  end;
+  sha.Final(dig);
+  result := Sha256DigestToString(dig);
+end;
+
+
+type
+  /// executes the items of a TFlow.Parallel call
+  TFlowPool = class
+  public
+    Flow: TFlow;
+    Steps: TFlowStepDynArray;
+    Results: TFlowResultDynArray;
+    Next: integer;
+    procedure Work;
+  end;
+
+  TFlowThread = class(TThread)
+  protected
+    fPool: TFlowPool;
+    procedure Execute; override;
+  end;
+
+procedure TFlowPool.Work;
+var
+  i: integer;
+begin
+  repeat
+    i := InterlockedIncrement(Next) - 1;
+    if i >= length(Steps) then
+      exit;
+    try
+      Results[i] := Flow.DoStep(Steps[i], i);
+    except
+      on E: Exception do // e.g. the journal is not available
+      begin
+        Results[i].State := fsFailed;
+        Results[i].Error := StringToUtf8(E.Message);
+      end;
+    end;
+  until false;
+end;
+
+procedure TFlowThread.Execute;
+begin
+  SetCurrentThreadName('flow');
+  fPool.Work;
+end;
+
+
+{ TFlow }
+
+constructor TFlow.Create(const aRepository: IFlowRepository;
+  const aName: RawUtf8; const aCancel: ICancelToken);
+begin
+  inherited Create;
+  fSafe.Init;
+  if aName = '' then
+    EFlow.RaiseUtf8('%.Create: a name is required', [self]);
+  fRepository := aRepository;
+  fName := aName;
+  fCancel := aCancel;
+  fID := fRepository.Open(aName);
+  fSpent := fRepository.Spent(fID);
+end;
+
+destructor TFlow.Destroy;
+begin
+  fSafe.Done;
+  inherited Destroy;
+end;
+
+procedure TFlow.Enter(const aKey: RawUtf8);
+begin
+  fSafe.Lock;
+  try
+    if FindRawUtf8(fActive, aKey) >= 0 then
+      EFlow.RaiseUtf8('Step [%] is already running', [aKey]);
+    AddRawUtf8(fActive, aKey);
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
+procedure TFlow.Leave(const aKey: RawUtf8);
+begin
+  fSafe.Lock;
+  try
+    DeleteRawUtf8(fActive, FindRawUtf8(fActive, aKey));
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
+procedure TFlow.Spend(aUsd: double; aPriced: boolean);
+begin
+  fSafe.Lock;
+  try
+    fSpent := fSpent + aUsd;
+    if not aPriced then
+      fUnpriced := true;
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
+function TFlow.GetSpentUsd: double;
+begin
+  fSafe.Lock;
+  try
+    result := fSpent;
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
+function TFlow.CanStart(out aReason: RawUtf8): boolean;
+begin
+  result := false;
+  if (fCancel <> nil) and
+     fCancel.Cancelled then
+    aReason := 'cancelled'
+  else if (fMaxUsd > 0) and
+          (SpentUsd >= fMaxUsd) then
+    aReason := 'budget exhausted'
+  else if (fMaxUsd > 0) and
+          fUnpriced then
+    aReason := 'unknown cost: the budget can not be enforced'
+  else
+    result := true;
+end;
+
+function TFlow.DoStep(const aStep: TFlowStep; aIndex: integer): TFlowResult;
+var
+  rec: TOrmFlowStep;
+  ctx: TFlowContext;
+  reason, previous: RawUtf8;
+  attempt: integer;
+  start: Int64;
+begin
+  Finalize(result);
+  FillCharFast(result, SizeOf(result), 0);
+  if (aStep.Key = '') or
+     not Assigned(aStep.OnExecute) then
+    EFlow.RaiseUtf8('%: invalid step [%]', [self, aStep.Key]);
+  Enter(aStep.Key);
+  try
+    rec := TOrmFlowStep.Create;
+    try
+      if fRepository.FindCompleted(fID, aStep.Key, aStep.Fingerprint, rec) then
+      begin
+        result.State := fsCompleted;
+        result.Output := rec.Output;
+        result.Resumed := true;
+        exit;
+      end;
+    finally
+      rec.Free;
+    end;
+    result.State := fsSkipped;
+    previous := '';
+    attempt := 0;
+    repeat
+      inc(attempt);
+      if not CanStart(reason) then
+      begin
+        // a previous attempt may have failed
+        if result.State = fsSkipped then
+          result.Error := reason;
+        exit;
+      end;
+      rec := TOrmFlowStep.Create;
+      ctx := TFlowContext.Create;
+      try
+        ctx.fFlow := self;
+        ctx.fKey := aStep.Key;
+        ctx.fIndex := aIndex;
+        ctx.fAttempt := attempt;
+        ctx.fPreviousError := previous;
+        ctx.fCancel := fCancel;
+        ctx.Priced := true;
+        rec.Flow := fID;
+        rec.Key := aStep.Key;
+        rec.Fingerprint := aStep.Fingerprint;
+        rec.Attempt := attempt;
+        rec.State := fsRunning;
+        rec.StartedAt := UnixMSTimeUtc;
+        fRepository.Save(rec);
+        start := GetTickCount64;
+        try
+          aStep.OnExecute(ctx);
+          rec.State := fsCompleted;
+          rec.Output := ctx.Output;
+        except
+          on E: Exception do
+          begin
+            rec.State := fsFailed;
+            rec.Error := StringToUtf8(E.Message);
+            if rec.Error = '' then
+              rec.Error := ClassNameShort(E)^;
+          end;
+        end;
+        rec.ElapsedMs := GetTickCount64 - start;
+        rec.Usd := ctx.Usd;
+        rec.Priced := ctx.Priced;
+        rec.Session := ctx.Session;
+        Spend(ctx.Usd, ctx.Priced);
+        fRepository.Save(rec);
+        result.State := rec.State;
+        result.Error := rec.Error;
+        result.Output := rec.Output;
+        previous := rec.Error;
+      finally
+        ctx.Free;
+        rec.Free;
+      end;
+    until (result.State = fsCompleted) or
+          (attempt >= aStep.Attempts);
+  finally
+    Leave(aStep.Key);
+  end;
+end;
+
+function TFlow.TryStep(const aKey, aFingerprint: RawUtf8;
+  const aOnExecute: TOnFlowStep; aAttempts: integer): TFlowResult;
+begin
+  result := DoStep(FlowStep(aKey, aFingerprint, aOnExecute, aAttempts), 0);
+end;
+
+function TFlow.Step(const aKey, aFingerprint: RawUtf8;
+  const aOnExecute: TOnFlowStep; aAttempts: integer): variant;
+var
+  r: TFlowResult;
+begin
+  r := TryStep(aKey, aFingerprint, aOnExecute, aAttempts);
+  if r.State <> fsCompleted then
+    EFlow.RaiseUtf8('Step [%] %: %', [aKey, ToText(r.State), r.Error]);
+  result := r.Output;
+end;
+
+function TFlow.Parallel(const aSteps: TFlowStepDynArray;
+  aConcurrency: integer): TFlowResultDynArray;
+var
+  pool: TFlowPool;
+  thread: array of TFlowThread;
+  i, j, n: PtrInt;
+begin
+  result := nil;
+  for i := 0 to high(aSteps) do
+    for j := 0 to i - 1 do
+      if aSteps[i].Key = aSteps[j].Key then
+        EFlow.RaiseUtf8('Duplicated step [%]', [aSteps[i].Key]);
+  pool := TFlowPool.Create;
+  try
+    pool.Flow := self;
+    pool.Steps := aSteps;
+    SetLength(pool.Results, length(aSteps));
+    n := aConcurrency;
+    if n > length(aSteps) then
+      n := length(aSteps);
+    // the current thread is one of the workers
+    thread := nil;
+    if n > 1 then
+      SetLength(thread, n - 1);
+    try
+      for i := 0 to high(thread) do
+      begin
+        thread[i] := TFlowThread.Create({suspended=}true);
+        thread[i].fPool := pool;
+        thread[i].Start;
+      end;
+      pool.Work;
+    finally
+      for i := 0 to high(thread) do
+        if thread[i] <> nil then
+        begin
+          thread[i].WaitFor;
+          thread[i].Free;
+        end;
+    end;
+    result := pool.Results;
+  finally
+    pool.Free;
+  end;
+end;
+
+end.
