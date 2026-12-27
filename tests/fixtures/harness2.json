@@ -1,0 +1,1106 @@
+{
+ "prompts": {
+  "min.opencode.propose.INV.1.1.0": "e25e19aae4697888a5e91146b0a240ab6f6e2e6b07f65e5bf66762d9c85a5e9e",
+  "min.opencode.propose.INV.3.2.0": "7c706e54fcc4a3d5ce1f0938da67c185a7e7dea9deeeab90daccf2ce4a58e682",
+  "min.opencode.propose.INV.2.1.1": "4f1d95081dffaaac695b481bc5b4e1a8d4eaab0d600dcf4cb0d4ad0051a2fc57",
+  "min.opencode.propose.INV.2.2.2": "7fe028672ee427889d4dd88baae2884afdc62c3111640a3f854745877b05e9ef",
+  "min.opencode.propose.DOM.1.1.0": "858ff0a854ba646958433ac6935a3cfbd2f138e5a253153ba828c8d98faa8f8c",
+  "min.opencode.propose.DOM.3.2.0": "8bc0ba358e571253ff5fcf3f9eb3d1d94ff8f84ebcc4144d54da0630236d1dea",
+  "min.opencode.propose.DOM.2.1.1": "b02be5df1988a5b91e7407535918f32b9df2cd1104a8a163763bf1a5f2502cbf",
+  "min.opencode.propose.DOM.2.2.2": "3107b71f5e3362d1490c26f35e17cd2dba50731d6a94970af080ffce30c3d91f",
+  "min.opencode.aggregate.1": "b00fc64eb2f2b2f2e7bb8980fa3d2ccc8b2035fb5092e00dad4dac739f25a6cc",
+  "min.opencode.aggregate.2": "0183614ef87cc236bbef52ea72f042224fa2f99902c26f712bfec177bbfe9c34",
+  "min.opencode.aggregate.5": "35d38ac9683169d928cb6fd571828f47deb24c950aec2a97654810c1aee8bbc5",
+  "min.opencode.round.1.2": "910b2ae5de216098ec61cb5e3a4a57ff52755d87289354761eee07e19dec52ff",
+  "min.opencode.round.2.2": "e3f59529211e98ec8434b066bbf89a83eec53c0c3a867107215cfb24082da4f4",
+  "min.opencode.round.2.3": "5aa2caa2627943b90debb957baa326562a941f4955206f9bca55a02350acb7fa",
+  "min.codex.propose.INV.1.1.0": "ab463dfc415d88b0f414a85f887ab26a19217cc576c7e94e7c4dd64e98369b61",
+  "min.codex.propose.INV.3.2.0": "d5af33e3c9dd745f48cc6e7843772044a3b3cd649f5cf317bc9a01f270941e6d",
+  "min.codex.propose.INV.2.1.1": "4f571ec965055dedec37cf7e65bd02384d95e85a1766b7477a68e9f51448de91",
+  "min.codex.propose.INV.2.2.2": "ce45519f25e2174ab7665574ad1b24fbc88117659496b95fb7eab688e449c140",
+  "min.codex.propose.DOM.1.1.0": "ca9bddfd722729546ec61ff484add99137582999216ac82891eed41cee9e527a",
+  "min.codex.propose.DOM.3.2.0": "2e37d4cfdf4e3f6a3944fc7ea1730b138c80f97fb0c2793616add77b2b41b8ac",
+  "min.codex.propose.DOM.2.1.1": "baf7b8708275b38fb246e710daadb76aa89e1faa5de5797b7f8a492d8057d246",
+  "min.codex.propose.DOM.2.2.2": "e2772e6d31b9198ca0ef62012974b263242a3f7e2372e4cd09f769b3b2433e55",
+  "min.codex.aggregate.1": "662823163a4fee3e1a696d3c129dcc8b8b6a0199d932f5a559b2b644c22e624f",
+  "min.codex.aggregate.2": "ff41ce5f8845a1020468f641f6fa1cfa86cf788f9317e27e183c3318c577d7fe",
+  "min.codex.aggregate.5": "2996b16fda14eb6a41a4b2829b972b581ad32aa5bab71c98e287c62dc118faff",
+  "min.codex.round.1.2": "ed6723d05cf2e86267eed7798fdf27f292310173a8d9c3f60f8102869b86e174",
+  "min.codex.round.2.2": "864a4a95cd82446ca646db35a820eab7a466defb70ca23daa6cb14ab288e9d11",
+  "min.codex.round.2.3": "38e7d32594da1d78399fc91bfe861a804d4809936bc2200111f518dfc788ac8f",
+  "min.select": "d6e2ce31d1eae42b79639b8fe4adc166b417caf0c46d5f80910f1ba0e41358b4",
+  "min.select.assets": "2556460e178e11d5380c26f5533d952d625b58ff6051c3569880a26af5689dda",
+  "min.experience": "74a932c7225d4cbc4710fad12d03a8ccfa30c83cd4c2b758389c68f61c8ac180",
+  "full.opencode.propose.INV.1.1.0": "8e6b86ac0eea1506e6eeff3116846b9da1b043430cf0b8b2fcd32b726b697618",
+  "full.opencode.propose.INV.3.2.0": "366bbdfd14a5f81a760d92b12202af9de30cbf4178259d954bdcac593532b01c",
+  "full.opencode.propose.INV.2.1.1": "9b5cb185aedbb9357d9701cbdcf26662fe91f29db151f310a71072a78d5e8e12",
+  "full.opencode.propose.INV.2.2.2": "5be57aec409a55afa3d8caea7d9f0db05f8048169b1f18b5ec1dec285e1033fb",
+  "full.opencode.propose.DOM.1.1.0": "c1aa08659e09da0794297f3d810ef7e08e06f9ae773364f3b36780d46546aeed",
+  "full.opencode.propose.DOM.3.2.0": "aa9d37e60605c2814bef0a2bd1a66e0d9faefb21aecc9b1ec2d2b964a0038244",
+  "full.opencode.propose.DOM.2.1.1": "8fa018a7c36f9f7a190b07d647c1d6bf3f99d53b0ae72187c999d409efcc184e",
+  "full.opencode.propose.DOM.2.2.2": "2e5d526205a5ac0a06da59164785c7bd754cbeafa733dd1c0f70a87671f7e815",
+  "full.opencode.aggregate.1": "9140f8db4e1b820ec244a3307b3b8b096dae335687a3eccc5bf3c02ece220337",
+  "full.opencode.aggregate.2": "673b058283b1abeb0ba9d7ea2f91dddb5d751dde598158d92a93b5c9521ef6a3",
+  "full.opencode.aggregate.5": "569b02e418e3326fb6ab13cbbb47981e19c7f761e6b76d656e8aa59ba0179da1",
+  "full.opencode.round.1.2": "18cfad54f901cd7daf042722972fd6f22cfd515ac84619fa29a0785c96dd4139",
+  "full.opencode.round.2.2": "e0a3e8bd2d95c132bd047c87836d4af87260ee1fb135fa7ae00fcee640451e5a",
+  "full.opencode.round.2.3": "bef659c2e3e65b3f265eb03e1a30c8a3b46ed4025c11e67be1bbf08e8971ee9b",
+  "full.codex.propose.INV.1.1.0": "489188fafe4730255d5a1217142eddbca58628df1a498487335a15b487f4bbaa",
+  "full.codex.propose.INV.3.2.0": "dda223439876691e007109b7cbaea6ac5deeb2b78969bda55103c30aef632cc2",
+  "full.codex.propose.INV.2.1.1": "7876d64bb1f0820fa04dcb9685196be02b2502b24a8ef58969016fd05f940783",
+  "full.codex.propose.INV.2.2.2": "9ed166b00f5532d9624f50a131255d19a14d7807863c501f1897fcd0348870e3",
+  "full.codex.propose.DOM.1.1.0": "5bfc16412e01859e615bcc581a16099bd1f8cdc528c2b79ccec90642361931f0",
+  "full.codex.propose.DOM.3.2.0": "ccb2675fd57619b930a47e95a75c6840290169fe7f5120f9cc8ab96458c95333",
+  "full.codex.propose.DOM.2.1.1": "f7a781248daa210a7ac986154f7c5df887a52e741b95fce4c18e9d8ea896b960",
+  "full.codex.propose.DOM.2.2.2": "5e6e921c8a4ea1645fa08a6065d18ee1306277e1690f65953a2faa85a324a61c",
+  "full.codex.aggregate.1": "5bd7bd8dd3b30be45efaefda8383cb88a71aabfebcc4429a425db038f5cbc4ee",
+  "full.codex.aggregate.2": "caad25b4a904493167f49e4fd938234233b0901624dc465a76c295e7a3b681e7",
+  "full.codex.aggregate.5": "fb3832e2e4b439dad137e010db132f20fd33950f0bdae56cae91373efc459812",
+  "full.codex.round.1.2": "c66d43a67a52b0e7c5344b3467ebfb249678c2262ac737640f4a7e22726147c6",
+  "full.codex.round.2.2": "64003dcf84a744d5229d4f02ddff2692a03309c19c8f15c6d7c48723fbd4e9ba",
+  "full.codex.round.2.3": "52b707caf0cc1355a6a83ff43d13180ddec52e1e6f9c61da9ed496c646d8a09d",
+  "full.select": "b774eacb02d73ed7b00216b00d35e4e79eb7b27ba440282a04715d8565e07394",
+  "full.select.assets": "9f902e8aeb3a506016c7c4625ae8eebfac1c070aa2187d10de7629040bb94458",
+  "full.experience": "e083697b04509d742579d03208c3477c160a372c1b04c201b9b36afe2a35e389"
+ },
+ "shuffles": [
+  {
+   "n": 1,
+   "seed": 0,
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": 1,
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": 4294967295,
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": 4294967296,
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": 123456789012345,
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": "0:__domains__",
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": "7:Droit é",
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 1,
+   "seed": "",
+   "sha": "a4e167a76a05add8a8654c169b07b0447a916035aef602df103e8ae0fe2ff390"
+  },
+  {
+   "n": 2,
+   "seed": 0,
+   "sha": "4cbc1c0b18d9e9060a19e5aa0f4cdfd44efecc86f0a10571fb2457af60fe3491"
+  },
+  {
+   "n": 2,
+   "seed": 1,
+   "sha": "d77acfc81d3671c56d8d33cdca5b4a0f64f0fb42f03c8492f09f4d5058ee98e3"
+  },
+  {
+   "n": 2,
+   "seed": 4294967295,
+   "sha": "d77acfc81d3671c56d8d33cdca5b4a0f64f0fb42f03c8492f09f4d5058ee98e3"
+  },
+  {
+   "n": 2,
+   "seed": 4294967296,
+   "sha": "d77acfc81d3671c56d8d33cdca5b4a0f64f0fb42f03c8492f09f4d5058ee98e3"
+  },
+  {
+   "n": 2,
+   "seed": 123456789012345,
+   "sha": "d77acfc81d3671c56d8d33cdca5b4a0f64f0fb42f03c8492f09f4d5058ee98e3"
+  },
+  {
+   "n": 2,
+   "seed": "0:__domains__",
+   "sha": "d77acfc81d3671c56d8d33cdca5b4a0f64f0fb42f03c8492f09f4d5058ee98e3"
+  },
+  {
+   "n": 2,
+   "seed": "7:Droit é",
+   "sha": "4cbc1c0b18d9e9060a19e5aa0f4cdfd44efecc86f0a10571fb2457af60fe3491"
+  },
+  {
+   "n": 2,
+   "seed": "",
+   "sha": "4cbc1c0b18d9e9060a19e5aa0f4cdfd44efecc86f0a10571fb2457af60fe3491"
+  },
+  {
+   "n": 5,
+   "seed": 0,
+   "sha": "beed5a758907b535b5ff3606d19d14ea1f1edd95cb5a75ef44d46aa0758355db"
+  },
+  {
+   "n": 5,
+   "seed": 1,
+   "sha": "bbfe215e86bb9ef59826c4f9b5d058cdcf0c2d16fe71a46c549b45a626f74c18"
+  },
+  {
+   "n": 5,
+   "seed": 4294967295,
+   "sha": "aaec5c0f826556ad821c70610d32d68489740e059f671f65b69681df15907412"
+  },
+  {
+   "n": 5,
+   "seed": 4294967296,
+   "sha": "1d19a928e8d3afc0cb2a5f18ce44dded933eb75e097baf49c7e6fa58f28ce788"
+  },
+  {
+   "n": 5,
+   "seed": 123456789012345,
+   "sha": "88998086a446962797ea9e28d69179f8c177f80f7f3e2400830d91da9e2a46ce"
+  },
+  {
+   "n": 5,
+   "seed": "0:__domains__",
+   "sha": "44af7144bdb01a7f506554135242760c624b603e47d9164162fc9f678b900935"
+  },
+  {
+   "n": 5,
+   "seed": "7:Droit é",
+   "sha": "5116cc0709a58a6cdcc54b525e9b8da4b17d26507b8780d8e6cb9ebc791014d3"
+  },
+  {
+   "n": 5,
+   "seed": "",
+   "sha": "2867610e2a778d5e7efa663ca7fb5a0e4b12a94f46329cd155d0464601b16667"
+  },
+  {
+   "n": 30,
+   "seed": 0,
+   "sha": "484c65c8e3a43a6c16ba3493c22078d516439d361ee8cc88dc8e405a5851bc48"
+  },
+  {
+   "n": 30,
+   "seed": 1,
+   "sha": "5df912aa884a44aa2c6abd810e84b3f59bd0b67e21a5478a9b2b58dd4e05aada"
+  },
+  {
+   "n": 30,
+   "seed": 4294967295,
+   "sha": "77ebd1651de9e0372400829152eefb770adcb37cb18e2f3c7d7d95c206159c31"
+  },
+  {
+   "n": 30,
+   "seed": 4294967296,
+   "sha": "04548863f53e5dc3d465ac76ac06cd2e0477db17e6ab394227dc7ed5ff34e371"
+  },
+  {
+   "n": 30,
+   "seed": 123456789012345,
+   "sha": "c124d4215d2b58ae3eafd17882491c943a601183653543ed9f71fa965de2ed8e"
+  },
+  {
+   "n": 30,
+   "seed": "0:__domains__",
+   "sha": "14468acbee7f318319bde11aa4299bc8b53ef46444e9a1c118ee75493c354651"
+  },
+  {
+   "n": 30,
+   "seed": "7:Droit é",
+   "sha": "f0f93d420ce306a478f6fac3e2ae7e5ef4d27084f8696ba7758d02b20c75fabc"
+  },
+  {
+   "n": 30,
+   "seed": "",
+   "sha": "92a06dd5f30962ed26f56a68d5e47c1ddd3c2e727bc4e9e94ff6ec13f1625be5"
+  },
+  {
+   "n": 700,
+   "seed": 0,
+   "sha": "017aa66a6a1c5756315b005cd7efc599ef3ea31bc73f4b00bb6883a8c53877ed"
+  },
+  {
+   "n": 700,
+   "seed": 1,
+   "sha": "62017b63fdb7c629a9410f9506edff72d092861df40fb6882cc28f4b34bda910"
+  },
+  {
+   "n": 700,
+   "seed": 4294967295,
+   "sha": "a7795c06e754275c633998a3650a2bd4f8c66c1aa47c42636dca6fdf3b4923d3"
+  },
+  {
+   "n": 700,
+   "seed": 4294967296,
+   "sha": "798585bb019515989096e94ac83d92fa1510fc6b10a76ec6680918977ad23484"
+  },
+  {
+   "n": 700,
+   "seed": 123456789012345,
+   "sha": "178b7eaf7a23ffccb60cd580860bc1da918947877cceafed3688a0df72e0a8d7"
+  },
+  {
+   "n": 700,
+   "seed": "0:__domains__",
+   "sha": "6b1a2bac7853c3fdf2149f6fdc272acd8010f9ef3feffb971db882353241f8f9"
+  },
+  {
+   "n": 700,
+   "seed": "7:Droit é",
+   "sha": "a329adb43c9f507390cd8e8f5dc52bf5ddff061fd742dc14cd4a2562b05c1b03"
+  },
+  {
+   "n": 700,
+   "seed": "",
+   "sha": "b451ad741d47815920f27f37d5bf32c4a07948e4b83a288edf3e5db0d8f0edc9"
+  }
+ ],
+ "diffs": [
+  {
+   "a": "",
+   "b": "a\n",
+   "sha": "9d88411b10d636a20c08061ecf4527060d477d6b8430467a10a7118e60451184"
+  },
+  {
+   "a": "a\n",
+   "b": "",
+   "sha": "46fa6abbd1a14ee44c2eedc4e5a8ce92ebef20ea2eb798bfdabf4b83e47cb95a"
+  },
+  {
+   "a": "a",
+   "b": "a\n",
+   "sha": "a89aa9f0a834c473587034ba8dcb946f89acec204f81e3dad33ade5073148b95"
+  },
+  {
+   "a": "a\nb\nc",
+   "b": "a\nx\nc",
+   "sha": "6c2c4df83b00eca143cb528a0430d4650b24dcd0ebe274fff72d1c308c340a20"
+  },
+  {
+   "a": "a\r\nb c\fd",
+   "b": "a\nb c",
+   "sha": "0c8e772fb0cb49c88037c1241a78a872c2f2f67fe1ed047ea838d0e4ca654bad"
+  },
+  {
+   "a": "line 2\nline 0\nline 0\nline 2\nline 1\nline 0\nline 0\nline 0\n",
+   "b": "line 0\nline 0\nline 0\nline 2\nline 1\nline 0\nline 0\nline 0\nline 0\nline 0\nline 0\n",
+   "sha": "c4ca89c15d49b058f0039f25bf9824ea706e1b6fd1dd05c018c756eb4011e50a"
+  },
+  {
+   "a": "line 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 2\nline 2\n",
+   "b": "line 2\nline 2\nline 2\nline 0\nline 2\nline 1\nline 1\nline 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 2\n",
+   "sha": "000022ccda9a47f25a88a5d90d1602979de0956378c9052c1ed3939f4171c19c"
+  },
+  {
+   "a": "line 2\nline 0\nline 2\nline 0\nline 0\nline 2\nline 0\nline 1\n",
+   "b": "line 2\nline 0\nline 2\nline 0\nline 0\nline 0\nline 2\nline 2\nline 2\nline 1\n",
+   "sha": "4be89af5a2aa13c03381f6152a580698be3a4a1c3d6ca61451a0a43c7bf9ec40"
+  },
+  {
+   "a": "line 1\nline 1\nline 0\nline 2\nline 1\nline 2\nline 2\nline 2\n",
+   "b": "line 1\nline 1\nline 2\nline 2\nline 1\nline 2\nline 2\nline 1\nline 1\n",
+   "sha": "d5f991c5f8f40dc1b7d7af3ac695ae7b025140c219938f2a8beb47a7d97dbd62"
+  },
+  {
+   "a": "line 5\nline 2\nline 0\nline 1\nline 0\nline 2\nline 3\nline 2\nline 0\nline 1\nline 4\nline 5\nline 2\nline 1\nline 5\nline 3\nline 3\nline 5\nline 3\nline 1\nline 2\nline 1\nline 1\nline 5\nline 4\nline 4\nline 2\nline 5\nline 4\nline 3\nline 4\nline 3\nline 2\nline 1\nline 1\nline 4\nline 3\nline 0\nline 0\nline 0\n",
+   "b": "line 5\nline 2\nline 0\nline 1\nline 0\nline 2\nline 3\nline 2\nline 0\nline 1\nline 4\nline 5\nline 2\nline 1\nline 5\nline 3\nline 3\nline 5\nline 3\nline 1\nline 2\nline 1\nline 1\nline 5\nline 3\nline 3\nline 3\nline 2\nline 5\nline 4\nline 3\nline 4\nline 3\nline 2\nline 1\nline 3\nline 0\nline 0\nline 0\nline 1\nline 1\nline 1\n",
+   "sha": "c213dd19f8d95a06624c24e0f76fa5b518fe5f58ce18c19359146c7eba6a444b"
+  },
+  {
+   "a": "line 5\nline 2\nline 0\nline 2\nline 3\nline 1\nline 3\nline 0\nline 5\nline 5\nline 2\nline 4\nline 1\nline 4\nline 0\nline 5\nline 2\nline 5\nline 4\nline 4\nline 1\nline 1\nline 2\nline 1\nline 4\nline 4\nline 0\nline 4\nline 2\nline 3\nline 0\nline 0\nline 2\nline 2\nline 1\nline 0\nline 1\nline 4\nline 0\nline 0\n",
+   "b": "line 5\nline 2\nline 0\nline 2\nline 4\nline 1\nline 3\nline 0\nline 5\nline 5\nline 2\nline 4\nline 1\nline 4\nline 0\nline 0\nline 0\nline 5\nline 2\nline 5\nline 4\nline 4\nline 1\nline 1\nline 2\nline 1\nline 4\nline 5\nline 5\nline 2\nline 3\nline 4\nline 2\nline 2\nline 4\nline 0\nline 1\nline 4\nline 0\nline 0\n",
+   "sha": "ce4355d21953755cb2f53e071d25aa4659b32fae6d83c69f359d4e1a8087c31b"
+  },
+  {
+   "a": "line 0\nline 0\nline 5\nline 5\nline 0\nline 1\nline 0\nline 0\nline 2\nline 0\nline 4\nline 1\nline 2\nline 5\nline 3\nline 1\nline 4\nline 1\nline 5\nline 4\nline 4\nline 3\nline 1\nline 3\nline 3\nline 1\nline 0\nline 0\nline 5\nline 3\nline 2\nline 3\nline 3\nline 3\nline 5\nline 0\nline 5\nline 5\nline 5\nline 0\n",
+   "b": "line 0\nline 0\nline 5\nline 5\nline 0\nline 1\nline 0\nline 0\nline 2\nline 0\nline 4\nline 1\nline 2\nline 5\nline 3\nline 1\nline 4\nline 1\nline 5\nline 4\nline 4\nline 3\nline 1\nline 3\nline 3\nline 5\nline 5\nline 1\nline 0\nline 0\nline 5\nline 3\nline 2\nline 3\nline 3\nline 3\nline 5\nline 0\nline 5\nline 5\nline 5\nline 0\n",
+   "sha": "0848d4df7d127c8c78f1021488c25c2f31c80ab651dccb5a510b9bffc4c150fd"
+  },
+  {
+   "a": "line 1\nline 1\nline 1\nline 4\nline 3\nline 1\nline 3\nline 1\nline 2\nline 3\nline 1\nline 0\nline 3\nline 4\nline 0\nline 0\nline 5\nline 4\nline 0\nline 0\nline 1\nline 1\nline 3\nline 3\nline 3\nline 1\nline 3\nline 0\nline 1\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 3\nline 5\nline 5\nline 4\nline 5\n",
+   "b": "line 1\nline 1\nline 1\nline 0\nline 3\nline 1\nline 2\nline 1\nline 1\nline 1\nline 0\nline 3\nline 4\nline 0\nline 0\nline 5\nline 1\nline 1\nline 0\nline 0\nline 1\nline 1\nline 3\nline 3\nline 3\nline 1\nline 0\nline 3\nline 0\nline 1\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 3\nline 5\nline 5\nline 4\nline 0\nline 0\nline 0\n",
+   "sha": "c6e8bf5f1d586b15f2870aea6bd6c41348e573afa3418ad86644b37010fa6673"
+  },
+  {
+   "a": "line 16\nline 25\nline 8\nline 42\nline 41\nline 19\nline 29\nline 20\nline 59\nline 48\nline 59\nline 4\nline 0\nline 29\nline 39\nline 36\nline 6\nline 4\nline 34\nline 13\nline 32\nline 16\nline 8\nline 59\nline 22\nline 56\nline 4\nline 56\nline 15\nline 23\nline 18\nline 10\nline 28\nline 53\nline 34\nline 45\nline 19\nline 39\nline 51\nline 41\n",
+   "b": "line 16\nline 25\nline 8\nline 42\nline 41\nline 19\nline 29\nline 20\nline 59\nline 48\nline 59\nline 4\nline 0\nline 29\nline 39\nline 36\nline 6\nline 4\nline 34\nline 13\nline 32\nline 16\nline 8\nline 59\nline 22\nline 56\nline 4\nline 56\nline 15\nline 23\nline 18\nline 10\nline 28\nline 53\nline 34\nline 19\nline 39\nline 51\nline 41\n",
+   "sha": "067c58390a227275a69914ba6290a525571647a89e44e7f0accd116c9b3e0080"
+  },
+  {
+   "a": "line 16\nline 7\nline 56\nline 6\nline 47\nline 35\nline 9\nline 17\nline 18\nline 38\nline 13\nline 45\nline 21\nline 13\nline 43\nline 40\nline 54\nline 16\nline 32\nline 31\nline 16\nline 57\nline 58\nline 54\nline 3\nline 5\nline 40\nline 27\nline 53\nline 17\nline 2\nline 0\nline 21\nline 49\nline 8\nline 40\nline 16\nline 10\nline 47\nline 28\n",
+   "b": "line 16\nline 7\nline 57\nline 57\nline 6\nline 47\nline 35\nline 9\nline 17\nline 2\nline 2\nline 21\nline 13\nline 43\nline 40\nline 32\nline 31\nline 16\nline 57\nline 58\nline 54\nline 3\nline 5\nline 40\nline 27\nline 53\nline 17\nline 2\nline 0\nline 21\nline 49\nline 8\nline 40\nline 16\nline 10\nline 56\nline 56\nline 56\nline 35\n",
+   "sha": "11ab9d1f81511996978a943fe9d22cd62986d3e5fee52d66fe6ea6edb9c26935"
+  },
+  {
+   "a": "line 59\nline 59\nline 15\nline 55\nline 10\nline 51\nline 51\nline 11\nline 56\nline 26\nline 1\nline 11\nline 47\nline 59\nline 21\nline 50\nline 59\nline 26\nline 51\nline 42\nline 55\nline 47\nline 51\nline 15\nline 17\nline 10\nline 50\nline 44\nline 6\nline 24\nline 55\nline 2\nline 54\nline 30\nline 14\nline 12\nline 52\nline 58\nline 29\nline 22\n",
+   "b": "line 59\nline 7\nline 7\nline 15\nline 55\nline 10\nline 51\nline 51\nline 11\nline 56\nline 26\nline 1\nline 11\nline 47\nline 59\nline 50\nline 59\nline 26\nline 22\nline 22\nline 22\nline 55\nline 47\nline 51\nline 15\nline 17\nline 10\nline 21\nline 21\nline 50\nline 44\nline 6\nline 24\nline 55\nline 2\nline 54\nline 30\nline 14\nline 12\nline 52\nline 58\nline 29\nline 22\n",
+   "sha": "eceb8abe67756e91f317437f1eba8e282c38859d380963ceaf3cd98663f0f884"
+  },
+  {
+   "a": "line 38\nline 27\nline 22\nline 46\nline 50\nline 20\nline 27\nline 38\nline 32\nline 7\nline 24\nline 57\nline 36\nline 12\nline 16\nline 2\nline 45\nline 27\nline 0\nline 33\nline 59\nline 51\nline 34\nline 43\nline 46\nline 47\nline 47\nline 42\nline 12\nline 23\nline 27\nline 4\nline 42\nline 58\nline 21\nline 39\nline 20\nline 42\nline 54\nline 7\n",
+   "b": "line 38\nline 27\nline 22\nline 46\nline 50\nline 20\nline 27\nline 38\nline 32\nline 7\nline 24\nline 57\nline 26\nline 26\nline 26\nline 12\nline 16\nline 2\nline 45\nline 27\nline 0\nline 33\nline 59\nline 51\nline 34\nline 43\nline 46\nline 44\nline 44\nline 47\nline 42\nline 12\nline 23\nline 27\nline 4\nline 19\nline 21\nline 36\nline 36\nline 54\nline 7\n",
+   "sha": "04ef92df3d8f9a6860c4238852832c11dc4722be55112447d7c083e9a662729b"
+  },
+  {
+   "a": "line 2\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 1\nline 0\nline 2\nline 2\nline 0\nline 1\nline 2\nline 1\nline 1\nline 1\nline 0\nline 0\nline 1\nline 3\nline 0\nline 3\nline 3\nline 1\nline 3\nline 3\nline 3\nline 1\nline 1\nline 0\nline 0\nline 3\nline 1\nline 1\nline 3\nline 0\nline 1\nline 0\nline 3\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 3\nline 2\nline 1\nline 2\nline 3\nline 1\nline 2\nline 3\nline 0\nline 2\nline 1\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 1\nline 3\nline 1\nline 1\nline 0\nline 3\nline 3\nline 2\nline 3\nline 3\nline 0\nline 1\nline 3\nline 3\nline 0\nline 3\nline 3\nline 0\nline 2\nline 2\nline 3\nline 3\nline 1\nline 3\nline 1\nline 2\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 1\nline 3\nline 1\nline 0\nline 3\nline 0\nline 0\nline 3\nline 1\nline 3\nline 1\nline 0\nline 2\nline 3\nline 2\nline 1\nline 3\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 0\nline 3\nline 0\nline 0\nline 2\nline 1\nline 0\nline 0\nline 0\nline 1\nline 1\nline 0\nline 1\nline 1\nline 1\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 1\nline 0\nline 1\nline 2\nline 0\nline 0\nline 2\nline 3\nline 3\nline 1\nline 0\nline 1\nline 0\nline 2\nline 0\nline 0\nline 2\nline 3\nline 2\nline 0\nline 2\nline 0\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 1\nline 3\nline 1\nline 2\nline 3\nline 3\nline 3\nline 2\nline 2\nline 1\nline 0\nline 2\nline 3\nline 1\nline 3\nline 3\nline 2\nline 0\nline 3\nline 2\nline 1\nline 3\nline 1\nline 2\nline 2\nline 2\nline 2\nline 2\nline 0\nline 1\nline 0\nline 1\nline 3\nline 3\nline 1\nline 3\nline 3\nline 3\nline 0\nline 0\nline 2\nline 1\nline 3\nline 1\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 2\nline 3\nline 2\nline 2\nline 2\nline 1\nline 0\nline 1\nline 2\nline 0\nline 1\nline 1\nline 1\nline 3\nline 2\nline 2\nline 0\nline 1\nline 2\nline 1\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 0\nline 0\nline 2\nline 1\nline 3\nline 0\nline 0\nline 2\nline 3\nline 3\nline 3\nline 2\nline 1\n",
+   "b": "line 2\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 1\nline 0\nline 2\nline 2\nline 0\nline 1\nline 2\nline 1\nline 1\nline 1\nline 0\nline 0\nline 1\nline 3\nline 0\nline 3\nline 3\nline 1\nline 3\nline 3\nline 3\nline 1\nline 1\nline 0\nline 0\nline 3\nline 1\nline 1\nline 3\nline 0\nline 1\nline 0\nline 3\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 3\nline 2\nline 1\nline 2\nline 3\nline 1\nline 2\nline 3\nline 0\nline 2\nline 1\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 1\nline 3\nline 1\nline 1\nline 0\nline 3\nline 3\nline 2\nline 3\nline 3\nline 0\nline 1\nline 3\nline 3\nline 0\nline 3\nline 3\nline 0\nline 2\nline 2\nline 3\nline 3\nline 1\nline 3\nline 1\nline 2\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 1\nline 3\nline 1\nline 0\nline 3\nline 0\nline 0\nline 3\nline 1\nline 3\nline 1\nline 0\nline 2\nline 3\nline 2\nline 1\nline 3\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 0\nline 3\nline 0\nline 0\nline 2\nline 1\nline 0\nline 0\nline 0\nline 1\nline 1\nline 0\nline 1\nline 1\nline 1\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 1\nline 0\nline 1\nline 2\nline 0\nline 0\nline 2\nline 3\nline 3\nline 1\nline 0\nline 1\nline 0\nline 2\nline 0\nline 0\nline 2\nline 3\nline 2\nline 0\nline 2\nline 0\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 1\nline 3\nline 1\nline 2\nline 3\nline 3\nline 3\nline 2\nline 2\nline 1\nline 0\nline 2\nline 3\nline 1\nline 3\nline 3\nline 2\nline 0\nline 3\nline 2\nline 1\nline 3\nline 1\nline 2\nline 2\nline 2\nline 2\nline 2\nline 0\nline 1\nline 0\nline 1\nline 3\nline 3\nline 1\nline 3\nline 3\nline 3\nline 0\nline 0\nline 2\nline 1\nline 3\nline 1\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 2\nline 3\nline 2\nline 2\nline 2\nline 1\nline 0\nline 1\nline 2\nline 0\nline 1\nline 1\nline 1\nline 3\nline 2\nline 2\nline 0\nline 1\nline 2\nline 1\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 0\nline 0\nline 2\nline 1\nline 3\nline 0\nline 0\nline 2\nline 3\nline 3\nline 3\nline 2\nline 1\n",
+   "sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "a": "line 3\nline 3\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 1\nline 0\nline 3\nline 1\nline 3\nline 3\nline 3\nline 2\nline 3\nline 2\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 1\nline 1\nline 1\nline 0\nline 1\nline 0\nline 3\nline 3\nline 3\nline 2\nline 0\nline 1\nline 2\nline 2\nline 3\nline 0\nline 1\nline 2\nline 1\nline 3\nline 0\nline 1\nline 1\nline 2\nline 1\nline 0\nline 0\nline 1\nline 2\nline 2\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 3\nline 3\nline 0\nline 0\nline 3\nline 2\nline 2\nline 0\nline 0\nline 1\nline 0\nline 2\nline 0\nline 1\nline 3\nline 3\nline 2\nline 1\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 2\nline 0\nline 1\nline 2\nline 3\nline 3\nline 2\nline 3\nline 0\nline 3\nline 0\nline 2\nline 2\nline 2\nline 0\nline 3\nline 0\nline 3\nline 3\nline 0\nline 1\nline 2\nline 3\nline 3\nline 0\nline 1\nline 2\nline 1\nline 2\nline 3\nline 3\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 3\nline 0\nline 1\nline 0\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 1\nline 3\nline 1\nline 1\nline 0\nline 2\nline 3\nline 2\nline 2\nline 0\nline 2\nline 2\nline 3\nline 1\nline 3\nline 3\nline 2\nline 2\nline 3\nline 3\nline 2\nline 1\nline 1\nline 3\nline 1\nline 3\nline 0\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 0\nline 1\nline 2\nline 0\nline 3\nline 0\nline 3\nline 0\nline 1\nline 3\nline 1\nline 0\nline 3\nline 2\nline 2\nline 3\nline 0\nline 2\nline 3\nline 2\nline 3\nline 0\nline 0\nline 1\nline 2\nline 1\nline 0\nline 3\nline 0\nline 0\nline 3\nline 1\nline 2\nline 0\nline 0\nline 2\nline 0\nline 2\nline 2\nline 2\nline 3\nline 1\nline 1\nline 3\nline 1\nline 1\nline 1\nline 0\nline 3\nline 1\nline 3\nline 1\nline 1\nline 3\nline 2\nline 3\nline 2\nline 0\nline 3\nline 2\nline 1\nline 0\nline 3\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 1\nline 3\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 2\nline 0\nline 3\nline 2\nline 0\nline 0\nline 3\nline 2\nline 1\nline 2\nline 1\nline 1\nline 2\n",
+   "b": "line 3\nline 3\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 1\nline 0\nline 3\nline 1\nline 3\nline 3\nline 3\nline 2\nline 3\nline 2\nline 2\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 1\nline 1\nline 1\nline 0\nline 1\nline 0\nline 3\nline 3\nline 3\nline 2\nline 0\nline 1\nline 2\nline 2\nline 3\nline 0\nline 1\nline 2\nline 1\nline 3\nline 0\nline 1\nline 1\nline 2\nline 1\nline 0\nline 0\nline 2\nline 2\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 3\nline 3\nline 0\nline 0\nline 3\nline 2\nline 2\nline 0\nline 0\nline 1\nline 0\nline 2\nline 0\nline 1\nline 3\nline 3\nline 2\nline 1\nline 3\nline 3\nline 0\nline 3\nline 2\nline 3\nline 2\nline 2\nline 0\nline 1\nline 2\nline 3\nline 3\nline 2\nline 3\nline 0\nline 3\nline 0\nline 2\nline 2\nline 2\nline 0\nline 3\nline 0\nline 3\nline 3\nline 0\nline 1\nline 2\nline 3\nline 3\nline 0\nline 1\nline 2\nline 1\nline 2\nline 3\nline 3\nline 0\nline 0\nline 1\nline 1\nline 2\nline 0\nline 3\nline 0\nline 1\nline 0\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 1\nline 3\nline 1\nline 1\nline 0\nline 2\nline 3\nline 2\nline 2\nline 0\nline 2\nline 2\nline 3\nline 1\nline 2\nline 2\nline 2\nline 3\nline 2\nline 2\nline 3\nline 3\nline 2\nline 1\nline 1\nline 3\nline 1\nline 3\nline 0\nline 2\nline 3\nline 3\nline 3\nline 1\nline 3\nline 0\nline 1\nline 2\nline 0\nline 3\nline 0\nline 3\nline 0\nline 1\nline 3\nline 1\nline 0\nline 3\nline 2\nline 2\nline 3\nline 0\nline 2\nline 3\nline 2\nline 3\nline 0\nline 0\nline 1\nline 2\nline 1\nline 0\nline 3\nline 0\nline 0\nline 3\nline 1\nline 2\nline 0\nline 0\nline 2\nline 0\nline 2\nline 2\nline 2\nline 3\nline 1\nline 1\nline 3\nline 1\nline 1\nline 1\nline 0\nline 3\nline 1\nline 3\nline 1\nline 1\nline 3\nline 2\nline 3\nline 2\nline 0\nline 3\nline 2\nline 1\nline 0\nline 3\nline 2\nline 2\nline 3\nline 2\nline 3\nline 2\nline 1\nline 3\nline 3\nline 0\nline 1\nline 3\nline 2\nline 2\nline 2\nline 0\nline 3\nline 2\nline 0\nline 0\nline 3\nline 2\nline 1\nline 2\nline 1\nline 1\nline 2\n",
+   "sha": "e6c165b2952a598147ea37ffcb5fc6290ce83791f1e4d870941deb8575ccd369"
+  },
+  {
+   "a": "line 1\nline 1\nline 2\nline 2\nline 1\nline 2\nline 3\nline 2\nline 2\nline 0\nline 3\nline 0\nline 1\nline 1\nline 3\nline 2\nline 0\nline 3\nline 0\nline 2\nline 0\nline 3\nline 2\nline 2\nline 3\nline 2\nline 0\nline 1\nline 3\nline 0\nline 2\nline 1\nline 0\nline 3\nline 2\nline 3\nline 0\nline 1\nline 0\nline 0\nline 2\nline 3\nline 0\nline 0\nline 1\nline 1\nline 3\nline 3\nline 2\nline 3\nline 1\nline 3\nline 0\nline 3\nline 3\nline 2\nline 0\nline 2\nline 1\nline 3\nline 3\nline 1\nline 2\nline 0\nline 2\nline 2\nline 0\nline 3\nline 2\nline 1\nline 0\nline 3\nline 0\nline 1\nline 0\nline 0\nline 2\nline 1\nline 1\nline 1\nline 0\nline 1\nline 1\nline 1\nline 2\nline 1\nline 0\nline 2\nline 1\nline 1\nline 2\nline 1\nline 0\nline 0\nline 1\nline 0\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 0\nline 1\nline 3\nline 0\nline 0\nline 3\nline 3\nline 2\nline 0\nline 3\nline 1\nline 0\nline 2\nline 3\nline 0\nline 0\nline 3\nline 3\nline 3\nline 0\nline 3\nline 3\nline 0\nline 0\nline 2\nline 1\nline 0\nline 1\nline 2\nline 2\nline 3\nline 2\nline 3\nline 3\nline 0\nline 0\nline 1\nline 3\nline 3\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 0\nline 2\nline 3\nline 2\nline 2\nline 2\nline 1\nline 3\nline 0\nline 0\nline 0\nline 0\nline 3\nline 0\nline 2\nline 1\nline 0\nline 2\nline 0\nline 3\nline 2\nline 3\nline 0\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 3\nline 1\nline 0\nline 2\nline 2\nline 0\nline 2\nline 1\nline 3\nline 0\nline 2\nline 0\nline 1\nline 2\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 3\nline 0\nline 1\nline 0\nline 0\nline 1\nline 3\nline 3\nline 3\nline 2\nline 1\nline 2\nline 2\nline 2\nline 0\nline 0\nline 1\nline 1\nline 0\nline 0\nline 2\nline 3\nline 3\nline 3\nline 3\nline 3\nline 2\nline 1\nline 0\nline 2\nline 3\nline 0\nline 2\nline 3\nline 2\nline 0\nline 1\nline 3\nline 0\nline 0\nline 1\nline 2\nline 1\nline 1\nline 2\nline 2\nline 2\nline 0\nline 0\nline 3\nline 3\nline 1\nline 1\nline 3\nline 1\nline 2\nline 0\nline 3\nline 0\nline 3\nline 0\nline 3\nline 0\nline 2\n",
+   "b": "line 1\nline 1\nline 2\nline 2\nline 1\nline 2\nline 3\nline 2\nline 2\nline 0\nline 3\nline 0\nline 1\nline 1\nline 3\nline 2\nline 0\nline 3\nline 0\nline 2\nline 0\nline 3\nline 2\nline 2\nline 3\nline 2\nline 0\nline 1\nline 3\nline 0\nline 2\nline 1\nline 0\nline 3\nline 2\nline 3\nline 0\nline 1\nline 0\nline 0\nline 3\nline 3\nline 0\nline 0\nline 1\nline 1\nline 3\nline 3\nline 2\nline 3\nline 1\nline 3\nline 0\nline 3\nline 1\nline 1\nline 1\nline 2\nline 1\nline 3\nline 3\nline 1\nline 2\nline 0\nline 2\nline 2\nline 0\nline 3\nline 2\nline 1\nline 0\nline 3\nline 0\nline 1\nline 0\nline 0\nline 2\nline 1\nline 1\nline 1\nline 0\nline 1\nline 1\nline 1\nline 2\nline 1\nline 0\nline 2\nline 1\nline 1\nline 2\nline 1\nline 0\nline 0\nline 1\nline 0\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 0\nline 1\nline 3\nline 0\nline 0\nline 3\nline 3\nline 2\nline 0\nline 3\nline 1\nline 2\nline 0\nline 2\nline 3\nline 0\nline 0\nline 3\nline 3\nline 3\nline 0\nline 3\nline 3\nline 0\nline 0\nline 2\nline 1\nline 0\nline 1\nline 2\nline 2\nline 3\nline 2\nline 3\nline 3\nline 0\nline 0\nline 1\nline 3\nline 3\nline 1\nline 3\nline 2\nline 3\nline 3\nline 3\nline 0\nline 2\nline 3\nline 2\nline 2\nline 2\nline 1\nline 3\nline 0\nline 0\nline 0\nline 0\nline 3\nline 0\nline 2\nline 1\nline 0\nline 2\nline 0\nline 3\nline 2\nline 3\nline 0\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 3\nline 1\nline 0\nline 2\nline 2\nline 0\nline 2\nline 1\nline 3\nline 0\nline 2\nline 0\nline 1\nline 2\nline 2\nline 2\nline 2\nline 0\nline 1\nline 1\nline 3\nline 0\nline 1\nline 0\nline 0\nline 1\nline 3\nline 3\nline 3\nline 2\nline 1\nline 0\nline 0\nline 3\nline 2\nline 2\nline 2\nline 0\nline 0\nline 1\nline 1\nline 0\nline 0\nline 2\nline 3\nline 3\nline 3\nline 3\nline 3\nline 2\nline 1\nline 0\nline 2\nline 3\nline 0\nline 2\nline 3\nline 2\nline 0\nline 0\nline 1\nline 2\nline 1\nline 1\nline 2\nline 2\nline 2\nline 0\nline 0\nline 3\nline 3\nline 1\nline 1\nline 3\nline 1\nline 2\nline 0\nline 3\nline 0\nline 3\nline 0\nline 3\nline 0\nline 2\nline 0\n",
+   "sha": "0d309ee03f8cfab4f51395dad0d6e725792557458f7e1fe590d9ca73781301bd"
+  },
+  {
+   "a": "line 2\nline 1\nline 1\nline 0\nline 1\nline 2\nline 1\nline 1\nline 1\nline 0\nline 1\nline 3\nline 3\nline 3\nline 2\nline 2\nline 1\nline 3\nline 0\nline 3\nline 3\nline 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 3\nline 3\nline 0\nline 0\nline 2\nline 2\nline 0\nline 0\nline 3\nline 3\nline 0\nline 3\nline 1\nline 2\nline 3\nline 1\nline 0\nline 3\nline 0\nline 2\nline 0\nline 1\nline 0\nline 1\nline 3\nline 3\nline 1\nline 2\nline 2\nline 2\nline 3\nline 3\nline 2\nline 0\nline 2\nline 0\nline 2\nline 0\nline 3\nline 2\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 2\nline 3\nline 1\nline 0\nline 2\nline 3\nline 2\nline 1\nline 0\nline 3\nline 2\nline 0\nline 2\nline 2\nline 1\nline 1\nline 2\nline 3\nline 1\nline 1\nline 1\nline 1\nline 0\nline 2\nline 0\nline 0\nline 2\nline 1\nline 3\nline 1\nline 1\nline 1\nline 1\nline 3\nline 0\nline 3\nline 2\nline 1\nline 3\nline 2\nline 3\nline 1\nline 1\nline 2\nline 3\nline 1\nline 2\nline 3\nline 3\nline 2\nline 3\nline 3\nline 1\nline 1\nline 1\nline 2\nline 0\nline 3\nline 2\nline 0\nline 0\nline 2\nline 0\nline 1\nline 2\nline 3\nline 1\nline 3\nline 0\nline 1\nline 3\nline 2\nline 0\nline 3\nline 0\nline 3\nline 2\nline 1\nline 3\nline 0\nline 2\nline 1\nline 0\nline 2\nline 0\nline 2\nline 1\nline 1\nline 0\nline 2\nline 3\nline 1\nline 3\nline 3\nline 0\nline 0\nline 0\nline 2\nline 1\nline 1\nline 3\nline 0\nline 2\nline 1\nline 2\nline 0\nline 0\nline 1\nline 3\nline 3\nline 0\nline 0\nline 3\nline 0\nline 1\nline 1\nline 2\nline 3\nline 0\nline 2\nline 1\nline 3\nline 1\nline 0\nline 2\nline 0\nline 0\nline 3\nline 3\nline 0\nline 3\nline 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 1\nline 0\nline 2\nline 1\nline 0\nline 2\nline 2\nline 1\nline 3\nline 3\nline 1\nline 1\nline 0\nline 3\nline 0\nline 2\nline 1\nline 0\nline 1\nline 0\nline 2\nline 2\nline 3\nline 3\nline 2\nline 0\nline 1\nline 2\nline 2\nline 0\nline 2\nline 2\nline 0\nline 2\nline 3\nline 3\nline 3\nline 3\nline 2\nline 1\nline 3\nline 3\nline 2\nline 2\nline 0\nline 3\nline 0\nline 3\nline 1\nline 2\n",
+   "b": "line 2\nline 1\nline 1\nline 0\nline 1\nline 2\nline 1\nline 1\nline 1\nline 0\nline 1\nline 3\nline 3\nline 3\nline 2\nline 1\nline 1\nline 1\nline 2\nline 1\nline 3\nline 0\nline 3\nline 3\nline 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 3\nline 3\nline 0\nline 0\nline 2\nline 2\nline 0\nline 0\nline 3\nline 3\nline 0\nline 3\nline 3\nline 1\nline 2\nline 3\nline 1\nline 0\nline 3\nline 0\nline 2\nline 0\nline 1\nline 0\nline 1\nline 3\nline 0\nline 0\nline 2\nline 2\nline 2\nline 3\nline 3\nline 2\nline 0\nline 2\nline 0\nline 2\nline 0\nline 3\nline 2\nline 2\nline 1\nline 2\nline 0\nline 1\nline 2\nline 2\nline 3\nline 1\nline 0\nline 2\nline 3\nline 2\nline 1\nline 0\nline 3\nline 2\nline 0\nline 2\nline 2\nline 1\nline 1\nline 2\nline 3\nline 1\nline 1\nline 1\nline 1\nline 0\nline 2\nline 0\nline 0\nline 2\nline 1\nline 3\nline 1\nline 1\nline 1\nline 1\nline 3\nline 0\nline 3\nline 2\nline 1\nline 3\nline 2\nline 3\nline 1\nline 1\nline 2\nline 3\nline 1\nline 2\nline 3\nline 3\nline 2\nline 3\nline 3\nline 1\nline 1\nline 1\nline 2\nline 0\nline 3\nline 2\nline 0\nline 0\nline 2\nline 0\nline 1\nline 2\nline 3\nline 1\nline 3\nline 0\nline 1\nline 3\nline 2\nline 0\nline 3\nline 0\nline 3\nline 2\nline 1\nline 3\nline 0\nline 2\nline 1\nline 0\nline 3\nline 3\nline 3\nline 0\nline 2\nline 1\nline 1\nline 0\nline 2\nline 3\nline 1\nline 3\nline 3\nline 0\nline 0\nline 0\nline 2\nline 1\nline 1\nline 3\nline 0\nline 2\nline 1\nline 2\nline 3\nline 3\nline 0\nline 0\nline 1\nline 3\nline 3\nline 0\nline 0\nline 3\nline 0\nline 1\nline 1\nline 2\nline 3\nline 0\nline 2\nline 1\nline 3\nline 1\nline 0\nline 2\nline 0\nline 0\nline 3\nline 3\nline 0\nline 3\nline 2\nline 2\nline 0\nline 2\nline 0\nline 2\nline 1\nline 0\nline 2\nline 1\nline 0\nline 2\nline 2\nline 1\nline 3\nline 3\nline 1\nline 1\nline 0\nline 3\nline 0\nline 2\nline 2\nline 2\nline 2\nline 1\nline 0\nline 1\nline 0\nline 2\nline 2\nline 3\nline 3\nline 2\nline 0\nline 1\nline 2\nline 2\nline 0\nline 2\nline 2\nline 0\nline 2\nline 3\nline 3\nline 3\nline 3\nline 2\nline 1\nline 3\nline 3\nline 2\nline 2\nline 0\nline 3\nline 0\nline 3\nline 1\nline 2\n",
+   "sha": "67bea48c6f36b920b1ceec2ccd7ce09e8d9b88e5d4181a554b09baad4cf128f4"
+  },
+  {
+   "a": "line 64\nline 34\nline 120\nline 187\nline 185\nline 196\nline 290\nline 16\nline 78\nline 230\nline 189\nline 190\nline 227\nline 39\nline 293\nline 70\nline 271\nline 187\nline 203\nline 160\nline 142\nline 127\nline 58\nline 13\nline 95\nline 255\nline 265\nline 198\nline 287\nline 60\nline 134\nline 133\nline 228\nline 109\nline 146\nline 251\nline 102\nline 62\nline 69\nline 37\nline 231\nline 88\nline 227\nline 44\nline 163\nline 177\nline 33\nline 281\nline 277\nline 148\nline 153\nline 80\nline 89\nline 185\nline 260\nline 114\nline 62\nline 102\nline 71\nline 121\nline 252\nline 13\nline 184\nline 283\nline 293\nline 188\nline 239\nline 282\nline 66\nline 44\nline 33\nline 158\nline 203\nline 245\nline 269\nline 210\nline 209\nline 294\nline 37\nline 64\nline 162\nline 37\nline 230\nline 238\nline 264\nline 176\nline 65\nline 282\nline 93\nline 66\nline 221\nline 257\nline 28\nline 63\nline 265\nline 78\nline 155\nline 84\nline 82\nline 165\nline 115\nline 177\nline 265\nline 145\nline 40\nline 128\nline 100\nline 282\nline 140\nline 64\nline 155\nline 273\nline 47\nline 257\nline 86\nline 297\nline 78\nline 87\nline 172\nline 288\nline 21\nline 14\nline 41\nline 23\nline 295\nline 135\nline 107\nline 292\nline 213\nline 15\nline 254\nline 279\nline 148\nline 154\nline 247\nline 125\nline 207\nline 152\nline 232\nline 37\nline 30\nline 80\nline 225\nline 212\nline 247\nline 237\nline 104\nline 174\nline 73\nline 160\nline 163\nline 176\nline 204\nline 66\nline 189\nline 263\nline 287\nline 54\nline 163\nline 123\nline 238\nline 62\nline 136\nline 230\nline 126\nline 72\nline 49\nline 25\nline 148\nline 196\nline 214\nline 127\nline 81\nline 167\nline 295\nline 160\nline 97\nline 81\nline 255\nline 263\nline 239\nline 255\nline 157\nline 254\nline 11\nline 46\nline 201\nline 258\nline 234\nline 123\nline 110\nline 298\nline 180\nline 24\nline 25\nline 144\nline 253\nline 240\nline 146\nline 274\nline 4\nline 55\nline 220\nline 68\nline 135\nline 187\nline 206\nline 187\nline 23\nline 205\nline 26\nline 291\nline 287\nline 99\nline 185\nline 283\nline 147\nline 37\nline 197\nline 258\nline 230\nline 281\nline 143\nline 60\nline 65\nline 49\nline 201\nline 191\nline 173\nline 285\nline 187\nline 73\nline 101\nline 260\nline 205\nline 256\nline 20\nline 23\nline 19\nline 70\nline 170\nline 242\nline 265\nline 233\nline 76\nline 263\nline 71\nline 167\nline 163\nline 83\nline 201\nline 153\nline 172\nline 259\nline 260\nline 272\nline 250\nline 288\nline 153\nline 243\n",
+   "b": "line 64\nline 34\nline 120\nline 187\nline 185\nline 196\nline 290\nline 16\nline 78\nline 230\nline 189\nline 190\nline 227\nline 39\nline 293\nline 70\nline 271\nline 187\nline 203\nline 160\nline 142\nline 127\nline 58\nline 13\nline 95\nline 255\nline 265\nline 198\nline 287\nline 60\nline 134\nline 133\nline 228\nline 109\nline 146\nline 251\nline 102\nline 62\nline 69\nline 37\nline 231\nline 88\nline 227\nline 44\nline 163\nline 177\nline 33\nline 281\nline 277\nline 148\nline 153\nline 80\nline 89\nline 185\nline 260\nline 114\nline 62\nline 102\nline 71\nline 121\nline 252\nline 13\nline 184\nline 283\nline 293\nline 188\nline 239\nline 282\nline 66\nline 44\nline 33\nline 158\nline 203\nline 245\nline 269\nline 210\nline 209\nline 294\nline 37\nline 64\nline 162\nline 37\nline 230\nline 238\nline 264\nline 176\nline 65\nline 282\nline 93\nline 66\nline 221\nline 257\nline 28\nline 63\nline 265\nline 78\nline 155\nline 84\nline 82\nline 165\nline 115\nline 177\nline 265\nline 145\nline 40\nline 128\nline 100\nline 282\nline 140\nline 64\nline 155\nline 273\nline 47\nline 257\nline 86\nline 297\nline 78\nline 87\nline 172\nline 288\nline 21\nline 14\nline 41\nline 23\nline 295\nline 135\nline 107\nline 292\nline 213\nline 15\nline 254\nline 279\nline 148\nline 154\nline 247\nline 125\nline 207\nline 152\nline 232\nline 37\nline 30\nline 80\nline 225\nline 212\nline 247\nline 237\nline 104\nline 174\nline 73\nline 160\nline 163\nline 176\nline 204\nline 66\nline 189\nline 263\nline 287\nline 54\nline 163\nline 123\nline 238\nline 62\nline 136\nline 230\nline 126\nline 72\nline 49\nline 25\nline 148\nline 196\nline 214\nline 127\nline 81\nline 167\nline 295\nline 160\nline 97\nline 81\nline 255\nline 263\nline 239\nline 255\nline 157\nline 254\nline 11\nline 46\nline 201\nline 258\nline 298\nline 180\nline 24\nline 25\nline 144\nline 253\nline 240\nline 146\nline 274\nline 4\nline 55\nline 220\nline 68\nline 135\nline 187\nline 206\nline 187\nline 23\nline 205\nline 26\nline 291\nline 287\nline 99\nline 185\nline 283\nline 147\nline 37\nline 197\nline 258\nline 230\nline 281\nline 143\nline 60\nline 65\nline 49\nline 201\nline 191\nline 173\nline 285\nline 187\nline 73\nline 101\nline 260\nline 205\nline 256\nline 20\nline 23\nline 19\nline 70\nline 170\nline 242\nline 265\nline 233\nline 76\nline 263\nline 71\nline 167\nline 163\nline 83\nline 201\nline 153\nline 172\nline 259\nline 260\nline 272\nline 250\nline 288\nline 153\nline 243\n",
+   "sha": "5c8752af3236d044570c0459ac0826a2114b357f8cad174e89a8a238070eccc9"
+  },
+  {
+   "a": "line 298\nline 157\nline 13\nline 242\nline 135\nline 296\nline 295\nline 116\nline 26\nline 298\nline 245\nline 87\nline 268\nline 194\nline 75\nline 124\nline 16\nline 293\nline 56\nline 97\nline 9\nline 225\nline 160\nline 214\nline 77\nline 211\nline 104\nline 210\nline 256\nline 241\nline 31\nline 70\nline 265\nline 106\nline 287\nline 166\nline 244\nline 269\nline 192\nline 160\nline 88\nline 235\nline 272\nline 175\nline 279\nline 181\nline 135\nline 247\nline 98\nline 126\nline 142\nline 285\nline 152\nline 115\nline 152\nline 147\nline 106\nline 250\nline 162\nline 245\nline 178\nline 286\nline 140\nline 147\nline 62\nline 293\nline 278\nline 194\nline 202\nline 176\nline 74\nline 148\nline 21\nline 147\nline 40\nline 177\nline 226\nline 131\nline 245\nline 109\nline 103\nline 275\nline 138\nline 287\nline 139\nline 70\nline 55\nline 122\nline 124\nline 25\nline 271\nline 115\nline 119\nline 26\nline 51\nline 211\nline 169\nline 241\nline 51\nline 70\nline 2\nline 281\nline 80\nline 208\nline 243\nline 244\nline 102\nline 147\nline 164\nline 146\nline 30\nline 45\nline 293\nline 118\nline 273\nline 19\nline 89\nline 213\nline 90\nline 18\nline 203\nline 253\nline 95\nline 148\nline 19\nline 4\nline 152\nline 290\nline 54\nline 171\nline 145\nline 232\nline 278\nline 268\nline 252\nline 68\nline 258\nline 239\nline 139\nline 98\nline 57\nline 169\nline 83\nline 234\nline 131\nline 95\nline 7\nline 172\nline 151\nline 290\nline 98\nline 89\nline 207\nline 218\nline 263\nline 167\nline 44\nline 205\nline 48\nline 94\nline 71\nline 244\nline 165\nline 127\nline 3\nline 133\nline 196\nline 120\nline 228\nline 136\nline 168\nline 154\nline 298\nline 293\nline 5\nline 133\nline 184\nline 120\nline 31\nline 60\nline 238\nline 157\nline 81\nline 207\nline 257\nline 159\nline 60\nline 151\nline 188\nline 113\nline 112\nline 68\nline 244\nline 78\nline 232\nline 191\nline 212\nline 281\nline 241\nline 275\nline 111\nline 126\nline 41\nline 269\nline 228\nline 270\nline 185\nline 39\nline 288\nline 57\nline 31\nline 280\nline 258\nline 103\nline 293\nline 274\nline 76\nline 84\nline 167\nline 266\nline 226\nline 59\nline 105\nline 298\nline 250\nline 46\nline 261\nline 228\nline 28\nline 232\nline 67\nline 262\nline 212\nline 233\nline 288\nline 29\nline 286\nline 236\nline 157\nline 11\nline 202\nline 130\nline 1\nline 111\nline 296\nline 37\nline 23\nline 216\nline 176\nline 32\nline 277\nline 30\nline 35\nline 241\nline 16\nline 146\nline 209\nline 92\nline 69\nline 215\n",
+   "b": "line 298\nline 157\nline 13\nline 242\nline 135\nline 296\nline 295\nline 116\nline 26\nline 298\nline 245\nline 87\nline 268\nline 194\nline 75\nline 124\nline 16\nline 293\nline 56\nline 97\nline 9\nline 225\nline 160\nline 214\nline 77\nline 211\nline 104\nline 210\nline 256\nline 241\nline 31\nline 70\nline 265\nline 106\nline 287\nline 166\nline 244\nline 269\nline 192\nline 160\nline 88\nline 276\nline 175\nline 279\nline 181\nline 135\nline 247\nline 98\nline 126\nline 142\nline 285\nline 152\nline 115\nline 152\nline 147\nline 106\nline 250\nline 162\nline 245\nline 178\nline 91\nline 91\nline 91\nline 140\nline 147\nline 62\nline 293\nline 278\nline 194\nline 202\nline 176\nline 74\nline 148\nline 21\nline 147\nline 40\nline 177\nline 226\nline 131\nline 245\nline 109\nline 103\nline 275\nline 138\nline 287\nline 139\nline 70\nline 55\nline 122\nline 124\nline 25\nline 271\nline 115\nline 119\nline 26\nline 51\nline 211\nline 169\nline 241\nline 51\nline 70\nline 2\nline 281\nline 80\nline 208\nline 243\nline 244\nline 102\nline 147\nline 164\nline 146\nline 30\nline 45\nline 293\nline 19\nline 89\nline 213\nline 126\nline 126\nline 126\nline 203\nline 253\nline 95\nline 148\nline 19\nline 4\nline 152\nline 290\nline 54\nline 171\nline 145\nline 232\nline 278\nline 268\nline 252\nline 68\nline 258\nline 239\nline 139\nline 98\nline 57\nline 169\nline 83\nline 234\nline 131\nline 95\nline 7\nline 172\nline 151\nline 290\nline 98\nline 89\nline 207\nline 218\nline 263\nline 167\nline 44\nline 205\nline 48\nline 94\nline 71\nline 244\nline 165\nline 127\nline 3\nline 133\nline 196\nline 120\nline 228\nline 136\nline 168\nline 154\nline 298\nline 293\nline 5\nline 133\nline 184\nline 120\nline 31\nline 60\nline 238\nline 157\nline 81\nline 207\nline 257\nline 159\nline 60\nline 151\nline 188\nline 113\nline 112\nline 68\nline 244\nline 78\nline 232\nline 229\nline 229\nline 229\nline 241\nline 275\nline 111\nline 126\nline 41\nline 269\nline 228\nline 270\nline 185\nline 39\nline 288\nline 57\nline 31\nline 280\nline 258\nline 103\nline 293\nline 274\nline 76\nline 84\nline 167\nline 266\nline 226\nline 59\nline 105\nline 298\nline 250\nline 46\nline 261\nline 228\nline 28\nline 232\nline 67\nline 262\nline 212\nline 233\nline 288\nline 29\nline 286\nline 236\nline 278\nline 278\nline 278\nline 130\nline 1\nline 111\nline 296\nline 37\nline 23\nline 216\nline 176\nline 32\nline 277\nline 30\nline 35\nline 241\nline 16\nline 146\nline 209\nline 92\nline 69\nline 215\n",
+   "sha": "c681784a30b9afeaeae8d075668474bf62d72782976645fc89000771796378a3"
+  },
+  {
+   "a": "line 79\nline 141\nline 96\nline 57\nline 16\nline 214\nline 8\nline 123\nline 105\nline 34\nline 51\nline 17\nline 228\nline 24\nline 125\nline 22\nline 205\nline 224\nline 119\nline 276\nline 111\nline 28\nline 71\nline 257\nline 148\nline 119\nline 294\nline 163\nline 295\nline 164\nline 121\nline 154\nline 73\nline 266\nline 113\nline 211\nline 153\nline 140\nline 31\nline 285\nline 89\nline 218\nline 284\nline 253\nline 24\nline 176\nline 195\nline 268\nline 163\nline 213\nline 209\nline 76\nline 153\nline 192\nline 94\nline 275\nline 242\nline 123\nline 115\nline 153\nline 73\nline 237\nline 29\nline 287\nline 211\nline 213\nline 285\nline 271\nline 68\nline 198\nline 124\nline 130\nline 104\nline 169\nline 40\nline 230\nline 189\nline 47\nline 274\nline 97\nline 26\nline 137\nline 193\nline 20\nline 37\nline 96\nline 286\nline 111\nline 245\nline 106\nline 170\nline 155\nline 7\nline 108\nline 97\nline 60\nline 245\nline 124\nline 104\nline 203\nline 122\nline 282\nline 164\nline 144\nline 194\nline 238\nline 273\nline 183\nline 157\nline 133\nline 184\nline 262\nline 254\nline 238\nline 50\nline 240\nline 163\nline 104\nline 189\nline 160\nline 211\nline 23\nline 288\nline 113\nline 74\nline 8\nline 133\nline 283\nline 299\nline 296\nline 213\nline 151\nline 78\nline 100\nline 168\nline 117\nline 194\nline 291\nline 125\nline 255\nline 281\nline 172\nline 131\nline 250\nline 251\nline 235\nline 86\nline 180\nline 86\nline 71\nline 279\nline 250\nline 94\nline 277\nline 30\nline 268\nline 17\nline 38\nline 24\nline 3\nline 211\nline 70\nline 118\nline 34\nline 77\nline 4\nline 111\nline 258\nline 233\nline 191\nline 30\nline 247\nline 249\nline 8\nline 3\nline 272\nline 282\nline 210\nline 6\nline 8\nline 271\nline 140\nline 274\nline 146\nline 8\nline 257\nline 220\nline 91\nline 54\nline 49\nline 268\nline 76\nline 123\nline 98\nline 269\nline 129\nline 181\nline 136\nline 203\nline 40\nline 191\nline 207\nline 235\nline 289\nline 124\nline 115\nline 153\nline 41\nline 16\nline 47\nline 207\nline 194\nline 193\nline 282\nline 243\nline 28\nline 4\nline 87\nline 42\nline 255\nline 222\nline 169\nline 289\nline 48\nline 270\nline 21\nline 117\nline 108\nline 290\nline 243\nline 138\nline 23\nline 38\nline 143\nline 278\nline 288\nline 16\nline 91\nline 161\nline 8\nline 106\nline 73\nline 203\nline 39\nline 153\nline 83\nline 288\nline 123\nline 290\nline 199\nline 276\nline 169\nline 196\nline 71\nline 40\nline 256\nline 177\nline 27\nline 50\nline 223\n",
+   "b": "line 79\nline 141\nline 96\nline 57\nline 16\nline 214\nline 8\nline 123\nline 105\nline 34\nline 51\nline 17\nline 228\nline 24\nline 125\nline 139\nline 139\nline 139\nline 119\nline 276\nline 111\nline 28\nline 71\nline 257\nline 148\nline 119\nline 294\nline 163\nline 295\nline 164\nline 121\nline 154\nline 73\nline 266\nline 113\nline 211\nline 153\nline 140\nline 174\nline 174\nline 174\nline 89\nline 218\nline 284\nline 253\nline 24\nline 176\nline 195\nline 268\nline 163\nline 213\nline 209\nline 76\nline 153\nline 192\nline 94\nline 275\nline 242\nline 123\nline 115\nline 153\nline 73\nline 237\nline 29\nline 287\nline 211\nline 213\nline 285\nline 271\nline 68\nline 198\nline 124\nline 130\nline 104\nline 169\nline 40\nline 230\nline 189\nline 47\nline 274\nline 97\nline 26\nline 137\nline 193\nline 20\nline 37\nline 96\nline 286\nline 111\nline 245\nline 106\nline 170\nline 155\nline 7\nline 108\nline 299\nline 299\nline 299\nline 97\nline 60\nline 245\nline 124\nline 104\nline 203\nline 122\nline 282\nline 164\nline 144\nline 194\nline 238\nline 273\nline 183\nline 157\nline 133\nline 184\nline 262\nline 254\nline 238\nline 50\nline 182\nline 182\nline 182\nline 189\nline 160\nline 211\nline 23\nline 288\nline 113\nline 74\nline 8\nline 133\nline 283\nline 299\nline 296\nline 213\nline 151\nline 78\nline 100\nline 168\nline 117\nline 194\nline 291\nline 125\nline 255\nline 281\nline 172\nline 131\nline 250\nline 251\nline 235\nline 86\nline 180\nline 86\nline 71\nline 279\nline 250\nline 94\nline 277\nline 30\nline 268\nline 17\nline 38\nline 24\nline 3\nline 211\nline 70\nline 118\nline 34\nline 77\nline 4\nline 111\nline 258\nline 233\nline 191\nline 30\nline 247\nline 249\nline 8\nline 3\nline 272\nline 282\nline 210\nline 6\nline 8\nline 271\nline 140\nline 274\nline 146\nline 8\nline 257\nline 220\nline 91\nline 54\nline 49\nline 268\nline 76\nline 123\nline 98\nline 269\nline 129\nline 181\nline 136\nline 203\nline 40\nline 191\nline 207\nline 235\nline 289\nline 124\nline 115\nline 153\nline 41\nline 16\nline 47\nline 207\nline 194\nline 193\nline 282\nline 243\nline 28\nline 4\nline 87\nline 42\nline 255\nline 222\nline 169\nline 289\nline 48\nline 270\nline 21\nline 117\nline 108\nline 290\nline 243\nline 138\nline 23\nline 38\nline 143\nline 278\nline 288\nline 16\nline 91\nline 161\nline 8\nline 106\nline 73\nline 203\nline 39\nline 153\nline 83\nline 288\nline 123\nline 290\nline 199\nline 276\nline 169\nline 196\nline 71\nline 40\nline 256\nline 177\nline 27\nline 50\nline 223\n",
+   "sha": "6ed8540f556ba14bf5b8ca971eb1278cedef2057f9ac5f7091fd12c9c790e3ad"
+  },
+  {
+   "a": "line 151\nline 126\nline 37\nline 42\nline 137\nline 78\nline 194\nline 78\nline 199\nline 162\nline 184\nline 54\nline 46\nline 2\nline 157\nline 227\nline 184\nline 138\nline 52\nline 67\nline 44\nline 95\nline 220\nline 229\nline 285\nline 284\nline 262\nline 208\nline 52\nline 13\nline 45\nline 181\nline 283\nline 47\nline 166\nline 197\nline 6\nline 149\nline 211\nline 198\nline 43\nline 286\nline 124\nline 292\nline 266\nline 86\nline 194\nline 86\nline 71\nline 137\nline 154\nline 137\nline 252\nline 74\nline 32\nline 85\nline 222\nline 141\nline 215\nline 153\nline 247\nline 39\nline 184\nline 128\nline 126\nline 253\nline 100\nline 234\nline 54\nline 69\nline 155\nline 3\nline 202\nline 170\nline 194\nline 168\nline 225\nline 171\nline 220\nline 69\nline 153\nline 164\nline 102\nline 245\nline 160\nline 90\nline 203\nline 163\nline 149\nline 251\nline 294\nline 124\nline 166\nline 192\nline 143\nline 201\nline 186\nline 58\nline 288\nline 102\nline 279\nline 92\nline 281\nline 13\nline 236\nline 107\nline 224\nline 149\nline 35\nline 209\nline 255\nline 71\nline 155\nline 123\nline 129\nline 78\nline 216\nline 193\nline 37\nline 229\nline 245\nline 298\nline 205\nline 273\nline 259\nline 214\nline 278\nline 18\nline 184\nline 274\nline 43\nline 55\nline 127\nline 181\nline 85\nline 22\nline 288\nline 204\nline 169\nline 220\nline 54\nline 5\nline 50\nline 132\nline 113\nline 261\nline 265\nline 285\nline 297\nline 294\nline 113\nline 228\nline 191\nline 200\nline 237\nline 256\nline 77\nline 176\nline 12\nline 247\nline 53\nline 151\nline 212\nline 43\nline 59\nline 72\nline 178\nline 159\nline 175\nline 233\nline 105\nline 266\nline 247\nline 178\nline 243\nline 49\nline 224\nline 231\nline 163\nline 34\nline 153\nline 22\nline 58\nline 11\nline 175\nline 55\nline 84\nline 124\nline 264\nline 89\nline 282\nline 81\nline 169\nline 286\nline 218\nline 236\nline 118\nline 207\nline 94\nline 95\nline 221\nline 202\nline 14\nline 101\nline 230\nline 219\nline 199\nline 2\nline 109\nline 105\nline 142\nline 32\nline 295\nline 52\nline 274\nline 95\nline 187\nline 166\nline 100\nline 234\nline 58\nline 134\nline 250\nline 270\nline 160\nline 198\nline 200\nline 58\nline 178\nline 180\nline 234\nline 88\nline 152\nline 43\nline 68\nline 160\nline 60\nline 122\nline 156\nline 59\nline 93\nline 191\nline 72\nline 261\nline 198\nline 214\nline 70\nline 294\nline 196\nline 216\nline 95\nline 249\nline 275\nline 88\nline 284\nline 85\nline 250\nline 147\nline 71\nline 95\n",
+   "b": "line 151\nline 126\nline 37\nline 42\nline 137\nline 78\nline 194\nline 78\nline 199\nline 162\nline 184\nline 54\nline 46\nline 2\nline 157\nline 227\nline 184\nline 138\nline 52\nline 67\nline 44\nline 95\nline 220\nline 229\nline 285\nline 284\nline 262\nline 208\nline 52\nline 13\nline 45\nline 181\nline 283\nline 47\nline 166\nline 197\nline 6\nline 149\nline 211\nline 198\nline 43\nline 286\nline 292\nline 266\nline 86\nline 194\nline 86\nline 71\nline 137\nline 154\nline 137\nline 252\nline 74\nline 32\nline 85\nline 222\nline 141\nline 215\nline 153\nline 247\nline 39\nline 184\nline 128\nline 126\nline 253\nline 100\nline 234\nline 54\nline 69\nline 155\nline 3\nline 202\nline 170\nline 194\nline 168\nline 225\nline 171\nline 220\nline 69\nline 153\nline 164\nline 102\nline 245\nline 160\nline 90\nline 203\nline 163\nline 149\nline 251\nline 294\nline 124\nline 166\nline 192\nline 143\nline 201\nline 186\nline 58\nline 288\nline 102\nline 279\nline 92\nline 281\nline 13\nline 236\nline 107\nline 224\nline 149\nline 35\nline 209\nline 255\nline 71\nline 155\nline 123\nline 129\nline 78\nline 216\nline 193\nline 37\nline 229\nline 245\nline 298\nline 205\nline 273\nline 259\nline 214\nline 278\nline 18\nline 184\nline 274\nline 43\nline 55\nline 127\nline 181\nline 85\nline 22\nline 288\nline 204\nline 169\nline 220\nline 54\nline 5\nline 50\nline 132\nline 113\nline 261\nline 265\nline 285\nline 297\nline 294\nline 16\nline 16\nline 228\nline 191\nline 200\nline 237\nline 256\nline 77\nline 176\nline 12\nline 247\nline 53\nline 151\nline 212\nline 43\nline 59\nline 72\nline 178\nline 159\nline 175\nline 233\nline 105\nline 266\nline 247\nline 178\nline 243\nline 49\nline 224\nline 231\nline 163\nline 34\nline 153\nline 22\nline 58\nline 11\nline 175\nline 55\nline 84\nline 124\nline 264\nline 89\nline 282\nline 81\nline 169\nline 286\nline 218\nline 236\nline 118\nline 207\nline 94\nline 95\nline 221\nline 202\nline 14\nline 101\nline 230\nline 219\nline 199\nline 2\nline 109\nline 105\nline 142\nline 32\nline 227\nline 227\nline 227\nline 52\nline 274\nline 95\nline 187\nline 166\nline 100\nline 234\nline 58\nline 134\nline 250\nline 270\nline 160\nline 198\nline 200\nline 58\nline 178\nline 180\nline 27\nline 27\nline 234\nline 88\nline 152\nline 43\nline 68\nline 160\nline 60\nline 122\nline 156\nline 59\nline 93\nline 191\nline 72\nline 261\nline 198\nline 214\nline 69\nline 216\nline 95\nline 249\nline 275\nline 88\nline 284\nline 85\nline 250\nline 147\nline 253\nline 253\nline 253\n",
+   "sha": "1dec846ecc26cfc9bdf16fcb02e06e9f54bd5eac984598dc95af07e113051d1a"
+  },
+  {
+   "a": "line 17\nline 9\nline 5\nline 24\nline 14\nline 18\nline 23\nline 24\nline 24\nline 15\nline 17\nline 16\nline 3\nline 18\nline 3\nline 8\nline 24\nline 17\nline 26\nline 11\nline 17\nline 26\nline 24\nline 1\nline 24\nline 23\nline 14\nline 17\nline 6\nline 13\nline 3\nline 23\nline 26\nline 20\nline 24\nline 7\nline 9\nline 27\nline 1\nline 14\nline 8\nline 11\nline 27\nline 26\nline 2\nline 14\nline 27\nline 3\nline 24\nline 25\nline 7\nline 6\nline 25\nline 23\nline 18\nline 22\nline 11\nline 27\nline 22\nline 19\nline 20\nline 13\nline 5\nline 19\nline 4\nline 25\nline 6\nline 26\nline 6\nline 25\nline 1\nline 18\nline 11\nline 17\nline 8\nline 19\nline 17\nline 5\nline 10\nline 22\nline 9\nline 9\nline 18\nline 8\nline 27\nline 16\nline 28\nline 21\nline 26\nline 3\nline 4\nline 24\nline 25\nline 13\nline 29\nline 1\nline 8\nline 27\nline 20\nline 4\nline 22\nline 27\nline 4\nline 7\nline 4\nline 22\nline 10\nline 26\nline 7\nline 24\nline 26\nline 21\nline 12\nline 15\nline 4\nline 18\nline 20\nline 8\nline 20\nline 13\nline 12\nline 14\nline 2\nline 20\nline 25\nline 28\nline 24\nline 2\nline 12\nline 16\nline 23\nline 8\nline 22\nline 29\nline 28\nline 11\nline 14\nline 15\nline 10\nline 18\nline 0\nline 27\nline 24\nline 27\nline 23\nline 2\nline 23\nline 14\nline 20\nline 21\nline 22\nline 11\nline 27\nline 2\nline 25\nline 17\nline 12\nline 6\nline 13\nline 26\nline 6\nline 15\nline 8\nline 10\nline 26\nline 9\nline 10\nline 17\nline 18\nline 4\nline 18\nline 27\nline 15\nline 25\nline 10\nline 28\nline 21\nline 24\nline 1\nline 1\nline 3\nline 20\nline 25\nline 26\nline 14\nline 0\nline 3\nline 29\nline 27\nline 5\nline 14\nline 14\nline 0\nline 13\nline 6\nline 22\nline 29\nline 4\nline 28\nline 20\nline 9\nline 5\nline 27\nline 29\nline 28\nline 8\nline 2\nline 20\nline 11\nline 8\nline 2\nline 11\nline 21\nline 28\nline 20\nline 5\nline 1\nline 12\nline 20\nline 9\nline 23\nline 22\nline 24\nline 7\nline 13\nline 20\nline 2\nline 22\nline 3\nline 0\nline 6\nline 15\nline 2\nline 4\nline 18\nline 7\nline 16\nline 21\nline 14\nline 0\nline 0\nline 22\nline 10\nline 26\nline 3\nline 27\nline 13\nline 22\nline 4\nline 15\nline 2\nline 7\nline 12\nline 2\nline 23\nline 25\nline 3\nline 3\nline 10\nline 11\nline 28\nline 9\nline 4\nline 12\nline 24\nline 26\nline 24\nline 27\nline 4\nline 20\nline 21\nline 4\nline 2\nline 16\nline 18\nline 0\nline 19\nline 20\nline 5\nline 14\nline 11\nline 23\nline 6\nline 20\nline 23\nline 4\nline 29\nline 13\nline 19\nline 21\nline 14\nline 27\nline 6\nline 2\nline 28\nline 3\nline 4\nline 24\nline 3\nline 18\nline 23\nline 12\nline 11\nline 13\nline 10\nline 25\nline 4\nline 7\nline 8\nline 20\nline 2\nline 7\nline 17\nline 19\nline 19\nline 23\nline 19\nline 9\nline 24\nline 22\nline 0\nline 27\nline 27\nline 21\nline 28\nline 9\nline 6\nline 16\nline 19\nline 16\nline 6\nline 23\nline 12\nline 9\nline 20\nline 1\nline 25\nline 28\nline 25\nline 7\nline 15\nline 12\nline 3\nline 7\nline 15\nline 20\nline 19\nline 2\nline 16\nline 28\nline 0\nline 11\nline 29\nline 10\nline 4\nline 12\nline 27\nline 26\nline 18\nline 13\nline 11\nline 17\nline 21\nline 5\nline 24\nline 15\nline 24\nline 2\nline 0\nline 18\nline 2\nline 0\nline 8\nline 6\nline 1\nline 29\nline 1\nline 25\nline 12\nline 16\nline 9\nline 20\nline 22\nline 16\nline 24\nline 13\nline 13\nline 22\nline 12\nline 2\nline 20\nline 17\nline 17\nline 19\nline 4\nline 8\nline 2\nline 9\nline 2\nline 16\nline 29\nline 6\nline 25\nline 4\nline 17\nline 10\nline 12\nline 18\nline 20\nline 24\nline 26\nline 20\nline 21\nline 20\nline 2\nline 9\nline 22\nline 13\nline 23\nline 27\n",
+   "b": "line 17\nline 9\nline 5\nline 24\nline 14\nline 18\nline 22\nline 23\nline 24\nline 24\nline 15\nline 17\nline 16\nline 3\nline 18\nline 3\nline 8\nline 24\nline 17\nline 26\nline 11\nline 17\nline 26\nline 24\nline 1\nline 24\nline 23\nline 14\nline 17\nline 6\nline 26\nline 20\nline 24\nline 7\nline 9\nline 27\nline 1\nline 14\nline 8\nline 11\nline 27\nline 26\nline 2\nline 14\nline 27\nline 3\nline 24\nline 25\nline 7\nline 6\nline 25\nline 23\nline 18\nline 22\nline 11\nline 27\nline 22\nline 19\nline 20\nline 13\nline 4\nline 25\nline 6\nline 26\nline 6\nline 25\nline 1\nline 18\nline 11\nline 17\nline 8\nline 19\nline 17\nline 5\nline 10\nline 22\nline 9\nline 9\nline 18\nline 8\nline 27\nline 16\nline 28\nline 21\nline 26\nline 3\nline 4\nline 24\nline 25\nline 13\nline 29\nline 1\nline 8\nline 27\nline 20\nline 4\nline 22\nline 27\nline 4\nline 7\nline 4\nline 22\nline 10\nline 26\nline 7\nline 24\nline 26\nline 21\nline 12\nline 15\nline 4\nline 18\nline 20\nline 8\nline 20\nline 13\nline 12\nline 14\nline 2\nline 20\nline 25\nline 28\nline 24\nline 2\nline 12\nline 16\nline 23\nline 8\nline 22\nline 29\nline 28\nline 11\nline 14\nline 15\nline 10\nline 18\nline 0\nline 27\nline 24\nline 27\nline 23\nline 2\nline 23\nline 14\nline 20\nline 21\nline 22\nline 11\nline 27\nline 2\nline 25\nline 17\nline 12\nline 6\nline 13\nline 26\nline 6\nline 15\nline 8\nline 10\nline 26\nline 9\nline 10\nline 17\nline 18\nline 4\nline 18\nline 27\nline 15\nline 25\nline 10\nline 28\nline 21\nline 24\nline 1\nline 1\nline 3\nline 20\nline 25\nline 26\nline 14\nline 0\nline 3\nline 29\nline 27\nline 5\nline 14\nline 14\nline 0\nline 13\nline 6\nline 22\nline 29\nline 4\nline 28\nline 20\nline 9\nline 5\nline 27\nline 29\nline 28\nline 8\nline 2\nline 20\nline 11\nline 8\nline 2\nline 11\nline 21\nline 28\nline 20\nline 5\nline 1\nline 12\nline 20\nline 9\nline 23\nline 22\nline 24\nline 7\nline 13\nline 20\nline 2\nline 22\nline 3\nline 0\nline 6\nline 15\nline 2\nline 4\nline 18\nline 7\nline 16\nline 21\nline 14\nline 0\nline 0\nline 22\nline 10\nline 26\nline 3\nline 27\nline 13\nline 22\nline 4\nline 15\nline 2\nline 7\nline 12\nline 2\nline 23\nline 25\nline 3\nline 3\nline 10\nline 11\nline 28\nline 9\nline 4\nline 12\nline 24\nline 26\nline 24\nline 27\nline 4\nline 20\nline 21\nline 4\nline 2\nline 16\nline 18\nline 0\nline 19\nline 20\nline 5\nline 14\nline 11\nline 23\nline 6\nline 20\nline 23\nline 4\nline 29\nline 13\nline 19\nline 21\nline 14\nline 27\nline 6\nline 2\nline 28\nline 3\nline 4\nline 24\nline 3\nline 18\nline 23\nline 12\nline 11\nline 13\nline 10\nline 25\nline 4\nline 7\nline 8\nline 20\nline 2\nline 7\nline 17\nline 19\nline 19\nline 23\nline 19\nline 9\nline 24\nline 22\nline 0\nline 27\nline 27\nline 21\nline 28\nline 9\nline 6\nline 16\nline 19\nline 16\nline 6\nline 23\nline 12\nline 9\nline 20\nline 1\nline 25\nline 28\nline 25\nline 7\nline 15\nline 12\nline 3\nline 7\nline 15\nline 20\nline 23\nline 19\nline 2\nline 16\nline 28\nline 0\nline 11\nline 29\nline 10\nline 4\nline 12\nline 27\nline 26\nline 18\nline 13\nline 11\nline 17\nline 21\nline 5\nline 24\nline 15\nline 24\nline 2\nline 0\nline 18\nline 2\nline 0\nline 8\nline 6\nline 1\nline 29\nline 1\nline 25\nline 12\nline 16\nline 9\nline 20\nline 22\nline 16\nline 24\nline 13\nline 13\nline 22\nline 12\nline 2\nline 20\nline 17\nline 17\nline 19\nline 4\nline 8\nline 2\nline 9\nline 2\nline 16\nline 29\nline 6\nline 25\nline 4\nline 17\nline 10\nline 12\nline 18\nline 20\nline 24\nline 26\nline 20\nline 21\nline 20\nline 2\nline 9\nline 22\nline 13\nline 23\nline 27\n",
+   "sha": "5f3534511129fb6e5f1efed03303fa0ca563a788e36af26aadd89e126f8aa154"
+  },
+  {
+   "a": "line 5\nline 15\nline 11\nline 16\nline 16\nline 25\nline 26\nline 23\nline 8\nline 5\nline 11\nline 4\nline 23\nline 24\nline 27\nline 8\nline 23\nline 28\nline 3\nline 24\nline 28\nline 0\nline 10\nline 25\nline 13\nline 8\nline 16\nline 2\nline 8\nline 22\nline 18\nline 20\nline 2\nline 15\nline 14\nline 16\nline 11\nline 1\nline 15\nline 27\nline 18\nline 5\nline 11\nline 5\nline 8\nline 24\nline 3\nline 28\nline 18\nline 21\nline 23\nline 3\nline 7\nline 23\nline 16\nline 0\nline 1\nline 27\nline 27\nline 0\nline 7\nline 1\nline 15\nline 11\nline 12\nline 29\nline 4\nline 5\nline 29\nline 27\nline 1\nline 17\nline 25\nline 29\nline 22\nline 23\nline 20\nline 13\nline 7\nline 10\nline 7\nline 13\nline 29\nline 23\nline 10\nline 8\nline 26\nline 2\nline 18\nline 11\nline 3\nline 16\nline 21\nline 28\nline 1\nline 5\nline 7\nline 25\nline 16\nline 1\nline 12\nline 2\nline 28\nline 14\nline 27\nline 9\nline 24\nline 27\nline 9\nline 10\nline 2\nline 17\nline 14\nline 0\nline 11\nline 6\nline 9\nline 18\nline 25\nline 9\nline 23\nline 19\nline 7\nline 14\nline 11\nline 18\nline 15\nline 24\nline 24\nline 6\nline 23\nline 28\nline 17\nline 24\nline 25\nline 7\nline 4\nline 0\nline 29\nline 13\nline 0\nline 7\nline 17\nline 11\nline 20\nline 26\nline 22\nline 28\nline 0\nline 10\nline 0\nline 24\nline 21\nline 12\nline 27\nline 23\nline 23\nline 9\nline 3\nline 6\nline 16\nline 7\nline 13\nline 15\nline 1\nline 4\nline 22\nline 8\nline 2\nline 1\nline 29\nline 7\nline 28\nline 27\nline 16\nline 13\nline 22\nline 28\nline 11\nline 14\nline 23\nline 2\nline 18\nline 3\nline 16\nline 4\nline 20\nline 26\nline 12\nline 2\nline 18\nline 18\nline 1\nline 13\nline 21\nline 4\nline 7\nline 9\nline 8\nline 27\nline 10\nline 29\nline 25\nline 12\nline 22\nline 26\nline 23\nline 10\nline 10\nline 14\nline 8\nline 7\nline 2\nline 6\nline 4\nline 24\nline 24\nline 18\nline 3\nline 4\nline 3\nline 5\nline 14\nline 14\nline 10\nline 13\nline 3\nline 17\nline 11\nline 24\nline 6\nline 14\nline 9\nline 14\nline 8\nline 27\nline 3\nline 2\nline 5\nline 25\nline 21\nline 9\nline 26\nline 22\nline 22\nline 19\nline 1\nline 6\nline 26\nline 27\nline 10\nline 4\nline 2\nline 22\nline 7\nline 11\nline 12\nline 16\nline 1\nline 21\nline 9\nline 8\nline 26\nline 5\nline 0\nline 12\nline 27\nline 14\nline 17\nline 23\nline 17\nline 7\nline 3\nline 14\nline 3\nline 25\nline 25\nline 4\nline 3\nline 0\nline 1\nline 26\nline 24\nline 7\nline 4\nline 6\nline 26\nline 12\nline 11\nline 21\nline 20\nline 20\nline 2\nline 18\nline 18\nline 8\nline 29\nline 26\nline 2\nline 0\nline 2\nline 6\nline 28\nline 20\nline 14\nline 25\nline 4\nline 2\nline 28\nline 27\nline 26\nline 25\nline 10\nline 3\nline 1\nline 14\nline 1\nline 5\nline 29\nline 18\nline 13\nline 26\nline 23\nline 12\nline 15\nline 0\nline 12\nline 21\nline 13\nline 5\nline 11\nline 6\nline 29\nline 5\nline 8\nline 8\nline 14\nline 28\nline 4\nline 1\nline 19\nline 19\nline 19\nline 7\nline 20\nline 9\nline 15\nline 13\nline 28\nline 17\nline 15\nline 1\nline 2\nline 8\nline 12\nline 4\nline 13\nline 6\nline 20\nline 28\nline 25\nline 16\nline 7\nline 20\nline 25\nline 17\nline 25\nline 0\nline 12\nline 25\nline 22\nline 11\nline 15\nline 17\nline 25\nline 15\nline 11\nline 29\nline 18\nline 16\nline 10\nline 12\nline 8\nline 5\nline 0\nline 10\nline 19\nline 7\nline 0\nline 28\nline 25\nline 24\nline 8\nline 1\nline 25\nline 15\nline 16\nline 11\nline 24\nline 18\nline 7\nline 5\nline 3\nline 7\nline 21\nline 7\nline 8\nline 17\nline 26\nline 25\nline 29\nline 23\nline 1\nline 24\nline 7\nline 18\nline 27\nline 25\nline 12\nline 11\n",
+   "b": "line 5\nline 15\nline 11\nline 16\nline 16\nline 25\nline 26\nline 23\nline 8\nline 5\nline 11\nline 4\nline 23\nline 24\nline 27\nline 8\nline 23\nline 28\nline 3\nline 24\nline 28\nline 0\nline 10\nline 25\nline 13\nline 8\nline 16\nline 2\nline 8\nline 22\nline 18\nline 20\nline 2\nline 15\nline 14\nline 16\nline 11\nline 1\nline 15\nline 27\nline 18\nline 5\nline 11\nline 5\nline 8\nline 24\nline 3\nline 28\nline 18\nline 21\nline 23\nline 3\nline 7\nline 23\nline 16\nline 0\nline 1\nline 27\nline 27\nline 0\nline 7\nline 1\nline 15\nline 11\nline 12\nline 29\nline 4\nline 5\nline 29\nline 27\nline 1\nline 17\nline 25\nline 29\nline 22\nline 23\nline 20\nline 13\nline 7\nline 10\nline 7\nline 13\nline 29\nline 23\nline 10\nline 8\nline 26\nline 2\nline 18\nline 11\nline 7\nline 7\nline 21\nline 28\nline 1\nline 5\nline 7\nline 25\nline 16\nline 1\nline 12\nline 2\nline 28\nline 14\nline 27\nline 9\nline 24\nline 27\nline 9\nline 10\nline 2\nline 17\nline 14\nline 0\nline 11\nline 6\nline 9\nline 18\nline 25\nline 9\nline 23\nline 19\nline 7\nline 14\nline 11\nline 18\nline 15\nline 24\nline 24\nline 6\nline 23\nline 28\nline 17\nline 24\nline 25\nline 7\nline 4\nline 0\nline 29\nline 13\nline 0\nline 7\nline 17\nline 11\nline 20\nline 26\nline 22\nline 28\nline 0\nline 10\nline 0\nline 24\nline 21\nline 12\nline 27\nline 23\nline 23\nline 9\nline 3\nline 6\nline 16\nline 7\nline 13\nline 15\nline 1\nline 4\nline 22\nline 8\nline 2\nline 1\nline 29\nline 7\nline 28\nline 27\nline 16\nline 13\nline 22\nline 28\nline 11\nline 14\nline 23\nline 2\nline 18\nline 3\nline 16\nline 4\nline 20\nline 26\nline 12\nline 2\nline 18\nline 18\nline 1\nline 13\nline 21\nline 4\nline 7\nline 9\nline 8\nline 27\nline 10\nline 29\nline 25\nline 12\nline 22\nline 26\nline 23\nline 10\nline 10\nline 14\nline 8\nline 7\nline 2\nline 6\nline 4\nline 24\nline 24\nline 18\nline 3\nline 4\nline 3\nline 5\nline 14\nline 14\nline 10\nline 13\nline 3\nline 17\nline 11\nline 24\nline 6\nline 14\nline 9\nline 14\nline 8\nline 27\nline 3\nline 2\nline 5\nline 25\nline 21\nline 9\nline 26\nline 22\nline 22\nline 19\nline 1\nline 6\nline 26\nline 27\nline 10\nline 4\nline 2\nline 22\nline 7\nline 11\nline 12\nline 16\nline 1\nline 21\nline 9\nline 8\nline 26\nline 5\nline 0\nline 12\nline 27\nline 14\nline 17\nline 23\nline 17\nline 7\nline 3\nline 14\nline 3\nline 25\nline 25\nline 4\nline 3\nline 0\nline 1\nline 26\nline 24\nline 7\nline 4\nline 6\nline 26\nline 12\nline 6\nline 6\nline 6\nline 20\nline 20\nline 2\nline 18\nline 18\nline 8\nline 29\nline 26\nline 2\nline 0\nline 2\nline 6\nline 0\nline 0\nline 20\nline 14\nline 25\nline 4\nline 2\nline 28\nline 27\nline 26\nline 25\nline 10\nline 3\nline 1\nline 14\nline 1\nline 5\nline 29\nline 18\nline 13\nline 26\nline 23\nline 12\nline 15\nline 0\nline 12\nline 21\nline 13\nline 5\nline 11\nline 6\nline 29\nline 5\nline 8\nline 8\nline 14\nline 28\nline 4\nline 1\nline 19\nline 19\nline 19\nline 7\nline 20\nline 9\nline 15\nline 13\nline 28\nline 17\nline 15\nline 1\nline 2\nline 8\nline 12\nline 4\nline 13\nline 6\nline 20\nline 28\nline 25\nline 16\nline 7\nline 20\nline 25\nline 17\nline 25\nline 0\nline 12\nline 25\nline 22\nline 11\nline 15\nline 17\nline 25\nline 15\nline 11\nline 29\nline 18\nline 16\nline 10\nline 12\nline 8\nline 5\nline 0\nline 10\nline 19\nline 7\nline 0\nline 28\nline 25\nline 24\nline 8\nline 1\nline 25\nline 15\nline 16\nline 11\nline 24\nline 18\nline 7\nline 5\nline 3\nline 7\nline 21\nline 7\nline 8\nline 17\nline 26\nline 25\nline 29\nline 23\nline 1\nline 24\nline 7\nline 18\nline 27\nline 25\nline 12\nline 11\n",
+   "sha": "8eb1b86c7692fe26169ce31214284187fa02b41e9b7de569601f7a2adca26e14"
+  },
+  {
+   "a": "line 5\nline 15\nline 1\nline 2\nline 1\nline 7\nline 19\nline 7\nline 0\nline 16\nline 15\nline 0\nline 10\nline 29\nline 19\nline 6\nline 25\nline 4\nline 10\nline 22\nline 5\nline 29\nline 25\nline 27\nline 27\nline 10\nline 1\nline 0\nline 4\nline 18\nline 22\nline 29\nline 4\nline 24\nline 3\nline 27\nline 16\nline 27\nline 11\nline 2\nline 11\nline 22\nline 21\nline 12\nline 18\nline 3\nline 10\nline 9\nline 10\nline 4\nline 5\nline 23\nline 13\nline 25\nline 20\nline 15\nline 20\nline 10\nline 5\nline 22\nline 17\nline 22\nline 28\nline 29\nline 19\nline 25\nline 11\nline 7\nline 21\nline 18\nline 26\nline 5\nline 12\nline 9\nline 23\nline 22\nline 9\nline 4\nline 5\nline 23\nline 0\nline 22\nline 18\nline 12\nline 27\nline 24\nline 18\nline 1\nline 5\nline 19\nline 10\nline 29\nline 25\nline 19\nline 7\nline 20\nline 18\nline 3\nline 29\nline 15\nline 4\nline 10\nline 23\nline 2\nline 7\nline 11\nline 10\nline 5\nline 20\nline 28\nline 2\nline 26\nline 22\nline 21\nline 20\nline 23\nline 28\nline 10\nline 14\nline 0\nline 8\nline 6\nline 7\nline 22\nline 2\nline 11\nline 8\nline 25\nline 3\nline 23\nline 0\nline 1\nline 12\nline 14\nline 23\nline 13\nline 5\nline 28\nline 13\nline 15\nline 28\nline 12\nline 11\nline 17\nline 12\nline 3\nline 26\nline 15\nline 25\nline 27\nline 18\nline 20\nline 24\nline 21\nline 7\nline 5\nline 14\nline 2\nline 25\nline 27\nline 1\nline 9\nline 0\nline 10\nline 8\nline 3\nline 2\nline 10\nline 5\nline 28\nline 12\nline 5\nline 23\nline 2\nline 17\nline 28\nline 2\nline 10\nline 19\nline 19\nline 28\nline 15\nline 22\nline 0\nline 13\nline 20\nline 5\nline 19\nline 28\nline 13\nline 5\nline 1\nline 3\nline 10\nline 6\nline 6\nline 13\nline 22\nline 17\nline 23\nline 29\nline 23\nline 17\nline 8\nline 21\nline 9\nline 9\nline 7\nline 3\nline 1\nline 12\nline 18\nline 17\nline 26\nline 15\nline 4\nline 1\nline 11\nline 0\nline 13\nline 2\nline 9\nline 26\nline 21\nline 20\nline 19\nline 15\nline 6\nline 3\nline 0\nline 6\nline 5\nline 20\nline 9\nline 2\nline 15\nline 27\nline 3\nline 9\nline 25\nline 12\nline 15\nline 15\nline 28\nline 21\nline 8\nline 2\nline 20\nline 17\nline 12\nline 5\nline 11\nline 28\nline 12\nline 11\nline 5\nline 14\nline 1\nline 8\nline 14\nline 14\nline 8\nline 7\nline 26\nline 8\nline 18\nline 1\nline 4\nline 24\nline 22\nline 21\nline 3\nline 2\nline 21\nline 11\nline 25\nline 17\nline 13\nline 24\nline 18\nline 7\nline 17\nline 1\nline 26\nline 12\nline 26\nline 16\nline 13\nline 17\nline 21\nline 27\nline 29\nline 15\nline 18\nline 28\nline 7\nline 15\nline 9\nline 2\nline 12\nline 28\nline 27\nline 22\nline 1\nline 16\nline 18\nline 28\nline 16\nline 25\nline 18\nline 21\nline 19\nline 4\nline 3\nline 24\nline 14\nline 5\nline 5\nline 6\nline 25\nline 6\nline 4\nline 1\nline 13\nline 2\nline 21\nline 13\nline 6\nline 26\nline 20\nline 4\nline 26\nline 19\nline 8\nline 10\nline 29\nline 23\nline 29\nline 25\nline 2\nline 2\nline 12\nline 17\nline 12\nline 17\nline 10\nline 27\nline 8\nline 16\nline 14\nline 29\nline 27\nline 0\nline 25\nline 22\nline 19\nline 18\nline 16\nline 25\nline 13\nline 3\nline 13\nline 4\nline 4\nline 18\nline 18\nline 18\nline 24\nline 3\nline 29\nline 3\nline 18\nline 24\nline 3\nline 25\nline 9\nline 27\nline 17\nline 28\nline 11\nline 28\nline 13\nline 8\nline 12\nline 20\nline 15\nline 18\nline 19\nline 15\nline 1\nline 5\nline 8\nline 12\nline 4\nline 19\nline 19\nline 21\nline 22\nline 12\nline 1\nline 12\nline 28\nline 28\nline 10\nline 22\nline 7\nline 1\nline 23\nline 15\nline 29\nline 8\nline 28\nline 11\nline 0\nline 10\nline 26\nline 25\nline 9\nline 9\nline 8\n",
+   "b": "line 5\nline 15\nline 1\nline 2\nline 1\nline 7\nline 19\nline 7\nline 0\nline 16\nline 15\nline 0\nline 10\nline 29\nline 19\nline 6\nline 25\nline 4\nline 10\nline 22\nline 5\nline 29\nline 25\nline 27\nline 27\nline 10\nline 1\nline 0\nline 4\nline 18\nline 22\nline 29\nline 4\nline 24\nline 3\nline 27\nline 16\nline 27\nline 11\nline 2\nline 11\nline 22\nline 21\nline 12\nline 18\nline 3\nline 10\nline 9\nline 10\nline 4\nline 5\nline 23\nline 13\nline 25\nline 20\nline 15\nline 20\nline 10\nline 5\nline 22\nline 17\nline 22\nline 28\nline 29\nline 19\nline 25\nline 11\nline 7\nline 9\nline 9\nline 9\nline 26\nline 5\nline 12\nline 9\nline 23\nline 22\nline 9\nline 4\nline 5\nline 23\nline 0\nline 22\nline 18\nline 12\nline 27\nline 24\nline 18\nline 1\nline 5\nline 19\nline 10\nline 29\nline 25\nline 19\nline 7\nline 14\nline 29\nline 15\nline 4\nline 10\nline 23\nline 2\nline 7\nline 11\nline 10\nline 5\nline 20\nline 28\nline 2\nline 26\nline 22\nline 21\nline 20\nline 23\nline 28\nline 10\nline 14\nline 0\nline 8\nline 6\nline 7\nline 22\nline 2\nline 11\nline 8\nline 25\nline 3\nline 23\nline 0\nline 1\nline 12\nline 14\nline 23\nline 13\nline 23\nline 23\nline 23\nline 5\nline 28\nline 13\nline 15\nline 28\nline 12\nline 11\nline 17\nline 12\nline 3\nline 26\nline 15\nline 25\nline 27\nline 18\nline 20\nline 24\nline 21\nline 7\nline 5\nline 14\nline 22\nline 22\nline 22\nline 25\nline 27\nline 1\nline 9\nline 0\nline 10\nline 8\nline 3\nline 2\nline 10\nline 5\nline 28\nline 12\nline 5\nline 23\nline 2\nline 17\nline 28\nline 2\nline 10\nline 19\nline 19\nline 28\nline 15\nline 22\nline 0\nline 13\nline 20\nline 5\nline 19\nline 28\nline 13\nline 5\nline 1\nline 3\nline 10\nline 6\nline 6\nline 13\nline 22\nline 17\nline 23\nline 29\nline 23\nline 17\nline 8\nline 21\nline 9\nline 9\nline 7\nline 3\nline 1\nline 12\nline 18\nline 17\nline 26\nline 15\nline 4\nline 1\nline 11\nline 0\nline 13\nline 2\nline 9\nline 26\nline 21\nline 20\nline 19\nline 15\nline 6\nline 3\nline 0\nline 6\nline 5\nline 20\nline 9\nline 2\nline 15\nline 27\nline 3\nline 9\nline 25\nline 12\nline 15\nline 15\nline 28\nline 21\nline 8\nline 2\nline 20\nline 17\nline 12\nline 5\nline 11\nline 28\nline 12\nline 11\nline 5\nline 14\nline 1\nline 8\nline 14\nline 14\nline 25\nline 8\nline 7\nline 26\nline 8\nline 18\nline 1\nline 4\nline 24\nline 22\nline 21\nline 3\nline 2\nline 21\nline 11\nline 25\nline 17\nline 13\nline 24\nline 18\nline 7\nline 17\nline 1\nline 26\nline 12\nline 26\nline 16\nline 13\nline 17\nline 21\nline 27\nline 29\nline 15\nline 18\nline 28\nline 7\nline 15\nline 9\nline 2\nline 12\nline 28\nline 27\nline 22\nline 1\nline 16\nline 18\nline 28\nline 16\nline 25\nline 18\nline 21\nline 19\nline 4\nline 3\nline 24\nline 14\nline 5\nline 5\nline 6\nline 25\nline 6\nline 4\nline 1\nline 13\nline 2\nline 21\nline 13\nline 6\nline 26\nline 20\nline 4\nline 26\nline 19\nline 8\nline 10\nline 29\nline 23\nline 29\nline 25\nline 2\nline 2\nline 12\nline 17\nline 12\nline 17\nline 10\nline 27\nline 8\nline 16\nline 14\nline 29\nline 27\nline 0\nline 25\nline 22\nline 19\nline 16\nline 25\nline 13\nline 3\nline 13\nline 4\nline 4\nline 18\nline 18\nline 18\nline 24\nline 3\nline 29\nline 3\nline 18\nline 24\nline 3\nline 25\nline 9\nline 27\nline 17\nline 15\nline 15\nline 28\nline 11\nline 28\nline 13\nline 8\nline 12\nline 20\nline 15\nline 18\nline 19\nline 15\nline 1\nline 5\nline 8\nline 12\nline 19\nline 19\nline 21\nline 22\nline 12\nline 1\nline 12\nline 28\nline 28\nline 10\nline 22\nline 7\nline 1\nline 23\nline 15\nline 29\nline 8\nline 28\nline 11\nline 0\nline 10\nline 26\nline 25\nline 9\nline 9\nline 8\n",
+   "sha": "52d9bcb32e40056239da2d09f3d2f062b03f264f17d0c36013ef98a0895d77cb"
+  },
+  {
+   "a": "line 6\nline 28\nline 26\nline 6\nline 26\nline 1\nline 7\nline 1\nline 14\nline 1\nline 29\nline 11\nline 22\nline 6\nline 8\nline 11\nline 26\nline 14\nline 16\nline 12\nline 20\nline 29\nline 3\nline 21\nline 0\nline 7\nline 11\nline 15\nline 19\nline 14\nline 5\nline 27\nline 15\nline 18\nline 17\nline 11\nline 11\nline 5\nline 26\nline 28\nline 8\nline 23\nline 26\nline 22\nline 2\nline 9\nline 0\nline 12\nline 1\nline 5\nline 27\nline 18\nline 24\nline 6\nline 27\nline 7\nline 20\nline 7\nline 21\nline 6\nline 8\nline 20\nline 13\nline 16\nline 0\nline 27\nline 24\nline 24\nline 21\nline 0\nline 15\nline 29\nline 4\nline 20\nline 5\nline 19\nline 25\nline 0\nline 7\nline 8\nline 19\nline 25\nline 9\nline 22\nline 22\nline 20\nline 8\nline 13\nline 28\nline 12\nline 27\nline 11\nline 14\nline 8\nline 6\nline 14\nline 9\nline 21\nline 16\nline 26\nline 19\nline 12\nline 18\nline 3\nline 0\nline 16\nline 21\nline 26\nline 26\nline 11\nline 17\nline 20\nline 19\nline 19\nline 9\nline 9\nline 21\nline 3\nline 15\nline 2\nline 10\nline 8\nline 20\nline 10\nline 27\nline 8\nline 8\nline 20\nline 22\nline 28\nline 20\nline 9\nline 6\nline 4\nline 16\nline 24\nline 7\nline 28\nline 1\nline 25\nline 27\nline 25\nline 25\nline 19\nline 12\nline 21\nline 10\nline 21\nline 4\nline 23\nline 0\nline 20\nline 15\nline 9\nline 8\nline 29\nline 13\nline 12\nline 12\nline 23\nline 1\nline 18\nline 22\nline 18\nline 26\nline 6\nline 10\nline 23\nline 22\nline 7\nline 21\nline 17\nline 20\nline 25\nline 15\nline 29\nline 21\nline 11\nline 16\nline 9\nline 27\nline 5\nline 26\nline 21\nline 28\nline 17\nline 5\nline 9\nline 3\nline 15\nline 4\nline 23\nline 8\nline 23\nline 25\nline 17\nline 24\nline 29\nline 5\nline 21\nline 28\nline 10\nline 20\nline 2\nline 7\nline 11\nline 7\nline 23\nline 27\nline 9\nline 13\nline 25\nline 28\nline 10\nline 11\nline 8\nline 18\nline 9\nline 14\nline 27\nline 3\nline 15\nline 1\nline 27\nline 20\nline 18\nline 18\nline 19\nline 2\nline 15\nline 28\nline 6\nline 16\nline 3\nline 27\nline 21\nline 12\nline 16\nline 9\nline 13\nline 1\nline 27\nline 27\nline 4\nline 4\nline 6\nline 10\nline 13\nline 18\nline 28\nline 29\nline 14\nline 4\nline 10\nline 27\nline 22\nline 5\nline 24\nline 2\nline 15\nline 10\nline 20\nline 5\nline 10\nline 20\nline 1\nline 0\nline 14\nline 8\nline 6\nline 24\nline 24\nline 5\nline 18\nline 24\nline 5\nline 15\nline 25\nline 24\nline 24\nline 2\nline 4\nline 19\nline 13\nline 20\nline 13\nline 12\nline 13\nline 15\nline 12\nline 0\nline 1\nline 17\nline 6\nline 23\nline 11\nline 0\nline 28\nline 10\nline 24\nline 26\nline 16\nline 6\nline 0\nline 21\nline 0\nline 20\nline 23\nline 7\nline 7\nline 22\nline 28\nline 11\nline 9\nline 4\nline 3\nline 12\nline 16\nline 18\nline 9\nline 5\nline 2\nline 26\nline 1\nline 9\nline 9\nline 14\nline 23\nline 16\nline 19\nline 16\nline 10\nline 13\nline 28\nline 21\nline 4\nline 10\nline 28\nline 15\nline 11\nline 24\nline 6\nline 5\nline 29\nline 29\nline 25\nline 12\nline 0\nline 7\nline 7\nline 23\nline 4\nline 6\nline 23\nline 0\nline 18\nline 16\nline 5\nline 3\nline 11\nline 22\nline 20\nline 25\nline 1\nline 12\nline 28\nline 20\nline 8\nline 24\nline 17\nline 19\nline 1\nline 19\nline 1\nline 21\nline 3\nline 20\nline 26\nline 0\nline 1\nline 22\nline 3\nline 13\nline 14\nline 12\nline 3\nline 17\nline 8\nline 15\nline 22\nline 4\nline 6\nline 22\nline 21\nline 20\nline 0\nline 9\nline 13\nline 21\nline 3\nline 21\nline 16\nline 8\nline 19\nline 19\nline 22\nline 4\nline 13\nline 26\nline 28\nline 3\nline 16\nline 23\nline 19\nline 3\nline 9\nline 3\nline 25\nline 3\nline 15\n",
+   "b": "line 6\nline 28\nline 26\nline 6\nline 26\nline 1\nline 7\nline 1\nline 14\nline 1\nline 29\nline 11\nline 22\nline 6\nline 8\nline 11\nline 26\nline 14\nline 16\nline 12\nline 20\nline 29\nline 3\nline 21\nline 0\nline 7\nline 11\nline 15\nline 19\nline 14\nline 5\nline 27\nline 15\nline 18\nline 17\nline 11\nline 11\nline 5\nline 26\nline 28\nline 8\nline 23\nline 26\nline 22\nline 2\nline 9\nline 0\nline 12\nline 1\nline 5\nline 27\nline 18\nline 24\nline 6\nline 27\nline 7\nline 20\nline 7\nline 21\nline 6\nline 8\nline 20\nline 13\nline 16\nline 0\nline 27\nline 24\nline 24\nline 21\nline 0\nline 15\nline 29\nline 4\nline 20\nline 5\nline 19\nline 25\nline 0\nline 7\nline 8\nline 19\nline 25\nline 1\nline 1\nline 1\nline 22\nline 22\nline 20\nline 8\nline 13\nline 28\nline 12\nline 27\nline 11\nline 14\nline 8\nline 6\nline 14\nline 9\nline 21\nline 16\nline 26\nline 19\nline 12\nline 18\nline 3\nline 0\nline 16\nline 21\nline 26\nline 26\nline 11\nline 17\nline 20\nline 19\nline 19\nline 9\nline 9\nline 21\nline 3\nline 15\nline 2\nline 10\nline 8\nline 20\nline 10\nline 27\nline 8\nline 8\nline 20\nline 22\nline 28\nline 20\nline 9\nline 6\nline 4\nline 16\nline 24\nline 7\nline 28\nline 1\nline 25\nline 27\nline 25\nline 25\nline 19\nline 12\nline 21\nline 10\nline 21\nline 4\nline 23\nline 0\nline 20\nline 15\nline 9\nline 8\nline 29\nline 13\nline 12\nline 12\nline 23\nline 1\nline 18\nline 22\nline 18\nline 26\nline 6\nline 10\nline 23\nline 22\nline 7\nline 21\nline 17\nline 20\nline 25\nline 15\nline 29\nline 21\nline 11\nline 16\nline 9\nline 27\nline 5\nline 26\nline 22\nline 22\nline 22\nline 17\nline 5\nline 9\nline 3\nline 15\nline 4\nline 23\nline 8\nline 23\nline 25\nline 17\nline 24\nline 29\nline 5\nline 21\nline 28\nline 10\nline 20\nline 2\nline 7\nline 11\nline 7\nline 23\nline 27\nline 9\nline 13\nline 25\nline 28\nline 10\nline 11\nline 8\nline 18\nline 9\nline 14\nline 27\nline 3\nline 15\nline 1\nline 27\nline 20\nline 18\nline 18\nline 19\nline 2\nline 15\nline 28\nline 6\nline 16\nline 3\nline 27\nline 21\nline 12\nline 16\nline 9\nline 13\nline 1\nline 27\nline 27\nline 4\nline 4\nline 6\nline 10\nline 13\nline 18\nline 28\nline 29\nline 14\nline 4\nline 10\nline 27\nline 22\nline 5\nline 24\nline 2\nline 15\nline 10\nline 20\nline 5\nline 10\nline 20\nline 1\nline 0\nline 14\nline 8\nline 6\nline 24\nline 24\nline 5\nline 18\nline 24\nline 5\nline 15\nline 25\nline 24\nline 24\nline 2\nline 4\nline 19\nline 13\nline 20\nline 13\nline 12\nline 13\nline 15\nline 12\nline 0\nline 1\nline 17\nline 6\nline 23\nline 11\nline 0\nline 28\nline 10\nline 24\nline 26\nline 16\nline 6\nline 0\nline 21\nline 0\nline 20\nline 23\nline 7\nline 7\nline 22\nline 6\nline 6\nline 11\nline 9\nline 4\nline 3\nline 12\nline 16\nline 18\nline 9\nline 5\nline 2\nline 26\nline 1\nline 9\nline 9\nline 14\nline 23\nline 16\nline 19\nline 16\nline 10\nline 13\nline 28\nline 21\nline 4\nline 10\nline 28\nline 15\nline 11\nline 24\nline 6\nline 5\nline 29\nline 29\nline 25\nline 12\nline 0\nline 29\nline 29\nline 29\nline 23\nline 4\nline 6\nline 23\nline 0\nline 18\nline 16\nline 5\nline 3\nline 11\nline 22\nline 20\nline 25\nline 1\nline 12\nline 28\nline 20\nline 8\nline 24\nline 17\nline 19\nline 1\nline 19\nline 1\nline 21\nline 3\nline 20\nline 26\nline 0\nline 1\nline 22\nline 3\nline 13\nline 14\nline 12\nline 3\nline 17\nline 8\nline 15\nline 22\nline 4\nline 6\nline 22\nline 21\nline 20\nline 0\nline 9\nline 13\nline 21\nline 3\nline 21\nline 16\nline 8\nline 19\nline 19\nline 22\nline 4\nline 13\nline 26\nline 28\nline 3\nline 16\nline 23\nline 19\nline 3\nline 9\nline 3\nline 25\nline 3\nline 15\n",
+   "sha": "de2a97fc5bf24fd762315dbf5201d99f601640916b16d8458a613dcf7b39e4d5"
+  }
+ ],
+ "harnesses": [
+  {
+   "surface": "opencode",
+   "name": "ok",
+   "tree": {
+    "scripts/sum.py": "x = 1\n",
+    "skills/sum/SKILL.md": "---\nname: sum\ndescription: Checks sum...\n---\nrun python3 scripts/sum.py\n",
+    "systemprompt.md": "Load the `sum` skill."
+   },
+   "inventory": "1 skills, 1 scripts; 27 always-on chars",
+   "error1": "",
+   "census": {
+    "always_on_chars": 27,
+    "n_files": 3,
+    "skills": 1,
+    "sub_agents": 0,
+    "scripts": 1,
+    "plugins": 0
+   },
+   "error0": "",
+   "triggered": [],
+   "after": "af1f0d931b63453ca856da993e356eab5d75213548a77152ffc6432fa4d6d1b6"
+  },
+  {
+   "surface": "opencode",
+   "name": "trigger",
+   "tree": {
+    "guardrails.md": "Be nice.\n\n",
+    "skills/other/SKILL.md": "no front matter",
+    "skills/sum/SKILL.md": "---\nname: sum\ndescription: Checks sum...\n---\nrun python3 scripts/sum.py\n"
+   },
+   "inventory": "2 skills; 16 always-on chars",
+   "error1": "skills/other/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/other/SKILL.md needs frontmatter `name: other` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'other' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `other` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `other` skill.\" | skill 'sum' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `sum` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `sum` skill.\" | skills/sum/SKILL.md invokes `scripts/sum.py` but that file is not in the harness",
+   "error0": "skills/other/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/other/SKILL.md needs frontmatter `name: other` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'other' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `other` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `other` skill.\" | skill 'sum' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `sum` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `sum` skill.\" | skills/sum/SKILL.md invokes `scripts/sum.py` but that file is not in the harness",
+   "triggered": [
+    "other",
+    "sum"
+   ],
+   "after": "c5a00f8cda50e1a702880c5286d37c1bcbd68bc3dee58d68672b5d771f5ac923"
+  },
+  {
+   "surface": "opencode",
+   "name": "bad",
+   "tree": {
+    "skills/a-b/SKILL.md": "---\nname: ab\n---\npython skills/a-b/scripts/x.y.py -q python3  scripts/read_doc.py; python3 scripts/zz.py.bak",
+    "skills/c/SKILL.md": "name:\n  c  \ndescription:\n\n  next line\n",
+    "sub_agents/al/AGENT.md": "description: d",
+    "sub_agents/bob/AGENT.md": "mode: subagent x\nmode: subagent\n",
+    "systemprompt.md": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   },
+   "inventory": "2 skills, 2 sub_agents; 24,106 always-on chars",
+   "error1": "always-on content is 24106 chars, over the 24000 cap; every token here competes with the agent's own output budget | skills/a-b/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/a-b/SKILL.md needs frontmatter `name: a-b` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'a-b' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `a-b` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `a-b` skill.\" | skill 'c' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `c` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `c` skill.\" | sub_agents/al/AGENT.md needs frontmatter `mode: subagent` | sub_agents/bob/AGENT.md needs a `description:` | skills/a-b/SKILL.md invokes `skills/a-b/scripts/x.y.py` but that file is not in the harness | skills/a-b/SKILL.md invokes `scripts/zz.py` but that file is not in the harness",
+   "error0": "always-on content is 24106 chars, over the 24000 cap; every token here competes with the agent's own output budget | skills/a-b/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/a-b/SKILL.md needs frontmatter `name: a-b` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'a-b' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `a-b` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `a-b` skill.\" | skill 'c' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `c` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `c` skill.\" | sub_agents are not available on this deployment: ['al', 'bob'] | sub_agents/al/AGENT.md needs frontmatter `mode: subagent` | sub_agents/bob/AGENT.md needs a `description:` | skills/a-b/SKILL.md invokes `skills/a-b/scripts/x.y.py` but that file is not in the harness | skills/a-b/SKILL.md invokes `scripts/zz.py` but that file is not in the harness",
+   "triggered": [],
+   "after": "6a67519c365b844f8536e5cce0757d7692bda2488fc1ad4037293915c185a1c2"
+  },
+  {
+   "surface": "opencode",
+   "name": "plugin",
+   "tree": {
+    "LongTermMEMORY.md": "m",
+    "plugin/p.ts": "x"
+   },
+   "inventory": "1 plugins; 7 always-on chars",
+   "error1": "",
+   "census": {
+    "always_on_chars": 7,
+    "n_files": 2,
+    "skills": 0,
+    "sub_agents": 0,
+    "scripts": 0,
+    "plugins": 1
+   },
+   "error0": "",
+   "triggered": [],
+   "after": "65f03f503cf4ab376062d75d5f95eb21979b0489808f2733c2ebacd4261aca4e"
+  },
+  {
+   "surface": "opencode",
+   "name": "far",
+   "tree": {
+    "skills/k/SKILL.md": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ndescription: too far",
+    "systemprompt.md": "s"
+   },
+   "inventory": "1 skills; 7 always-on chars",
+   "error1": "skills/k/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/k/SKILL.md needs frontmatter `name: k` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'k' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `k` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `k` skill.\"",
+   "error0": "skills/k/SKILL.md needs a `description:` in its frontmatter, or the skill is dropped SILENTLY at load | skills/k/SKILL.md needs frontmatter `name: k` matching its directory (a mismatch is dropped SILENTLY at load) | skill 'k' is never named in the always-on text, so the agent will not know to invoke it — an untriggered skill is dead weight. Fix it by adding a trigger line naming `k` to systemprompt.md or guardrails.md, e.g. \"When <the situation this skill handles>, load the `k` skill.\"",
+   "triggered": [
+    "k"
+   ],
+   "after": "8121b5b1bfe4d8516211e95908eb6fb7ecef9933cc3dec694c0b39eda982f163"
+  },
+  {
+   "surface": "codex",
+   "name": "void",
+   "tree": {
+    "scripts/a.py": "a = 1"
+   },
+   "inventory": "1 scripts; 0 always-on chars",
+   "error1": "AGENTS.md is empty — it is the only always-on file on this framework, so an empty one is a harness that does not exist",
+   "error0": "AGENTS.md is empty — it is the only always-on file on this framework, so an empty one is a harness that does not exist",
+   "triggered": [],
+   "after": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "surface": "codex",
+   "name": "names",
+   "tree": {
+    ".agents/skills/one/SKILL.md": "description: x\nname: 1",
+    ".agents/skills/one/scripts/go.py": "ok = 1",
+    ".agents/skills/two/SKILL.md": "description: x\nname: two words",
+    "AGENTS.md": "use one and two and python3 .agents/skills/one/scripts/go.py"
+   },
+   "inventory": "2 skills; 60 always-on chars",
+   "error1": ".agents/skills/one/SKILL.md frontmatter `name: 1` OVERRIDES the directory name at load, so every trigger line naming `one` stops matching; drop the `name:` line or make it `name: one`",
+   "error0": ".agents/skills/one/SKILL.md frontmatter `name: 1` OVERRIDES the directory name at load, so every trigger line naming `one` stops matching; drop the `name:` line or make it `name: one`",
+   "triggered": [],
+   "after": "246ffdcc2918137ef7d868774890f57c6e23cf3d617a2b3f2c16f55765c95d72"
+  },
+  {
+   "surface": "codex",
+   "name": "nohooks",
+   "tree": {
+    ".codex/hooks.json": "{}",
+    "AGENTS.md": "a"
+   },
+   "inventory": "1 hooks; 1 always-on chars",
+   "error1": ".codex/hooks.json needs a top-level {\"hooks\": {\"<Event>\": [...]}} object",
+   "error0": ".codex/hooks.json needs a top-level {\"hooks\": {\"<Event>\": [...]}} object",
+   "triggered": [],
+   "after": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+  },
+  {
+   "surface": "codex",
+   "name": "hooks",
+   "tree": {
+    ".codex/hooks.json": "{\"hooks\": {\"Nope\": [], \"Stop\": {}, \"PreToolUse\": [1, {\"hooks\": [{\"type\": \"x\"}, 5, {\"type\": \"command\", \"command\": \" \"}, {\"type\": \"command\", \"command\": \"ls\"}]}]}}",
+    "AGENTS.md": "a"
+   },
+   "inventory": "1 hooks; 1 always-on chars",
+   "error1": ".codex/hooks.json: unknown event 'Nope'; the framework dispatches PermissionRequest, PostCompact, PostToolUse, PreCompact, PreToolUse, SessionStart, Stop, SubagentStart, SubagentStop, UserPromptSubmit (PascalCase) | .codex/hooks.json: Stop must map to a LIST of matcher entries | .codex/hooks.json: PreToolUse[0] needs a `hooks` list | .codex/hooks.json: PreToolUse[1] hook type must be \"command\" — async/prompt/agent hooks are skipped as 'not supported yet' | .codex/hooks.json: PreToolUse[1] hook type must be \"command\" — async/prompt/agent hooks are skipped as 'not supported yet' | .codex/hooks.json: PreToolUse[1] has an empty `command`",
+   "error0": ".codex/hooks.json: unknown event 'Nope'; the framework dispatches PermissionRequest, PostCompact, PostToolUse, PreCompact, PreToolUse, SessionStart, Stop, SubagentStart, SubagentStop, UserPromptSubmit (PascalCase) | .codex/hooks.json: Stop must map to a LIST of matcher entries | .codex/hooks.json: PreToolUse[0] needs a `hooks` list | .codex/hooks.json: PreToolUse[1] hook type must be \"command\" — async/prompt/agent hooks are skipped as 'not supported yet' | .codex/hooks.json: PreToolUse[1] hook type must be \"command\" — async/prompt/agent hooks are skipped as 'not supported yet' | .codex/hooks.json: PreToolUse[1] has an empty `command`",
+   "triggered": [],
+   "after": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+  }
+ ],
+ "allowed": {
+  "opencode": [
+   "systemprompt.md",
+   "skills/a/SKILL.md",
+   "skills/a/scripts/X-1.sh",
+   "scripts/a.py",
+   "scripts/_a.py",
+   "sub_agents/x/AGENT.md",
+   "plugin/a.ts",
+   "tool_descriptions/tool_guidance.md"
+  ],
+  "codex": [
+   "AGENTS.md",
+   "scripts/a.py",
+   "scripts/_a.py",
+   "sub_agents/x/AGENT.md",
+   ".codex/hooks.json",
+   ".agents/skills/a/SKILL.md",
+   ".agents/skills/a/scripts/b.py"
+  ],
+  "paths": [
+   "systemprompt.md",
+   "AGENTS.md",
+   "skills/a/SKILL.md",
+   "skills/A/SKILL.md",
+   "skills/_a/SKILL.md",
+   "skills/a/b/SKILL.md",
+   "skills/a/scripts/X-1.sh",
+   "skills/a/scripts/b/c.py",
+   "skills/a/run.py",
+   "scripts/a.py",
+   "scripts/A.py",
+   "scripts/a-b.py",
+   "scripts/_a.py",
+   "scripts/.py",
+   "scripts/a.py.bak",
+   "sub_agents/x/AGENT.md",
+   "sub_agents/AGENT.md",
+   "plugin/a.ts",
+   "plugin/.ts",
+   "plugin/a/b.ts",
+   ".codex/hooks.json",
+   ".agents/skills/a/SKILL.md",
+   ".agents/skills/a/scripts/b.py",
+   "tool_descriptions/tool_guidance.md",
+   "README.md",
+   "scripts/README.md"
+  ]
+ },
+ "streams": [
+  {
+   "seed": null,
+   "stream": [
+    "a/x",
+    "a/y",
+    "a/z",
+    "b/b1",
+    "b/b10",
+    "b/b2",
+    "Droit é/d1"
+   ]
+  },
+  {
+   "seed": 0,
+   "stream": [
+    "b/b10",
+    "b/b1",
+    "b/b2",
+    "a/z",
+    "a/y",
+    "a/x",
+    "Droit é/d1"
+   ]
+  },
+  {
+   "seed": 1,
+   "stream": [
+    "a/y",
+    "a/x",
+    "a/z",
+    "b/b2",
+    "b/b1",
+    "b/b10",
+    "Droit é/d1"
+   ]
+  },
+  {
+   "seed": 12345,
+   "stream": [
+    "Droit é/d1",
+    "a/x",
+    "a/z",
+    "a/y",
+    "b/b10",
+    "b/b2",
+    "b/b1"
+   ]
+  }
+ ],
+ "workflow": {
+  "calls": {
+   "demo-oc-agg1/ledger-1/agg1.a1": {
+    "mission": "7a5592c638641ae5db7c3f7f970a487ddf66fb4657350274f22c673e2a81f59a",
+    "evidence": "532d0ce71c76bb56",
+    "files": 40
+   },
+   "demo-oc-agg1/ledger-1/dom1.a1": {
+    "mission": "0a02dc3cbe52227f25894d4797326e4443ce574cee75105cc3dcfd3079298774",
+    "evidence": "a8bcfcaaec54a047",
+    "files": 14
+   },
+   "demo-oc-agg1/ledger-1/experience.agg1": {
+    "mission": "6ac07a20deaaaba1ef8c52d0cc25d1534fe7b5d74cdc69bd60a9a17d0929a112",
+    "evidence": "f9a09538ea90916f",
+    "files": 68
+   },
+   "demo-oc-agg1/ledger-1/inv1.a1": {
+    "mission": "cbae309cbb415fe4905bd5b6e88e509a5207412d87fe93b2b9dd81dba1e41f2f",
+    "evidence": "a8bcfcaaec54a047",
+    "files": 14
+   },
+   "demo-oc-agg1/ledger-2/agg1.a1": {
+    "mission": "feb76ccd9a8edf13a4b258ffe3705ffc48f2a537324a2111bd0e8bc6dc630648",
+    "evidence": "d20470fc901ffe4b",
+    "files": 47
+   },
+   "demo-oc-agg1/ledger-2/dom1.a1": {
+    "mission": "c3173f5c29de8a4e30008c069646dfb0bdae5778394f2d7dfc3092c15b4ef6ff",
+    "evidence": "db2afb26dcc5d06f",
+    "files": 21
+   },
+   "demo-oc-agg1/ledger-2/experience.agg1": {
+    "mission": "6ac07a20deaaaba1ef8c52d0cc25d1534fe7b5d74cdc69bd60a9a17d0929a112",
+    "evidence": "541d62a18a61e349",
+    "files": 68
+   },
+   "demo-oc-agg1/ledger-2/inv1.a1": {
+    "mission": "24ee009873e4160e564f590ad2546622ee6df69df538a0dc765808855cee9b47",
+    "evidence": "db2afb26dcc5d06f",
+    "files": 21
+   },
+   "demo-oc-agg2/ledger-1/agg1.a1": {
+    "mission": "0b0eb9df188c1d2217e8b9b4634b0e9d59d2aea1b05a065db91411be6556ab10",
+    "evidence": "a02fe03c155b4014",
+    "files": 69
+   },
+   "demo-oc-agg2/ledger-1/agg2.a1": {
+    "mission": "0b0eb9df188c1d2217e8b9b4634b0e9d59d2aea1b05a065db91411be6556ab10",
+    "evidence": "a02fe03c155b4014",
+    "files": 69
+   },
+   "demo-oc-agg2/ledger-1/dom1.a1": {
+    "mission": "09d371747360738429ae75c41041aa7b378d1f8c72ffc3e754dc84d0af8b567b",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-agg2/ledger-1/dom2.a1": {
+    "mission": "569e19b1dcee4021a63d0935bd38c2ee750eeeb230409e21c929433ed2703e29",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-agg2/ledger-1/experience.agg2": {
+    "mission": "5a18b701a701fe2431dd80e204733ab6715dac507ab9393fc086c680da2237ae",
+    "evidence": "fd4cf386831be517",
+    "files": 119
+   },
+   "demo-oc-agg2/ledger-1/inv1.a1": {
+    "mission": "338a925e744e17c75ea92ff5191333ea9bc9798ce48b04caa40d66f2df20726c",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-agg2/ledger-1/inv2.a1": {
+    "mission": "d972d97a1220838af0afcb231933d6cfcb10258a17017b5aa60b1df9a7011b04",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-agg2/ledger-1/select.agg2": {
+    "mission": "be63c11bcf9f1ed195fbc57a7629969fd70d56090bd14efb176ec0566076bfc4",
+    "evidence": "02e702f691a672f4",
+    "files": 4
+   },
+   "demo-oc-agg2/ledger-2/agg1.a1": {
+    "mission": "e2d5cc5734e062006ef3396640fbd195a2c8b5ece734baa44c39500875082ce9",
+    "evidence": "f1de522f7e9845bc",
+    "files": 76
+   },
+   "demo-oc-agg2/ledger-2/agg2.a1": {
+    "mission": "e2d5cc5734e062006ef3396640fbd195a2c8b5ece734baa44c39500875082ce9",
+    "evidence": "f1de522f7e9845bc",
+    "files": 76
+   },
+   "demo-oc-agg2/ledger-2/dom1.a1": {
+    "mission": "f5b282b0aa2ec2a6980c312a1cf3f64cabb97c8e3d9765dddaa93d5e900ca30e",
+    "evidence": "0c1c3cbdb218432c",
+    "files": 24
+   },
+   "demo-oc-agg2/ledger-2/dom2.a1": {
+    "mission": "0e9052745924c7c234733b9d07606c45b93974a26c51f87e4bd7b6376eb5a6d4",
+    "evidence": "0c1c3cbdb218432c",
+    "files": 24
+   },
+   "demo-oc-agg2/ledger-2/experience.agg2": {
+    "mission": "cae7d3aba79ade736f7562671985b1c60ec13d14539d606556de4797daea552e",
+    "evidence": "8df84a22e7fab704",
+    "files": 119
+   },
+   "demo-oc-agg2/ledger-2/inv1.a1": {
+    "mission": "e11967a1deb0b146a8451b9981ff1043b1dbd9b3b4988d05f30c9cc29c1fac5d",
+    "evidence": "0c1c3cbdb218432c",
+    "files": 24
+   },
+   "demo-oc-agg2/ledger-2/inv2.a1": {
+    "mission": "4f1f3e19f4f914c161ab9470ddcc39aedc34f801312cc4bfee2314d11635193c",
+    "evidence": "0c1c3cbdb218432c",
+    "files": 24
+   },
+   "demo-oc-agg2/ledger-2/select.agg2": {
+    "mission": "be63c11bcf9f1ed195fbc57a7629969fd70d56090bd14efb176ec0566076bfc4",
+    "evidence": "67b18b892ad32e47",
+    "files": 4
+   },
+   "demo-oc-seq1/ledger-1/c1.a1": {
+    "mission": "7a5592c638641ae5db7c3f7f970a487ddf66fb4657350274f22c673e2a81f59a",
+    "evidence": "532d0ce71c76bb56",
+    "files": 40
+   },
+   "demo-oc-seq1/ledger-1/dom1.a1": {
+    "mission": "0a02dc3cbe52227f25894d4797326e4443ce574cee75105cc3dcfd3079298774",
+    "evidence": "a8bcfcaaec54a047",
+    "files": 14
+   },
+   "demo-oc-seq1/ledger-1/experience.seq1": {
+    "mission": "4650c540696297f411672cea1ea51568fccb081b940cca370ce5d8900520ac5e",
+    "evidence": "32999c8f44f2e053",
+    "files": 68
+   },
+   "demo-oc-seq1/ledger-1/inv1.a1": {
+    "mission": "cbae309cbb415fe4905bd5b6e88e509a5207412d87fe93b2b9dd81dba1e41f2f",
+    "evidence": "a8bcfcaaec54a047",
+    "files": 14
+   },
+   "demo-oc-seq1/ledger-2/c1.a1": {
+    "mission": "feb76ccd9a8edf13a4b258ffe3705ffc48f2a537324a2111bd0e8bc6dc630648",
+    "evidence": "80b82bd03e301aac",
+    "files": 47
+   },
+   "demo-oc-seq1/ledger-2/dom1.a1": {
+    "mission": "c3173f5c29de8a4e30008c069646dfb0bdae5778394f2d7dfc3092c15b4ef6ff",
+    "evidence": "a03e94159e1e77cf",
+    "files": 21
+   },
+   "demo-oc-seq1/ledger-2/experience.seq1": {
+    "mission": "4650c540696297f411672cea1ea51568fccb081b940cca370ce5d8900520ac5e",
+    "evidence": "b3d0e4865c0c2fee",
+    "files": 68
+   },
+   "demo-oc-seq1/ledger-2/inv1.a1": {
+    "mission": "24ee009873e4160e564f590ad2546622ee6df69df538a0dc765808855cee9b47",
+    "evidence": "a03e94159e1e77cf",
+    "files": 21
+   },
+   "demo-oc-seq2/ledger-1/c1.a1": {
+    "mission": "75a458fe6ba70c33b8c9355d466b81912af3e94080813e643ff2ae54f2981151",
+    "evidence": "562121b82d111f82",
+    "files": 43
+   },
+   "demo-oc-seq2/ledger-1/c2.a1": {
+    "mission": "0940d3637b9e34ddd3c7073d21210ddf8c9b5ce01b4ab9792e3f05d60f357040",
+    "evidence": "6de2644fe799e10b",
+    "files": 82
+   },
+   "demo-oc-seq2/ledger-1/dom1.a1": {
+    "mission": "63057b109394c17b10409b39672745eec3f8d3488c96faa65d0cf746292dc2f8",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-seq2/ledger-1/dom2.a1": {
+    "mission": "9c50eb18326fcb71a35ff8ff6cfca8c971f22e0aeeced982c57c62447b39e349",
+    "evidence": "38eb9ca54d7cd7df",
+    "files": 56
+   },
+   "demo-oc-seq2/ledger-1/experience.seq2": {
+    "mission": "932e63281f5f756b8f9098316e3f77c7cf5fc6ecf795995ec902f959b78a949f",
+    "evidence": "b736f133ade39544",
+    "files": 119
+   },
+   "demo-oc-seq2/ledger-1/inv1.a1": {
+    "mission": "28c2c1b603d1a0ae4c1b533961c10b80e16860fcb39b2b50c29333d7c7cf235c",
+    "evidence": "21bba9ddb68b5c69",
+    "files": 17
+   },
+   "demo-oc-seq2/ledger-1/inv2.a1": {
+    "mission": "fbf83a142c9bdf2686031ffd64665fb8cb678183d2f9d60b9dd5f1fd811fff43",
+    "evidence": "38eb9ca54d7cd7df",
+    "files": 56
+   },
+   "demo-oc-seq2/ledger-1/select.seq2": {
+    "mission": "be63c11bcf9f1ed195fbc57a7629969fd70d56090bd14efb176ec0566076bfc4",
+    "evidence": "02e702f691a672f4",
+    "files": 4
+   },
+   "demo-oc-seq2/ledger-2/c1.a1": {
+    "mission": "63b041a3e83226099243490f796caddf6faafe7c431d770458ea1b32a197ed81",
+    "evidence": "e98e4f6124b2f5fb",
+    "files": 50
+   },
+   "demo-oc-seq2/ledger-2/c2.a1": {
+    "mission": "c253d3beb4bebd18340f3c090e4287ff6b540a8b85bf48d89a6206e830e8b3b1",
+    "evidence": "36bfb0f13c002b91",
+    "files": 89
+   },
+   "demo-oc-seq2/ledger-2/dom1.a1": {
+    "mission": "efbe6a090c2e86697f46adfbb33b4f346805f0d739b1411c8785c0b0590c351f",
+    "evidence": "7b9f9528562df0e2",
+    "files": 24
+   },
+   "demo-oc-seq2/ledger-2/dom2.a1": {
+    "mission": "58d2db724cd05f5a29322b091048134282be3c1aebac39b21e129d71cba93812",
+    "evidence": "2e92d2cee5e35f7f",
+    "files": 63
+   },
+   "demo-oc-seq2/ledger-2/experience.seq2": {
+    "mission": "d6781fb42f06f024fef0ad309ad07e03a01eb8044f620b1972f47df1da0b5bed",
+    "evidence": "d9d8b931cb82c52b",
+    "files": 119
+   },
+   "demo-oc-seq2/ledger-2/inv1.a1": {
+    "mission": "a02d183a27dec497231cb17580ea7ce3845612d6d2b30a4c1e782ed82334148c",
+    "evidence": "7b9f9528562df0e2",
+    "files": 24
+   },
+   "demo-oc-seq2/ledger-2/inv2.a1": {
+    "mission": "83a8af0471caacc70d94dc43fe32dddff103bc735477dd35bc3dc1a0c1d34c29",
+    "evidence": "2e92d2cee5e35f7f",
+    "files": 63
+   },
+   "demo-oc-seq2/ledger-2/select.seq2": {
+    "mission": "be63c11bcf9f1ed195fbc57a7629969fd70d56090bd14efb176ec0566076bfc4",
+    "evidence": "67b18b892ad32e47",
+    "files": 4
+   }
+  },
+  "results": {
+   "1/ledger-1/agg": {
+    "rollouts": [
+     "base1",
+     "inv1",
+     "dom1",
+     "agg1"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "agg1"
+    ],
+    "id_map": {
+     "A": "agg1"
+    },
+    "chosen": "agg1",
+    "similarity": {
+     "n": 1,
+     "n_distinct": 1,
+     "mean_line_jaccard": 1.0
+    },
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "1/ledger-1/seq": {
+    "rollouts": [
+     "base1",
+     "inv1",
+     "dom1",
+     "c1"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "c1"
+    ],
+    "id_map": {
+     "A": "c1"
+    },
+    "chosen": "c1",
+    "similarity": null,
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "1/ledger-2/agg": {
+    "rollouts": [
+     "base1",
+     "inv1",
+     "dom1",
+     "agg1"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "agg1"
+    ],
+    "id_map": {
+     "A": "agg1"
+    },
+    "chosen": "agg1",
+    "similarity": {
+     "n": 1,
+     "n_distinct": 1,
+     "mean_line_jaccard": 1.0
+    },
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "1/ledger-2/seq": {
+    "rollouts": [
+     "base1",
+     "inv1",
+     "dom1",
+     "c1"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "c1"
+    ],
+    "id_map": {
+     "A": "c1"
+    },
+    "chosen": "c1",
+    "similarity": null,
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "2/ledger-1/agg": {
+    "rollouts": [
+     "base1",
+     "base2",
+     "inv1",
+     "dom1",
+     "inv2",
+     "dom2",
+     "agg1",
+     "agg2"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "inv2",
+     "dom2",
+     "agg1",
+     "agg2"
+    ],
+    "id_map": {
+     "A": "agg1",
+     "B": "agg2"
+    },
+    "chosen": "agg1",
+    "similarity": {
+     "n": 2,
+     "n_distinct": 1,
+     "mean_line_jaccard": 1.0
+    },
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "2/ledger-1/seq": {
+    "rollouts": [
+     "base1",
+     "base2",
+     "inv1",
+     "dom1",
+     "c1",
+     "inv2",
+     "dom2",
+     "c2"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "c1",
+     "inv2",
+     "dom2",
+     "c2"
+    ],
+    "id_map": {
+     "A": "c1",
+     "B": "c2"
+    },
+    "chosen": "c1",
+    "similarity": null,
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "2/ledger-2/agg": {
+    "rollouts": [
+     "base1",
+     "base2",
+     "inv1",
+     "dom1",
+     "inv2",
+     "dom2",
+     "agg1",
+     "agg2"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "inv2",
+     "dom2",
+     "agg1",
+     "agg2"
+    ],
+    "id_map": {
+     "A": "agg2",
+     "B": "agg1"
+    },
+    "chosen": "agg2",
+    "similarity": {
+     "n": 2,
+     "n_distinct": 1,
+     "mean_line_jaccard": 1.0
+    },
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   },
+   "2/ledger-2/seq": {
+    "rollouts": [
+     "base1",
+     "base2",
+     "inv1",
+     "dom1",
+     "c1",
+     "inv2",
+     "dom2",
+     "c2"
+    ],
+    "sessions": [
+     "inv1",
+     "dom1",
+     "c1",
+     "inv2",
+     "dom2",
+     "c2"
+    ],
+    "id_map": {
+     "A": "c2",
+     "B": "c1"
+    },
+    "chosen": "c2",
+    "similarity": null,
+    "library": "067bdd6f7bfab4d38df4fdbc969278d23a2677a242957c6d5ee3b4e961dbd06c"
+   }
+  }
+ }
+}

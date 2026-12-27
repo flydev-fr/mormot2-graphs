@@ -18,7 +18,8 @@ uses
   test.harness.tree,
   test.harness.store,
   test.harness.agent,
-  test.harness.flow;
+  test.harness.flow,
+  test.harness.improve;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -27,6 +28,7 @@ type
     procedure Infrastructure;
     procedure Agents;
     procedure Orchestration;
+    procedure Improvement;
   end;
 
 procedure THarnessTests.Domain;
@@ -47,6 +49,11 @@ end;
 procedure THarnessTests.Orchestration;
 begin
   AddCase([TTestFlow]);
+end;
+
+procedure THarnessTests.Improvement;
+begin
+  AddCase([TTestReference, TTestImprover]);
 end;
 
 begin

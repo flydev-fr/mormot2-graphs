@@ -22,7 +22,6 @@ interface
 
 uses
   sysutils,
-  classes,
   mormot.core.base,
   mormot.core.os,
   mormot.core.unicode,
@@ -92,6 +91,12 @@ type
     Error: RawUtf8;
     /// true if the step was not executed, thanks to the journal
     Resumed: boolean;
+    /// cost of the attempts of this call, or of the resumed one
+    Usd: double;
+    /// false if Usd is not the whole cost
+    Priced: boolean;
+    /// how many times the step was executed by this call
+    Attempts: integer;
   end;
   TFlowResultDynArray = array of TFlowResult;
 
@@ -107,6 +112,7 @@ type
     fName: RawUtf8;
     fSpent, fMaxUsd: double;
     fUnpriced: boolean;
+    fExecuted: integer;
     fActive: TRawUtf8DynArray;
     procedure Enter(const aKey: RawUtf8);
     procedure Leave(const aKey: RawUtf8);
@@ -147,7 +153,20 @@ type
     /// true if some costs are unknown during this execution
     property Unpriced: boolean
       read fUnpriced;
+    /// how many attempts have been executed by this instance
+    // - stays 0 if the whole flow has been resumed from its journal
+    property Executed: integer
+      read fExecuted;
   end;
+
+type
+  /// ParallelRun() callback
+  TOnParallelRun = procedure(aIndex: integer) of object;
+
+/// call aOnRun(0..aCount-1), at most aConcurrency at the same time
+// - returns one error message per item, '' on success
+function ParallelRun(aCount, aConcurrency: integer;
+  const aOnRun: TOnParallelRun): TRawUtf8DynArray;
 
 /// create a step definition
 function FlowStep(const aKey, aFingerprint: RawUtf8;
@@ -190,46 +209,78 @@ end;
 
 
 type
-  /// executes the items of a TFlow.Parallel call
+  /// executes the items of ParallelRun() from TSynParallelProcess threads
   TFlowPool = class
   public
-    Flow: TFlow;
-    Steps: TFlowStepDynArray;
-    Results: TFlowResultDynArray;
+    OnRun: TOnParallelRun;
+    Errors: TRawUtf8DynArray;
     Next: integer;
-    procedure Work;
+    procedure Work(IndexStart, IndexStop: integer);
   end;
 
-  TFlowThread = class(TThread)
-  protected
-    fPool: TFlowPool;
-    procedure Execute; override;
-  end;
-
-procedure TFlowPool.Work;
+procedure TFlowPool.Work(IndexStart, IndexStop: integer);
 var
   i: integer;
 begin
+  // one call per thread: items are shared dynamically, not split ahead
   repeat
     i := InterlockedIncrement(Next) - 1;
-    if i >= length(Steps) then
+    if i >= length(Errors) then
       exit;
     try
-      Results[i] := Flow.DoStep(Steps[i], i);
+      OnRun(i);
     except
-      on E: Exception do // e.g. the journal is not available
-      begin
-        Results[i].State := fsFailed;
-        Results[i].Error := StringToUtf8(E.Message);
-      end;
+      on E: Exception do
+        FormatUtf8('%: %', [E, E.Message], Errors[i]);
     end;
   until false;
 end;
 
-procedure TFlowThread.Execute;
+function ParallelRun(aCount, aConcurrency: integer;
+  const aOnRun: TOnParallelRun): TRawUtf8DynArray;
+var
+  pool: TFlowPool;
+  process: TSynParallelProcess;
 begin
-  SetCurrentThreadName('flow');
-  fPool.Work;
+  result := nil;
+  if aCount <= 0 then
+    exit;
+  if aConcurrency > aCount then
+    aConcurrency := aCount;
+  if aConcurrency < 1 then
+    aConcurrency := 1;
+  pool := TFlowPool.Create;
+  try
+    pool.OnRun := aOnRun;
+    SetLength(pool.Errors, aCount);
+    // the current thread is one of the workers
+    process := TSynParallelProcess.Create(aConcurrency - 1, 'flow', nil, nil,
+      aConcurrency);
+    try
+      process.ParallelRunAndWait(pool.Work, aConcurrency);
+    finally
+      process.Free;
+    end;
+    result := pool.Errors;
+  finally
+    pool.Free;
+  end;
+end;
+
+
+type
+  /// executes the steps of a TFlow.Parallel call
+  TFlowSteps = class
+  public
+    Flow: TFlow;
+    Steps: TFlowStepDynArray;
+    Results: TFlowResultDynArray;
+    procedure Run(aIndex: integer);
+  end;
+
+procedure TFlowSteps.Run(aIndex: integer);
+begin
+  Results[aIndex] := Flow.DoStep(Steps[aIndex], aIndex);
 end;
 
 
@@ -284,6 +335,7 @@ begin
     fSpent := fSpent + aUsd;
     if not aPriced then
       fUnpriced := true;
+    inc(fExecuted);
   finally
     fSafe.UnLock;
   end;
@@ -337,12 +389,15 @@ begin
         result.State := fsCompleted;
         result.Output := rec.Output;
         result.Resumed := true;
+        result.Usd := rec.Usd;
+        result.Priced := rec.Priced;
         exit;
       end;
     finally
       rec.Free;
     end;
     result.State := fsSkipped;
+    result.Priced := true;
     previous := '';
     attempt := 0;
     repeat
@@ -391,6 +446,10 @@ begin
         rec.Session := ctx.Session;
         Spend(ctx.Usd, ctx.Priced);
         fRepository.Save(rec);
+        result.Attempts := attempt;
+        result.Usd := result.Usd + ctx.Usd;
+        result.Priced := result.Priced and
+                         ctx.Priced;
         result.State := rec.State;
         result.Error := rec.Error;
         result.Output := rec.Output;
@@ -426,46 +485,29 @@ end;
 function TFlow.Parallel(const aSteps: TFlowStepDynArray;
   aConcurrency: integer): TFlowResultDynArray;
 var
-  pool: TFlowPool;
-  thread: array of TFlowThread;
-  i, j, n: PtrInt;
+  run: TFlowSteps;
+  errors: TRawUtf8DynArray;
+  i, j: PtrInt;
 begin
-  result := nil;
   for i := 0 to high(aSteps) do
     for j := 0 to i - 1 do
       if aSteps[i].Key = aSteps[j].Key then
         EFlow.RaiseUtf8('Duplicated step [%]', [aSteps[i].Key]);
-  pool := TFlowPool.Create;
+  run := TFlowSteps.Create;
   try
-    pool.Flow := self;
-    pool.Steps := aSteps;
-    SetLength(pool.Results, length(aSteps));
-    n := aConcurrency;
-    if n > length(aSteps) then
-      n := length(aSteps);
-    // the current thread is one of the workers
-    thread := nil;
-    if n > 1 then
-      SetLength(thread, n - 1);
-    try
-      for i := 0 to high(thread) do
+    run.Flow := self;
+    run.Steps := aSteps;
+    SetLength(run.Results, length(aSteps));
+    errors := ParallelRun(length(aSteps), aConcurrency, run.Run);
+    result := run.Results;
+    for i := 0 to high(errors) do
+      if errors[i] <> '' then // e.g. the journal is not available
       begin
-        thread[i] := TFlowThread.Create({suspended=}true);
-        thread[i].fPool := pool;
-        thread[i].Start;
+        result[i].State := fsFailed;
+        result[i].Error := errors[i];
       end;
-      pool.Work;
-    finally
-      for i := 0 to high(thread) do
-        if thread[i] <> nil then
-        begin
-          thread[i].WaitFor;
-          thread[i].Free;
-        end;
-    end;
-    result := pool.Results;
   finally
-    pool.Free;
+    run.Free;
   end;
 end;
 
