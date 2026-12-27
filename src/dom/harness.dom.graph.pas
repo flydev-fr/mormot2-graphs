@@ -604,6 +604,7 @@ function PortsToVariant(const aPorts: TNodePortDynArray): variant;
 var
   i: PtrInt;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(length(aPorts), dvArray);
   for i := 0 to high(aPorts) do
     TDocVariantData(result).AddItem(_ObjFast([
@@ -647,6 +648,7 @@ function ToVariant(const aCatalog: TNodeKindInfoDynArray): variant;
 var
   i: PtrInt;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(length(aCatalog), dvArray);
   for i := 0 to high(aCatalog) do
     TDocVariantData(result).AddItem(ToVariant(aCatalog[i]));

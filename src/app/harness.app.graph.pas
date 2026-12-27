@@ -37,12 +37,17 @@ uses
   harness.app.flow;
 
 type
+  /// what a node became
+  // - gnSkipped is a node of a branch which was not taken
+  // - gnBlocked is a node which was not executed: the run was cancelled or
+  // out of budget, or one of its sources failed or was not executed
   TGraphNodeState = (
     gnPending,
     gnRunning,
     gnCompleted,
     gnFailed,
-    gnSkipped);
+    gnSkipped,
+    gnBlocked);
 
   /// what happened to one node
   TGraphNodeResult = record
@@ -98,7 +103,7 @@ type
 function JournalNodes(const aFlows: IFlowRepository;
   aFlow: TID): TGraphNodeResultDynArray;
 
-/// true if no node failed
+/// true if no node failed, and none was left aside
 function GraphSucceeded(const aResults: TGraphNodeResultDynArray): boolean;
 
 function ToVariant(const aNode: TGraphNodeResult): variant; overload;
@@ -109,7 +114,7 @@ implementation
 
 const
   NODE_TXT: array[TGraphNodeState] of RawUtf8 = (
-    'pending', 'running', 'completed', 'failed', 'skipped');
+    'pending', 'running', 'completed', 'failed', 'skipped', 'blocked');
 
 function ToText(aState: TGraphNodeState): RawUtf8;
 begin
@@ -138,7 +143,7 @@ var
 begin
   result := false;
   for i := 0 to high(aResults) do
-    if aResults[i].State in [gnFailed, gnPending, gnRunning] then
+    if aResults[i].State in [gnFailed, gnPending, gnRunning, gnBlocked] then
       exit;
   result := true;
 end;
@@ -306,13 +311,15 @@ var
   objs: array of TNodeStep;
   flowResults: TFlowResultDynArray;
   outputs: variant;
-  given: RawUtf8;
+  given, blocker: RawUtf8;
   changed: boolean;
+  decided: integer;
   i, n: PtrInt;
 
   function Final(aIndex: PtrInt): boolean;
   begin
-    result := exec.Results[aIndex].State in [gnCompleted, gnFailed, gnSkipped];
+    result := exec.Results[aIndex].State in
+      [gnCompleted, gnFailed, gnSkipped, gnBlocked];
   end;
 
   function IsAlive(const aLink: TGraphLink): boolean;
@@ -325,24 +332,32 @@ var
                (exec.Results[s].Route = aLink.SourcePort));
   end;
 
-  /// 0 if some inputs are not known yet, 1 to execute, 2 to skip
-  function Decide(aIndex: PtrInt): integer;
+  /// 0 if some inputs are not known yet, 1 to execute, 2 to skip, 3 if
+  // a source failed or was not executed
+  function Decide(aIndex: PtrInt; out aBlocker: RawUtf8): integer;
   var
-    l, incoming, alive: PtrInt;
+    l, s, incoming, alive: PtrInt;
   begin
     result := 0;
+    aBlocker := '';
     incoming := 0;
     alive := 0;
     for l := 0 to high(aGraph.Links) do
       if aGraph.Links[l].Target = aGraph.Nodes[aIndex].Id then
       begin
-        if not Final(aGraph.IndexOf(aGraph.Links[l].Source)) then
+        s := aGraph.IndexOf(aGraph.Links[l].Source);
+        if not Final(s) then
           exit;
+        if (aBlocker = '') and
+           (exec.Results[s].State in [gnFailed, gnBlocked]) then
+          aBlocker := aGraph.Links[l].Source;
         inc(incoming);
         if IsAlive(aGraph.Links[l]) then
           inc(alive);
       end;
-    if (incoming > 0) and
+    if aBlocker <> '' then
+      result := 3
+    else if (incoming > 0) and
        (alive = 0) then
       result := 2
     else
@@ -435,18 +450,30 @@ begin
         repeat
           changed := false;
           for i := 0 to high(aGraph.Nodes) do
-            if (exec.Results[i].State = gnPending) and
-               (Decide(i) = 2) then
+            if exec.Results[i].State = gnPending then
             begin
-              exec.Results[i].State := gnSkipped;
-              exec.Results[i].Error := 'no input';
+              decided := Decide(i, blocker);
+              if decided < 2 then
+                continue;
+              if decided = 3 then
+              begin
+                // a failure is not a branch which was not taken
+                exec.Results[i].State := gnBlocked;
+                FormatUtf8('% was not completed', [blocker],
+                  exec.Results[i].Error);
+              end
+              else
+              begin
+                exec.Results[i].State := gnSkipped;
+                exec.Results[i].Error := 'no input';
+              end;
               exec.Notify(i);
               changed := true;
             end;
         until not changed;
         for i := 0 to high(aGraph.Nodes) do
           if (exec.Results[i].State = gnPending) and
-             (Decide(i) = 1) then
+             (Decide(i, blocker) = 1) then
             AddInteger(ready, i);
         if ready = nil then
           break;
@@ -506,7 +533,8 @@ begin
                     TDocVariantData(outputs).AddValue('$' + Id, Output);
                   end;
                 fsSkipped:
-                  State := gnSkipped;
+                  // cancelled, or out of budget
+                  State := gnBlocked;
               else
                 State := gnFailed;
               end;

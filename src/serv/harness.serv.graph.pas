@@ -263,12 +263,22 @@ begin
       if GraphSucceeded(results) then
         state := grCompleted
       else
+      begin
         for i := 0 to high(results) do
           if results[i].State = gnFailed then
           begin
             FormatUtf8('%: %', [results[i].Id, results[i].Error], error);
             break;
           end;
+        // nothing failed, but some nodes were not executed
+        if error = '' then
+          for i := 0 to high(results) do
+            if results[i].State = gnBlocked then
+            begin
+              FormatUtf8('%: %', [results[i].Id, results[i].Error], error);
+              break;
+            end;
+      end;
       if Cancel.Cancelled and
          (state <> grCompleted) then
       begin
@@ -301,8 +311,9 @@ begin
     end;
   except
   end;
-  PushState(ToText(state), error);
+  // the run can be started again as soon as its last event is read
   Finished := true;
+  PushState(ToText(state), error);
 end;
 
 
@@ -601,6 +612,7 @@ var
   job: TGraphJob;
   i: PtrInt;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(dvArray);
   fLock.Lock;
   try
@@ -665,6 +677,7 @@ var
   runs: TOrmGraphRunObjArray;
   i: PtrInt;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(dvArray);
   runs := fDatabase.Graphs.Runs(aName, aLimit);
   try

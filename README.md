@@ -103,7 +103,9 @@ is before it, and `{{$run.path}}` for what was given at start.
 node identifier, and whose fingerprint is its parameters and inputs. So a graph executed again
 only runs the nodes which changed, failed or were not reached, and the nodes after them. Nodes
 whose inputs are known run together, then the next ones are computed. A node whose incoming links
-are all dead is skipped: their source failed, was skipped, or chose another output.
+are all dead is skipped: their source was skipped, or chose another output. A node is blocked, and
+the run does not complete, when one of its sources failed or was blocked, or when the run was
+cancelled or went out of budget before it: a node never runs with a part of its inputs.
 
 A kind of node is an `INodeKind` registered into a `TNodeRegistry`: it declares its ports and
 parameters, and executes. A connector is one more implementation. `harness.app.nodes` has the

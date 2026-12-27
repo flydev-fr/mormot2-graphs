@@ -43,6 +43,7 @@ type
     DelayMs: integer;
     /// the text which makes it fail
     FailText: RawUtf8;
+    Patient: boolean;
     constructor Create; reintroduce;
     procedure Execute(aRun: TNodeRun); override;
   end;
@@ -105,7 +106,8 @@ begin
   left := DelayMs;
   while left > 0 do
   begin
-    if (aRun.Cancel <> nil) and
+    if not Patient and
+       (aRun.Cancel <> nil) and
        aRun.Cancel.Cancelled then
       EGraph.RaiseU('cancelled');
     SleepHiRes(10);
@@ -466,9 +468,10 @@ end;
 
 procedure TTestGraph.Failures;
 var
-  g: TGraphDef;
+  g, j: TGraphDef;
   r: TGraphNodeResultDynArray;
   cancel: ICancelToken;
+  n: integer;
 begin
   Open;
   try
@@ -486,7 +489,8 @@ begin
       Check(not GraphSucceeded(r));
       Check(Find(r, 'x').State = gnFailed);
       Check(PosEx('boom is not accepted', Find(r, 'x').Error) > 0);
-      Check(Find(r, 'y').State = gnSkipped, 'after a failure');
+      Check(Find(r, 'y').State = gnBlocked, 'after a failure');
+      CheckEqual(Find(r, 'y').Error, 'x was not completed');
       Check(Find(r, 'z').State = gnCompleted, 'other branch');
       CheckEqual(fEcho.Count, 2);
       // once fixed, only what failed and what follows is executed
@@ -502,14 +506,37 @@ begin
       r := Run(g, 'f', '');
       Check(Find(r, 'x').State = gnFailed);
       Check(PosEx('in.nothing', Find(r, 'x').Error) > 0);
-      Check(Find(r, 'y').State = gnSkipped);
+      Check(Find(r, 'y').State = gnBlocked);
+      // a node does not run with a part of its inputs
+      j := TGraphDef.Create;
+      try
+        j.AddNode('t', 'trigger.manual');
+        j.AddNode('a', 'test.echo', '{"text":"bad"}');
+        j.AddNode('b', 'test.echo', '{"text":"good"}');
+        j.AddNode('send', 'test.echo');
+        j.AddLink('t', 'out', 'a', 'in');
+        j.AddLink('t', 'out', 'b', 'in');
+        j.AddLink('a', 'out', 'send', 'in');
+        j.AddLink('b', 'out', 'send', 'in');
+        fEcho.FailText := 'bad';
+        n := fEcho.Count;
+        r := Run(j, 'join', '');
+        fEcho.FailText := '';
+        Check(Find(r, 'a').State = gnFailed);
+        Check(Find(r, 'b').State = gnCompleted);
+        Check(Find(r, 'send').State = gnBlocked, 'half of its inputs');
+        CheckEqual(fEcho.Count, n + 2);
+      finally
+        j.Free;
+      end;
       // a cancelled run starts nothing
       cancel := TCancelToken.Create;
       cancel.Cancel;
       r := Run(g, 'cancelled', '', cancel);
-      Check(Find(r, 't').State = gnSkipped);
+      Check(Find(r, 't').State = gnBlocked);
       CheckEqual(Find(r, 't').Error, 'cancelled');
-      Check(Find(r, 'x').State = gnSkipped);
+      Check(Find(r, 'x').State = gnBlocked);
+      Check(not GraphSucceeded(r), 'a cancelled run did not succeed');
       // an invalid graph is refused
       g.AddLink('y', 'out', 't', 'nope');
       try
@@ -564,7 +591,7 @@ begin
       r := Run(g, 'h503', '');
       Check(Find(r, 'h').State = gnFailed);
       Check(PosEx('returned 503: try later', Find(r, 'h').Error) > 0);
-      Check(Find(r, 'e').State = gnSkipped);
+      Check(Find(r, 'e').State = gnBlocked);
       g.Nodes[1].Params := _JsonFast(
         '{"url":"http://example.test","failOnError":"false"}');
       g.Nodes[2].Params := _JsonFast('{"text":"{{in.status}} {{in.body}}"}');
@@ -999,6 +1026,16 @@ begin
     CheckEqual(_Safe(run)^.U['state'], 'completed');
     CheckEqual(_Safe(_Safe(run)^.Value['input'])^.U['go'], 'stop',
       'the input of the run is kept');
+    // stopped while its node ends normally: what follows was not executed
+    fEcho.DelayMs := 300;
+    fEcho.Patient := true;
+    id := svc.Start('diamond', _JsonFast('{"go":"yes"}'), 0);
+    SleepHiRes(100);
+    svc.Stop(id);
+    Check(impl.WaitFor(id, 10000));
+    fEcho.DelayMs := 0;
+    fEcho.Patient := false;
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'stopped');
   finally
     g.Free;
     svc := nil;
