@@ -99,6 +99,12 @@ A node receives one JSON value per input port, and produces one JSON value. A te
 contain `{{port.path}}` for a value of its inputs, `{{$node.path}}` for the output of a node which
 is before it, and `{{$run.path}}` for what was given at start.
 
+A value never changes the structure of what it is written into. In a JSON parameter, as a body or
+a payload, the templates are replaced in its text members once it is parsed, and a member made of
+one template receives the value itself, with its type. In an URL, a value written after the
+question mark is encoded. In headers, a value with a line feed is refused. Each node receives its
+own copy of its inputs, so it may change them.
+
 `harness.app.graph` executes a graph over a `TFlow`: each node is a durable step, whose key is the
 node identifier, and whose fingerprint is its parameters and inputs. So a graph executed again
 only runs the nodes which changed, failed or were not reached, and the nodes after them. Nodes

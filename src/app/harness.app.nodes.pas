@@ -170,19 +170,18 @@ begin
     'Starts when a user runs the graph', 'Triggers',
     'media-playback-start-symbolic', 'green');
   AddOutput('out', 'Start');
-  AddField('payload', 'Payload', nfMultiline, '{}');
+  AddField('payload', 'Payload', nfJson, '{}');
 end;
 
 procedure TManualTriggerNode.Execute(aRun: TNodeRun);
 var
-  txt: RawUtf8;
   given: PDocVariantData;
   i: PtrInt;
 begin
-  txt := TrimU(aRun.Param('payload'));
-  if txt = '' then
-    txt := '{}';
-  aRun.Output := _JsonFast(txt);
+  if not DocGet(aRun.Params, 'payload', aRun.Output) or
+     (VarIsStr(aRun.Output) and
+      (TrimU(ValueText(aRun.Output)) = '')) then
+    aRun.Output := _ObjFast([]);
   if not _Safe(aRun.Output)^.IsObject then
     EGraph.RaiseU('The payload should be a JSON object');
   if _SafeObject(aRun.RunInput, given) then
@@ -203,9 +202,9 @@ begin
   AddInput('in', 'Call');
   AddOutput('out', 'Answer');
   AddField('method', 'Method', nfChoice, 'GET', 'GET,POST,PUT,PATCH,DELETE');
-  AddField('url', 'URL');
-  AddField('headers', 'Headers', nfMultiline);
-  AddField('body', 'Body', nfMultiline);
+  AddField('url', 'URL', nfUrl);
+  AddField('headers', 'Headers', nfHeaders);
+  AddField('body', 'Body', nfJson);
   AddField('failOnError', 'Fail on error status', nfBoolean, 'true');
 end;
 
@@ -230,7 +229,7 @@ begin
       (reply.Status >= 400)) then
     EGraph.RaiseUtf8('% % returned %: %', [call.Method, call.Url,
       reply.Status, copy(reply.Body, 1, 300)]);
-  body := _JsonFast(reply.Body);
+  body := _Json(reply.Body, JSON_FAST_FLOAT);
   if not _Safe(body)^.IsObject and
      not _Safe(body)^.IsArray then
     RawUtf8ToVariant(reply.Body, body);
@@ -311,18 +310,13 @@ begin
     'document-edit-symbolic', 'teal');
   AddInput('in', 'Value');
   AddOutput('out', 'Result');
-  AddField('value', 'Value', nfMultiline, '{{in}}');
+  AddField('value', 'Value', nfJson, '{{in}}');
 end;
 
 procedure TComposeNode.Execute(aRun: TNodeRun);
-var
-  txt: RawUtf8;
 begin
-  txt := aRun.Param('value');
-  aRun.Output := _JsonFast(txt);
-  if not _Safe(aRun.Output)^.IsObject and
-     not _Safe(aRun.Output)^.IsArray then
-    RawUtf8ToVariant(txt, aRun.Output);
+  if not DocGet(aRun.Params, 'value', aRun.Output) then
+    RawUtf8ToVariant('', aRun.Output);
 end;
 
 

@@ -44,6 +44,7 @@ type
     /// the text which makes it fail
     FailText: RawUtf8;
     Patient: boolean;
+    Spoil: boolean;
     constructor Create; reintroduce;
     procedure Execute(aRun: TNodeRun); override;
   end;
@@ -78,6 +79,7 @@ type
     procedure Validation;
     procedure Branches;
     procedure Failures;
+    procedure Injection;
     procedure Requests;
     procedure Network;
     procedure Agents;
@@ -101,8 +103,14 @@ procedure TEchoNode.Execute(aRun: TNodeRun);
 var
   txt: RawUtf8;
   left: integer;
+  v: variant;
 begin
   LockedInc32(@Count);
+  // what a careless connector would do
+  if Spoil and
+     aRun.Input('in', v) and
+     _Safe(v)^.IsObject then
+    _Safe(v)^.AddOrUpdateValue('a', 2);
   left := DelayMs;
   while left > 0 do
   begin
@@ -188,7 +196,7 @@ var
   input: variant;
 begin
   if aInput <> '' then
-    input := _JsonFast(aInput);
+    input := _Json(aInput, JSON_FAST_FLOAT);
   f := TFlow.Create(fDb.Flows, aFlow, aCancel);
   try
     result := fRunner.Execute(aGraph, f, input);
@@ -458,6 +466,68 @@ begin
       g.AddNode('alone', 'test.echo', '{"text":"{{$run.who}}"}');
       r := Run(g, 'both', '{"who":"me"}');
       CheckEqual(_Safe(Find(r, 'alone').Output)^.U['text'], 'me');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Injection;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  o: PDocVariantData;
+  input: RawUtf8;
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual', '{"payload":"{\"a\":1}"}');
+      g.AddNode('j', 'compose',
+        '{"value":"{\"name\":\"{{$run.q}}\",\"at\":\"{{$run.lat}}\"}"}');
+      g.AddNode('w', 'compose', '{"value":"{{$run.obj}}"}');
+      g.AddNode('h', 'http.request',
+        '{"url":"http://example.test/s?q={{$run.city}}","method":"POST",' +
+        '"body":"{\"q\":\"{{$run.q}}\"}"}');
+      g.AddNode('bad', 'http.request',
+        '{"url":"http://example.test/","headers":"X-Name: {{$run.head}}"}');
+      g.AddNode('s', 'test.echo', '{"text":"x"}');
+      g.AddNode('x', 'test.echo', '{"text":"{{$t.a}}"}');
+      g.AddLink('t', 'out', 's', 'in');
+      g.AddLink('s', 'out', 'x', 'in');
+      fEcho.Spoil := true;
+      fHttp.Body := '{"lat":48.8566137}';
+      input := '{"q":"a\",\"admin\":true,\"x\":\"","lat":48.8566137,' +
+        '"obj":"{\"admin\":true}","city":"a&b=c","head":"me\r\nX-Evil: 1"}';
+      r := Run(g, 'inj', input);
+      // a value can not change the structure of a JSON field
+      o := _Safe(Find(r, 'j').Output);
+      CheckEqual(o^.U['name'], 'a","admin":true,"x":"');
+      Check(o^.GetValueIndex('admin') < 0, 'no member from a value');
+      // a number stays a number
+      CheckEqual(VariantSaveJson(o^.Value['at']), '48.8566137');
+      CheckEqual(VariantSaveJson(_Safe(_Safe(Find(r, 'h').Output)^.
+        Value['body'])^.Value['lat']), '48.8566137');
+      // a text stays a text
+      Check(VarIsStr(Find(r, 'w').Output), 'not parsed');
+      // a value can not add a parameter to an URL, nor a header
+      CheckEqual(length(fHttp.Calls), 1);
+      if length(fHttp.Calls) = 1 then
+      begin
+        CheckEqual(fHttp.Calls[0].Url, 'http://example.test/s?q=a%26b%3Dc');
+        CheckEqual(fHttp.Calls[0].Body, '{"q":"a\",\"admin\":true,\"x\":\""}');
+      end;
+      Check(Find(r, 'bad').State = gnFailed, 'line feed in a header');
+      // a node can not change what the other nodes read
+      CheckEqual(_Safe(Find(r, 'x').Output)^.U['text'], '1');
+      // and the journal keeps the numbers
+      r := Run(g, 'inj', input);
+      Check(Find(r, 'j').Resumed);
+      CheckEqual(VariantSaveJson(_Safe(Find(r, 'j').Output)^.Value['at']),
+        '48.8566137');
     finally
       g.Free;
     end;

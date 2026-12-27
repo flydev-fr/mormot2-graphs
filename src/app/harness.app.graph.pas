@@ -241,9 +241,10 @@ begin
   run := TNodeRun.Create;
   try
     run.NodeId := Owner.Graph.Nodes[Index].Id;
-    run.Params := Params;
-    run.Inputs := Inputs;
-    run.RunInput := Owner.Input;
+    // a node may change what it received: nothing is shared
+    run.Params := DetachedCopy(Params);
+    run.Inputs := DetachedCopy(Inputs);
+    run.RunInput := DetachedCopy(Owner.Input);
     run.Cancel := aContext.Cancel;
     run.Attempt := aContext.Attempt;
     run.PreviousError := aContext.PreviousError;
@@ -403,8 +404,8 @@ var
     const aInputs: variant): variant;
   var
     f, p: PtrInt;
-    given, d: PDocVariantData;
-    scope, value: variant;
+    d: PDocVariantData;
+    scope, value, expanded: variant;
   begin
     // a copy: the inputs should not receive the other nodes
     scope := _CopyFast(aInputs);
@@ -414,14 +415,13 @@ var
         TDocVariantData(outputs).Values[p]);
     d^.AddValue('$run', aInput);
     result := _ObjFast([]);
-    given := _Safe(aGraph.Nodes[aIndex].Params);
     for f := 0 to high(aInfo.Fields) do
     begin
       if not DocGet(aGraph.Nodes[aIndex].Params, aInfo.Fields[f].Name, value) then
         RawUtf8ToVariant(aInfo.Fields[f].Default, value);
-      if VarIsStr(value) then
-        RawUtf8ToVariant(ExpandTemplate(ValueText(value), scope), value);
-      TDocVariantData(result).AddValue(aInfo.Fields[f].Name, value);
+      expanded := ExpandField(aInfo.Fields[f].Kind, value, scope);
+      TDocVariantData(result).AddValue(aInfo.Fields[f].Name, expanded);
+      VarClear(expanded);
       VarClear(value);
     end;
   end;

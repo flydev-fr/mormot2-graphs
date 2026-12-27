@@ -29,6 +29,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.buffers,
   mormot.core.data,
   mormot.core.json,
   mormot.core.variants,
@@ -40,13 +41,22 @@ type
   /// exception raised on invalid graph or node parameter
   EGraph = class(ESynException);
 
-  /// how a parameter is edited
+  /// how a parameter is edited, and how the values of its templates are
+  // written into it
+  // - nfJson is a JSON object or array, whose templates are replaced in
+  // its text members, so that a value never changes its structure - a
+  // member, or a whole field, made of one template receives the value itself
+  // - nfUrl encodes the values written after its first question mark
+  // - nfHeaders refuses a value with a line feed
   TNodeFieldKind = (
     nfText,
     nfMultiline,
     nfNumber,
     nfBoolean,
-    nfChoice);
+    nfChoice,
+    nfJson,
+    nfUrl,
+    nfHeaders);
 
   /// one input or output of a kind of node
   TNodePort = record
@@ -312,6 +322,14 @@ function GraphOrder(aGraph: TGraphDef; out aOrder: TIntegerDynArray): boolean;
 // - raise EGraph if a path has no value
 function ExpandTemplate(const aText: RawUtf8; const aScope: variant): RawUtf8;
 
+/// the value of a parameter, from its text or JSON, as its kind requires
+// - raise EGraph if a path has no value, or if a value is not accepted
+function ExpandField(aKind: TNodeFieldKind; const aValue: variant;
+  const aScope: variant): variant;
+
+/// a copy which shares nothing with its source
+function DetachedCopy(const aValue: variant): variant;
+
 /// the paths of the {{path}} of a text
 function TemplatePaths(const aText: RawUtf8): TRawUtf8DynArray;
 
@@ -337,7 +355,8 @@ implementation
 
 const
   FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
-    'text', 'multiline', 'number', 'boolean', 'choice');
+    'text', 'multiline', 'number', 'boolean', 'choice', 'json', 'url',
+    'headers');
   RUN_TXT: array[TGraphRunState] of RawUtf8 = (
     'running', 'completed', 'failed', 'stopped');
 
@@ -443,11 +462,21 @@ begin
     AddRawUtf8(result, path);
 end;
 
-function ExpandTemplate(const aText: RawUtf8; const aScope: variant): RawUtf8;
+function DetachedCopy(const aValue: variant): variant;
+begin
+  result := VariantLoadJson(VariantSaveJson(aValue), @JSON_[mFastFloat], true);
+end;
+
+type
+  TExpandMode = (emText, emUrl, emHeaders);
+
+function ExpandText(const aText: RawUtf8; const aScope: variant;
+  aMode: TExpandMode): RawUtf8;
 var
   pos, start, stop, done: PtrInt;
-  path: RawUtf8;
+  path, txt: RawUtf8;
   value: variant;
+  query: boolean;
 begin
   result := '';
   pos := 1;
@@ -456,13 +485,113 @@ begin
   begin
     if not ValueByPath(aScope, path, value) then
       EGraph.RaiseUtf8('{{%}} has no value', [path]);
-    result := result + copy(aText, done, start - done) + ValueText(value);
+    result := result + copy(aText, done, start - done);
+    txt := ValueText(value);
+    case aMode of
+      emUrl:
+        begin
+          // what was written by the user tells where the query starts
+          query := PosExChar('?', result) > 0;
+          if query then
+            txt := UrlEncode(txt);
+        end;
+      emHeaders:
+        if (PosExChar(#13, txt) > 0) or
+           (PosExChar(#10, txt) > 0) then
+          EGraph.RaiseUtf8('{{%}} has a line feed, refused in a header',
+            [path]);
+    end;
+    result := result + txt;
     done := pos;
   end;
   if done = 1 then
     result := aText
   else
     result := result + copy(aText, done, maxInt);
+end;
+
+function ExpandTemplate(const aText: RawUtf8; const aScope: variant): RawUtf8;
+begin
+  result := ExpandText(aText, aScope, emText);
+end;
+
+/// true if the whole text is one {{path}}
+function OneTemplate(const aText: RawUtf8; out aPath: RawUtf8): boolean;
+var
+  txt: RawUtf8;
+  pos, start, stop: PtrInt;
+begin
+  txt := TrimU(aText);
+  pos := 1;
+  result := NextTemplate(pos, txt, start, stop, aPath) and
+            (start = 1) and
+            (pos = length(txt) + 1);
+end;
+
+procedure ExpandTree(var aValue: variant; const aScope: variant);
+var
+  d: PDocVariantData;
+  path: RawUtf8;
+  found: variant;
+  i: PtrInt;
+begin
+  d := _Safe(aValue);
+  if d^.IsObject or
+     d^.IsArray then
+  begin
+    for i := 0 to d^.Count - 1 do
+      ExpandTree(d^.Values[i], aScope);
+    exit;
+  end;
+  if not VarIsStr(aValue) then
+    exit;
+  if OneTemplate(ValueText(aValue), path) then
+  begin
+    if not ValueByPath(aScope, path, found) then
+      EGraph.RaiseUtf8('{{%}} has no value', [path]);
+    aValue := DetachedCopy(found);
+  end
+  else
+    RawUtf8ToVariant(ExpandText(ValueText(aValue), aScope, emText), aValue);
+end;
+
+function ExpandField(aKind: TNodeFieldKind; const aValue: variant;
+  const aScope: variant): variant;
+var
+  txt: RawUtf8;
+begin
+  VarClear(result);
+  if aKind = nfJson then
+  begin
+    if VarIsStr(aValue) then
+    begin
+      txt := ValueText(aValue);
+      result := _Json(txt, JSON_FAST_FLOAT);
+      if not _Safe(result)^.IsObject and
+         not _Safe(result)^.IsArray then
+        // not JSON: a text, or the value of one template
+        RawUtf8ToVariant(txt, result);
+    end
+    else
+      result := DetachedCopy(aValue);
+    ExpandTree(result, aScope);
+    exit;
+  end;
+  if not VarIsStr(aValue) then
+  begin
+    result := aValue;
+    exit;
+  end;
+  txt := ValueText(aValue);
+  case aKind of
+    nfUrl:
+      txt := ExpandText(txt, aScope, emUrl);
+    nfHeaders:
+      txt := ExpandText(txt, aScope, emHeaders);
+  else
+    txt := ExpandText(txt, aScope, emText);
+  end;
+  RawUtf8ToVariant(txt, result);
 end;
 
 
@@ -661,7 +790,7 @@ procedure TGraphDef.FromJson(const aJson: RawUtf8);
 var
   v: variant;
 begin
-  v := _JsonFast(aJson);
+  v := _Json(aJson, JSON_FAST_FLOAT);
   if not _Safe(v)^.IsObject then
     EGraph.RaiseU('A graph should be a JSON object');
   FromVariant(v);
@@ -762,7 +891,7 @@ begin
     Nodes[result].Params := _ObjFast([])
   else
   begin
-    Nodes[result].Params := _JsonFast(aParams);
+    Nodes[result].Params := _Json(aParams, JSON_FAST_FLOAT);
     if not _Safe(Nodes[result].Params)^.IsObject then
       EGraph.RaiseUtf8('Parameters of [%] should be a JSON object', [aId]);
   end;

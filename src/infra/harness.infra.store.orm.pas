@@ -13,6 +13,7 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.json,
+  mormot.core.variants,
   mormot.crypt.core,
   mormot.orm.core,
   mormot.rest.sqlite3,
@@ -448,6 +449,8 @@ begin
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun], fn);
+  // a stored number is read back as a number, not as a text
+  fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
   begin
     fRest.DB.WalMode := true;
