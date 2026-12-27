@@ -105,6 +105,10 @@ one template receives the value itself, with its type. In an URL, a value writte
 question mark is encoded. In headers, a value with a line feed is refused. Each node receives its
 own copy of its inputs, so it may change them.
 
+A run keeps the graph of its last execution and what each of its nodes became, so `Run` reads a
+state and does not rebuild it from the journal. The numbers of its events never restart, and a
+reader which is late receives a `lost` event: it should then read the state again.
+
 `harness.app.graph` executes a graph over a `TFlow`: each node is a durable step, whose key is the
 node identifier, and whose fingerprint is its parameters and inputs. So a graph executed again
 only runs the nodes which changed, failed or were not reached, and the nodes after them. Nodes

@@ -240,6 +240,10 @@ type
   /// one execution of a graph
   TOrmGraphRun = class(TOrm)
   protected
+    fDefinition: RawUtf8;
+    fNodes: variant;
+    fSeq: integer;
+    fExecution: integer;
     fGraph: RawUtf8;
     fFlow: TID;
     fState: TGraphRunState;
@@ -266,6 +270,18 @@ type
       read fStartedAt write fStartedAt;
     property EndedAt: TUnixMSTime
       read fEndedAt write fEndedAt;
+    /// the graph as it was at its last execution, as JSON
+    property Definition: RawUtf8
+      read fDefinition write fDefinition;
+    /// what each node became at its last execution, by node identifier
+    property Nodes: variant
+      read fNodes write fNodes;
+    /// the number of its last event: it never restarts
+    property Seq: integer
+      read fSeq write fSeq;
+    /// how many times it was executed
+    property Execution: integer
+      read fExecution write fExecution;
   end;
   TOrmGraphRunObjArray = array of TOrmGraphRun;
 

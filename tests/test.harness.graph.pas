@@ -1048,7 +1048,9 @@ begin
     run := svc.Run(id);
     CheckEqual(_Safe(run)^.U['state'], 'completed');
     CheckEqual(_Safe(run)^.U['graph'], 'diamond');
-    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 4, 'b never started');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 5, 'b is listed as skipped');
+    CheckEqual(_Safe(run)^.I['execution'], 1);
+    CheckEqual(_Safe(_Safe(_Safe(run)^.Value['definition'])^.Value['nodes'])^.Count, 5);
     CheckEqual(_Safe(_Safe(run)^.Value['input'])^.U['go'], 'yes');
     Check(VarIsNull(svc.Run(999)));
     // the same run again: nothing is executed
@@ -1056,9 +1058,17 @@ begin
     CheckEqual(other, id);
     Check(impl.WaitFor(id, 10000));
     CheckEqual(fEcho.Count, 2);
+    // the numbers of the events go on, and a late reader is told
     events := svc.Events(id, 0);
+    e := _Safe(_Safe(events)^.Values[0]);
+    CheckEqual(e^.U['kind'], 'lost');
+    CheckEqual(e^.I['seq'], seq);
     e := _Safe(_Safe(events)^.Values[1]);
+    CheckEqual(e^.I['seq'], seq + 1);
+    e := _Safe(_Safe(events)^.Values[2]);
     Check(e^.B['resumed'], 'events of the last execution');
+    CheckEqual(_Safe(svc.Events(id, seq))^.Count, _Safe(events)^.Count - 1);
+    CheckEqual(_Safe(svc.Run(id))^.I['execution'], 2);
     // a new run is another journal
     other := svc.Start('diamond', _JsonFast('{"go":"no"}'), 0);
     Check(other <> id);
@@ -1106,6 +1116,22 @@ begin
     fEcho.DelayMs := 0;
     fEcho.Patient := false;
     CheckEqual(_Safe(svc.Run(id))^.U['state'], 'stopped');
+    // a run tells what its last execution did, with the graph it executed
+    loaded := g.ToVariant;
+    _Safe(loaded)^.A_['nodes']^.Delete(4);
+    _Safe(loaded)^.A_['links']^.Delete(4);
+    _Safe(loaded)^.A_['links']^.Delete(3);
+    svc.Save('diamond', loaded);
+    svc.Start('', input, id);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 4, 'm was removed');
+    CheckEqual(_Safe(_Safe(_Safe(run)^.Value['definition'])^.Value['nodes'])^.
+      Count, 4);
+    // events which are not in memory any more
+    e := _Safe(_Safe(svc.Events(1, 0))^.Values[0]);
+    Check((e^.U['kind'] = 'lost') or (e^.U['kind'] = 'state'));
   finally
     g.Free;
     svc := nil;

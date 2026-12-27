@@ -164,8 +164,15 @@ type
     Lock: TLightLock;
     Events: TVariantDynArray;
     Count: integer;
+    /// the number of the last event of the previous executions
+    First: integer;
+    /// what each node became, by identifier
+    Nodes: variant;
+    Saving: TOSLock;
     Finished: boolean;
+    constructor Create;
     destructor Destroy; override;
+    procedure Persist;
     procedure Push(const aEvent: variant);
     procedure PushState(const aState, aError: RawUtf8);
     procedure Node(const aNode: TGraphNodeResult);
@@ -177,6 +184,39 @@ begin
   fJob.Execute;
 end;
 
+constructor TGraphJob.Create;
+begin
+  inherited Create;
+  Saving.Init;
+  TDocVariantData(Nodes).InitFast(dvObject);
+end;
+
+procedure TGraphJob.Persist;
+var
+  rec: TOrmGraphRun;
+begin
+  Saving.Lock;
+  try
+    rec := TOrmGraphRun.Create;
+    try
+      if not Service.fDatabase.Graphs.LoadRun(Run, rec) then
+        exit;
+      Lock.Lock;
+      try
+        rec.Nodes := DetachedCopy(Nodes);
+        rec.Seq := First + Count;
+      finally
+        Lock.UnLock;
+      end;
+      Service.fDatabase.Graphs.SaveRun(rec);
+    finally
+      rec.Free;
+    end;
+  finally
+    Saving.UnLock;
+  end;
+end;
+
 destructor TGraphJob.Destroy;
 begin
   if Thread <> nil then
@@ -185,6 +225,7 @@ begin
     Thread.Free;
   end;
   Graph.Free;
+  Saving.Done;
   inherited Destroy;
 end;
 
@@ -199,7 +240,7 @@ begin
     if Count = length(Events) then
       SetLength(Events, NextGrow(Count));
     inc(Count);
-    TDocVariantData(v).AddValue('seq', Count);
+    TDocVariantData(v).AddValue('seq', First + Count);
     Events[Count - 1] := v;
   finally
     Lock.UnLock;
@@ -224,9 +265,17 @@ procedure TGraphJob.Node(const aNode: TGraphNodeResult);
 var
   v: variant;
 begin
+  Lock.Lock;
+  try
+    TDocVariantData(Nodes).AddOrUpdateValue(aNode.Id, ToVariant(aNode));
+  finally
+    Lock.UnLock;
+  end;
   v := ToVariant(aNode);
   TDocVariantData(v).AddValue('kind', 'node');
   Push(v);
+  // the state of a run is read from the database, not from its events
+  Persist;
 end;
 
 procedure TGraphJob.Execute;
@@ -296,18 +345,31 @@ begin
     end;
   end;
   try
-    rec := TOrmGraphRun.Create;
+    Saving.Lock;
     try
-      if Service.fDatabase.Graphs.LoadRun(Run, rec) then
-      begin
-        rec.State := state;
-        rec.Error := error;
-        rec.Usd := usd;
-        rec.EndedAt := UnixMSTimeUtc;
-        Service.fDatabase.Graphs.SaveRun(rec);
+      rec := TOrmGraphRun.Create;
+      try
+        if Service.fDatabase.Graphs.LoadRun(Run, rec) then
+        begin
+          rec.State := state;
+          rec.Error := error;
+          rec.Usd := usd;
+          rec.EndedAt := UnixMSTimeUtc;
+          Lock.Lock;
+          try
+            rec.Nodes := DetachedCopy(Nodes);
+            // with the event of the final state
+            rec.Seq := First + Count + 1;
+          finally
+            Lock.UnLock;
+          end;
+          Service.fDatabase.Graphs.SaveRun(rec);
+        end;
+      finally
+        rec.Free;
       end;
     finally
-      rec.Free;
+      Saving.UnLock;
     end;
   except
   end;
@@ -567,6 +629,11 @@ begin
       if aRun = 0 then
         rec.StartedAt := UnixMSTimeUtc;
       rec.EndedAt := 0;
+      // an execution is explained by the graph it executed
+      rec.Definition := json;
+      rec.Nodes := _ObjFast([]);
+      rec.Execution := rec.Execution + 1;
+      job.First := rec.Seq;
       fDatabase.Graphs.SaveRun(rec);
       job.Service := self;
       job.Run := rec.IDValue;
@@ -610,6 +677,7 @@ end;
 function TGraphService.Events(aRun: Int64; aAfter: integer): variant;
 var
   job: TGraphJob;
+  rec: TOrmGraphRun;
   i: PtrInt;
 begin
   VarClear(result);
@@ -617,19 +685,40 @@ begin
   fLock.Lock;
   try
     job := TGraphJob(FindJob(aRun));
-    if job = nil then
+    if job <> nil then
+    begin
+      job.Lock.Lock;
+      try
+        if aAfter < 0 then
+          aAfter := 0;
+        // the events of the previous executions are not kept
+        if aAfter < job.First then
+        begin
+          TDocVariantData(result).AddItem(_ObjFast([
+            'kind', 'lost',
+            'seq', job.First]));
+          aAfter := job.First;
+        end;
+        for i := aAfter - job.First to job.Count - 1 do
+          TDocVariantData(result).AddItem(job.Events[i]);
+      finally
+        job.Lock.UnLock;
+      end;
       exit;
-    job.Lock.Lock;
-    try
-      if aAfter < 0 then
-        aAfter := 0;
-      for i := aAfter to job.Count - 1 do
-        TDocVariantData(result).AddItem(job.Events[i]);
-    finally
-      job.Lock.UnLock;
     end;
   finally
     fLock.UnLock;
+  end;
+  // not in memory any more: its state is to be read with Run()
+  rec := TOrmGraphRun.Create;
+  try
+    if fDatabase.Graphs.LoadRun(aRun, rec) and
+       (aAfter < rec.Seq) then
+      TDocVariantData(result).AddItem(_ObjFast([
+        'kind', 'lost',
+        'seq', rec.Seq]));
+  finally
+    rec.Free;
   end;
 end;
 
@@ -649,8 +738,8 @@ end;
 function TGraphService.Run(aRun: Int64): variant;
 var
   rec: TOrmGraphRun;
-  nodes: TGraphNodeResultDynArray;
-  list: variant;
+  nodes: PDocVariantData;
+  list, item: variant;
   i: PtrInt;
 begin
   SetVariantNull(result);
@@ -659,12 +748,23 @@ begin
     if not fDatabase.Graphs.LoadRun(aRun, rec) then
       exit;
     result := RunToVariant(rec);
+    TDocVariantData(result).AddValue('execution', rec.Execution);
+    TDocVariantData(result).AddValue('definition',
+      _Json(rec.Definition, JSON_FAST_FLOAT));
     TDocVariantData(list).InitFast(dvArray);
-    if rec.Flow <> 0 then
+    nodes := _Safe(rec.Nodes);
+    for i := 0 to nodes^.Count - 1 do
     begin
-      nodes := JournalNodes(fDatabase.Flows, rec.Flow);
-      for i := 0 to high(nodes) do
-        TDocVariantData(list).AddItem(ToVariant(nodes[i]));
+      item := DetachedCopy(nodes^.Values[i]);
+      // its process ended before this node
+      if (rec.State <> grRunning) and
+         (_Safe(item)^.U['state'] = 'running') then
+      begin
+        _Safe(item)^.U['state'] := 'failed';
+        _Safe(item)^.U['error'] := 'interrupted';
+      end;
+      TDocVariantData(list).AddItem(item);
+      VarClear(item);
     end;
     TDocVariantData(result).AddValue('nodes', list);
   finally
