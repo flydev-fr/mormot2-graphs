@@ -148,6 +148,7 @@ var
   d: PDocVariantData;
 begin
   aNode.Id := aStep.Key;
+  aNode.Resumed := false;
   aNode.Error := aStep.Error;
   aNode.Usd := aStep.Usd;
   aNode.Priced := aStep.Priced;

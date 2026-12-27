@@ -938,7 +938,10 @@ begin
       else if (e^.U['kind'] = 'node') and
               (e^.U['id'] = 'm') and
               (e^.U['state'] = 'completed') then
+      begin
         CheckEqual(_Safe(e^.Value['output'])^.U['text'], '{"text":"A yes"}');
+        Check(not e^.B['resumed'], 'executed');
+      end;
     end;
     CheckEqual(states, 'running completed ');
     CheckEqual(_Safe(svc.Events(id, seq))^.Count, 0, 'nothing new');
