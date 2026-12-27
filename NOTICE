@@ -1,0 +1,6 @@
+harness2-pascal
+
+Pascal implementation inspired by, and partly derived from, Harness2:
+https://github.com/google-research/harness2
+Copyright 2026 Google LLC, licensed under the Apache License, Version 2.0.
+The ported algorithms and texts have been rewritten and modified.

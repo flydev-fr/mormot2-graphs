@@ -1,0 +1,10 @@
+bin/
+build.local.ps1
+__history/
+__recovery/
+.tokensave/
+*.dcu
+*.ppu
+*.o
+*.identcache
+*.local

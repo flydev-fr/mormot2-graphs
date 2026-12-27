@@ -1,0 +1,41 @@
+/// regression tests runner
+program harness.tests;
+
+{$I mormot.defines.inc}
+
+{$ifdef OSWINDOWS}
+  {$apptype console}
+{$endif OSWINDOWS}
+
+uses
+  {$I mormot.uses.inc}
+  sysutils,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.log,
+  mormot.core.test,
+  mormot.db.raw.sqlite3.static,
+  test.harness.tree,
+  test.harness.store;
+
+type
+  THarnessTests = class(TSynTestsLogged)
+  published
+    procedure Domain;
+    procedure Infrastructure;
+  end;
+
+procedure THarnessTests.Domain;
+begin
+  AddCase([TTestTree]);
+end;
+
+procedure THarnessTests.Infrastructure;
+begin
+  AddCase([TTestStore, TTestFolder]);
+end;
+
+begin
+  SetExecutableVersion('0.1.0');
+  THarnessTests.RunAsConsole('Harness Tests', LOG_VERBOSE - [sllDebug]);
+end.
