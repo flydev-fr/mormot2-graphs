@@ -81,6 +81,9 @@ type
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
     procedure CloseRuns;
+    function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
+    function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
+    function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
   end;
 
   /// owns the SQLite3 database, and publishes its repositories
@@ -433,6 +436,66 @@ begin
       'update GraphRun set State=?, Error=? where State=?',
       [], [ord(grStopped), 'interrupted', ord(grRunning)]) then
     EHarnessStore.RaiseUtf8('%.CloseRuns failed', [self]);
+end;
+
+
+function TGraphRepositoryOrm.Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
+begin
+  result := nil;
+  if aActiveOnly then
+    fOrm.RetrieveListObjArray(result, TOrmGraph, 'Active=? order by Name', [1])
+  else
+    fOrm.RetrieveListObjArray(result, TOrmGraph, '1=1 order by Name', []);
+end;
+
+function TGraphRepositoryOrm.SetActive(const aName: RawUtf8;
+  aActive: boolean): boolean;
+var
+  rec: TOrmGraph;
+begin
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec);
+    if not result then
+      exit;
+    rec.Active := aActive;
+    result := fOrm.Update(rec, 'Active');
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.PruneRuns(const aGraph: RawUtf8;
+  aKeep: integer): integer;
+var
+  runs: TOrmGraphRunObjArray;
+  name: RawUtf8;
+  i: PtrInt;
+begin
+  result := 0;
+  if aKeep < 0 then
+    aKeep := 0;
+  runs := nil;
+  fOrm.RetrieveListObjArray(runs, TOrmGraphRun,
+    'Graph=? order by RowID desc', [aGraph]);
+  try
+    for i := aKeep to high(runs) do
+    begin
+      if runs[i].State = grRunning then
+        continue;
+      // its journal, and the journals of the graphs it called
+      FormatUtf8('graph/%/%', [aGraph, runs[i].IDValue], name);
+      fOrm.ExecuteFmt('delete from FlowStep where Flow in (select RowID ' +
+        'from Flow where Name=? or substr(Name,1,?)=?)', [],
+        [name, length(name) + 1, name + '/']);
+      fOrm.ExecuteFmt('delete from Flow where Name=? or substr(Name,1,?)=?',
+        [], [name, length(name) + 1, name + '/']);
+      if fOrm.Delete(TOrmGraphRun, runs[i].IDValue) then
+        inc(result);
+    end;
+  finally
+    ObjArrayClear(runs);
+  end;
 end;
 
 

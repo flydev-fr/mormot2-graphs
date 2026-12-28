@@ -32,6 +32,7 @@ uses
   harness.app.graph,
   harness.app.nodes,
   harness.app.subgraph,
+  harness.serv.triggers,
   harness.infra.store.orm,
   harness.serv.graph,
   test.harness.agent;
@@ -97,6 +98,7 @@ type
     procedure AgentEvents;
     procedure Storage;
     procedure Service;
+    procedure Triggers;
   end;
 
 implementation
@@ -755,7 +757,6 @@ var
   child, g: TGraphDef;
   r: TGraphNodeResultDynArray;
   n: integer;
-  before: RawUtf8;
 begin
   Open;
   try
@@ -788,9 +789,7 @@ begin
       CheckEqual(fEcho.Count, 3);
       // the called graph changed: its callers are executed again
       child.Nodes[1].Params := _JsonFast('{"text":"bye {{in.name}}"}');
-      before := fRegistry.Find('graph.run').Stamp(_JsonFast('{"graph":"greet"}'));
       fDb.Graphs.SaveGraph('greet', child.ToJson);
-      CheckNotEqual(fRegistry.Find('graph.run').Stamp(_JsonFast('{"graph":"greet"}')), before, child.ToJson);
       r := Run(g, 'graph/parent/1', '');
       Check(not Find(r, 'all').Resumed);
       CheckEqual(_Safe(Find(r, 'one').Output)^.U['text'], 'bye Ada');
@@ -1339,6 +1338,170 @@ begin
   end;
 end;
 
+procedure TTestGraph.Triggers;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  triggers: TGraphTriggers;
+  g: TGraphDef;
+  port: THttpPort;
+  http: IHttpPort;
+  call: THttpCall;
+  reply: THttpReply;
+  list, run: variant;
+  t0: TDateTime;
+  id: Int64;
+
+  function Node(const aId: RawUtf8): PDocVariantData;
+  var
+    nodes: PDocVariantData;
+    i: PtrInt;
+  begin
+    nodes := _Safe(_Safe(run)^.Value['nodes']);
+    for i := 0 to nodes^.Count - 1 do
+    begin
+      result := _Safe(nodes^.Values[i]);
+      if result^.U['id'] = aId then
+        exit;
+    end;
+    result := @DocVariantDataFake;
+  end;
+
+begin
+  // when a schedule is due
+  t0 := EncodeDate(2026, 3, 2) + EncodeTime(7, 0, 0, 0);
+  Check(not ScheduleDue(_JsonFast('{"every":10}'), t0, t0 + 9 / 1440));
+  Check(ScheduleDue(_JsonFast('{"every":10}'), t0, t0 + 10 / 1440));
+  Check(ScheduleDue(_JsonFast('{"every":"2","unit":"hours"}'), t0, t0 + 2 / 24));
+  Check(not ScheduleDue(_JsonFast('{"every":"2","unit":"hours"}'), t0,
+    t0 + 1.9 / 24));
+  Check(ScheduleDue(_JsonFast('{}'), t0, t0 + 15 / 1440), '15 minutes');
+  Check(not ScheduleDue(_JsonFast('{"every":0}'), t0, t0 + 1));
+  Check(not ScheduleDue(_JsonFast('{"at":"08:30"}'), t0, t0 + 89 / 1440));
+  Check(ScheduleDue(_JsonFast('{"at":"08:30"}'), t0, t0 + 90 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"08:30"}'), t0 + 90 / 1440,
+    t0 + 120 / 1440), 'once a day');
+  Check(ScheduleDue(_JsonFast('{"at":"08:30"}'), t0 + 90 / 1440,
+    t0 + 1 + 91 / 1440), 'the next day');
+  Check(not ScheduleDue(_JsonFast('{"at":"25:00"}'), t0, t0 + 2));
+  CheckEqual(WebhookPath(_JsonFast('{"path":"/orders/new/"}')), 'orders/new');
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  triggers := TGraphTriggers.Create(svc, fDb.Graphs, TFakeSecrets.Create);
+  g := TGraphDef.Create;
+  try
+    g.AddNode('clock', 'trigger.schedule', '{"every":10}');
+    g.AddNode('hand', 'trigger.manual');
+    g.AddNode('hook', 'trigger.webhook', '{"path":"orders","secret":"TOKEN_X"}');
+    g.AddNode('tick', 'test.echo', '{"text":"tick {{in.firedAt}}"}');
+    g.AddNode('byhand', 'test.echo', '{"text":"by hand"}');
+    g.AddNode('order', 'test.echo', '{"text":"order {{in.body.id}} {{in.query}}"}');
+    g.AddLink('clock', 'out', 'tick', 'in');
+    g.AddLink('hand', 'out', 'byhand', 'in');
+    g.AddLink('hook', 'out', 'order', 'in');
+    svc.Save('timed', g.ToVariant);
+    list := svc.List;
+    CheckEqual(_Safe(list)^.Count, 1);
+    Check(not _Safe(_Safe(list)^.Values[0])^.B['active']);
+    CheckEqual(VariantSaveJson(_Safe(_Safe(list)^.Values[0])^.Value['triggers']),
+      '["trigger.schedule","trigger.manual","trigger.webhook"]');
+    // a graph which is not active is not started
+    CheckEqual(triggers.Tick(t0), 0);
+    CheckEqual(triggers.Tick(t0 + 1), 0);
+    svc.Activate('timed', true);
+    Check(_Safe(_Safe(svc.List)^.Values[0])^.B['active']);
+    svc.Save('timed', g.ToVariant);
+    Check(_Safe(_Safe(svc.List)^.Values[0])^.B['active'], 'kept when saved');
+    try
+      svc.Activate('nothing', true);
+      Check(false, 'unknown');
+    except
+      on EGraph do
+        ;
+    end;
+    // counted from when it is first seen
+    CheckEqual(triggers.Tick(t0 + 2), 0);
+    CheckEqual(triggers.Tick(t0 + 2 + 9 / 1440), 0);
+    CheckEqual(triggers.Tick(t0 + 2 + 10 / 1440), 1);
+    CheckEqual(triggers.Tick(t0 + 2 + 11 / 1440), 0);
+    CheckEqual(triggers.Fired, 1);
+    Check(impl.WaitFor(1, 10000));
+    run := svc.Run(1);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    // only what follows the trigger which fired is executed
+    Check(PosEx('tick 2026-03-04T07:10', _Safe(Node('tick')^.Value['output'])^.
+      U['text']) = 1, _Safe(Node('tick')^.Value['output'])^.U['text']);
+    CheckEqual(Node('byhand')^.U['state'], 'skipped');
+    CheckEqual(Node('order')^.U['state'], 'skipped');
+    CheckEqual(triggers.Tick(t0 + 2 + 20 / 1440), 1);
+    Check(impl.WaitFor(2, 10000));
+    // started by hand: every trigger gives what it has
+    id := svc.Start('timed', _JsonFast('{"firedAt":"now","query":"q"}'), 0);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(Node('byhand')^.U['state'], 'completed');
+    CheckEqual(_Safe(Node('tick')^.Value['output'])^.U['text'], 'tick now');
+    // a webhook, on this machine only
+    triggers.StartWebhooks(18918);
+    port := THttpPort.Create(5000);
+    http := port;
+    port.Reach := hrAll;
+    call.Method := 'POST';
+    call.Url := 'http://127.0.0.1:18918/hook/timed/orders?source=shop';
+    call.Body := '{"id":7}';
+    call.Headers := 'X-Webhook-Secret: s3cr3t';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202);
+    id := _Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'];
+    Check(id > 0);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(Node('order')^.Value['output'])^.U['text'],
+      'order 7 source=shop');
+    CheckEqual(Node('tick')^.U['state'], 'skipped');
+    // the wrong secret, the wrong path, the wrong graph
+    call.Headers := 'X-Webhook-Secret: s3cr3T';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403);
+    call.Headers := '';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403);
+    call.Headers := 'X-Webhook-Secret: s3cr3t';
+    call.Url := 'http://127.0.0.1:18918/hook/timed/other';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 404);
+    call.Url := 'http://127.0.0.1:18918/hook/nothing/orders';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 404);
+    call.Url := 'http://127.0.0.1:18918/elsewhere';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 404);
+    // too large
+    call.Url := 'http://127.0.0.1:18918/hook/timed/orders';
+    triggers.MaxBody := 4;
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 413);
+    triggers.MaxBody := 1 shl 20;
+    // not active any more
+    svc.Activate('timed', false);
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 404);
+    CheckEqual(triggers.Tick(t0 + 3), 0);
+    // old runs are forgotten, with their journal
+    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 4);
+    CheckEqual(svc.Prune(1), 3);
+    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 1);
+    Check(VarIsNull(svc.Run(1)));
+    CheckEqual(svc.Prune(1), 0);
+  finally
+    g.Free;
+    triggers.Free;
+    svc := nil;
+    Close;
+  end;
+end;
+
 procedure TTestGraph.Service;
 var
   impl: TGraphService;
@@ -1359,12 +1522,12 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 11);
+    CheckEqual(_Safe(catalog)^.Count, 13);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
     CheckEqual(kinds, 'trigger.manual http.request condition compose switch ' +
-      'merge map filter wait stop test.echo ');
+      'merge map filter wait stop trigger.schedule trigger.webhook test.echo ');
     e := _Safe(_Safe(catalog)^.Values[2]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');

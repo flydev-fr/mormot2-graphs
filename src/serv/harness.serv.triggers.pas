@@ -1,0 +1,360 @@
+/// start the active graphs from their triggers
+// - part of the harness2-pascal project
+unit harness.serv.triggers;
+
+{
+  *****************************************************************************
+
+    A graph is started by its triggers once it is active.
+
+    A schedule which was missed, because the process was not running or the
+    previous run of the same trigger was not finished, is not caught up.
+
+    Webhooks listen on this machine only, unless another address is given:
+    anyone who can reach the address can start a graph, so a graph which is
+    reached from another machine should have a secret.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  classes,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.datetime,
+  mormot.core.data,
+  mormot.core.variants,
+  mormot.net.http,
+  mormot.net.server,
+  harness.dom.graph,
+  harness.app.nodes,
+  harness.serv.graph;
+
+const
+  /// the address of this machine for itself
+  WEBHOOK_LOCAL = '127.0.0.1';
+  /// every address of this machine
+  WEBHOOK_ALL = '0.0.0.0';
+  /// the header which carries the secret of a webhook
+  WEBHOOK_SECRET_HEADER = 'X-Webhook-Secret';
+
+type
+  TTriggerSlot = record
+    Key: RawUtf8;
+    Last: TDateTime;
+    Run: Int64;
+    Seen: boolean;
+  end;
+
+  /// fires the schedules and the webhooks of the active graphs
+  TGraphTriggers = class
+  protected
+    fService: IGraphService;
+    fGraphs: IGraphRepository;
+    fSecrets: ISecretStore;
+    fLock: TOSLock;
+    fSlots: array of TTriggerSlot;
+    fThread: TThread;
+    fServer: THttpServer;
+    fFired: integer;
+    fMaxBody: integer;
+    function Slot(const aKey: RawUtf8): PtrInt;
+    function OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
+  public
+    /// aSecrets is where the secrets of the webhooks are read
+    constructor Create(const aService: IGraphService;
+      const aGraphs: IGraphRepository; const aSecrets: ISecretStore); reintroduce;
+    destructor Destroy; override;
+    /// start what is due at this local time, and return how many runs
+    // - called every second once StartSchedules was called
+    function Tick(aNow: TDateTime): integer;
+    procedure StartSchedules;
+    /// listen for POST or GET on /hook/<graph>/<path of its webhook node>
+    // - aAddress is WEBHOOK_LOCAL by default, WEBHOOK_ALL, or one address of
+    // this machine
+    // - the answer is 202 with {"run":..}, the graph being executed later
+    procedure StartWebhooks(aPort: integer;
+      const aAddress: RawUtf8 = WEBHOOK_LOCAL);
+    /// how many runs were started
+    property Fired: integer
+      read fFired;
+    /// a larger request is refused - one megabyte by default
+    property MaxBody: integer
+      read fMaxBody write fMaxBody;
+  end;
+
+
+implementation
+
+type
+  TTickThread = class(TThread)
+  protected
+    fOwner: TGraphTriggers;
+    procedure Execute; override;
+  end;
+
+procedure TTickThread.Execute;
+var
+  i: integer;
+begin
+  while not Terminated do
+  begin
+    try
+      fOwner.Tick(Now);
+    except
+      // a graph which can not be read should not stop the others
+    end;
+    for i := 1 to 10 do
+      if not Terminated then
+        SleepHiRes(100);
+  end;
+end;
+
+function SameSecret(const a, b: RawUtf8): boolean;
+var
+  i: PtrInt;
+  diff: integer;
+begin
+  // the time taken does not tell how many characters are right
+  diff := length(a) xor length(b);
+  for i := 1 to length(a) do
+    if i <= length(b) then
+      diff := diff or (ord(a[i]) xor ord(b[i]));
+  result := diff = 0;
+end;
+
+
+{ TGraphTriggers }
+
+constructor TGraphTriggers.Create(const aService: IGraphService;
+  const aGraphs: IGraphRepository; const aSecrets: ISecretStore);
+begin
+  inherited Create;
+  fLock.Init;
+  fService := aService;
+  fGraphs := aGraphs;
+  fSecrets := aSecrets;
+  fMaxBody := 1 shl 20;
+end;
+
+destructor TGraphTriggers.Destroy;
+begin
+  if fThread <> nil then
+  begin
+    fThread.Terminate;
+    fThread.WaitFor;
+    fThread.Free;
+  end;
+  fServer.Free;
+  fLock.Done;
+  inherited Destroy;
+end;
+
+function TGraphTriggers.Slot(const aKey: RawUtf8): PtrInt;
+begin
+  for result := 0 to high(fSlots) do
+    if fSlots[result].Key = aKey then
+      exit;
+  result := length(fSlots);
+  SetLength(fSlots, result + 1);
+  fSlots[result].Key := aKey;
+end;
+
+function TGraphTriggers.Tick(aNow: TDateTime): integer;
+var
+  graphs: TOrmGraphObjArray;
+  def: TGraphDef;
+  key: RawUtf8;
+  g, i, s, n: PtrInt;
+begin
+  result := 0;
+  graphs := fGraphs.Graphs({activeonly=}true);
+  def := TGraphDef.Create;
+  fLock.Lock;
+  try
+    for s := 0 to high(fSlots) do
+      fSlots[s].Seen := false;
+    for g := 0 to high(graphs) do
+    begin
+      try
+        def.FromJson(graphs[g].Definition);
+      except
+        continue;
+      end;
+      for i := 0 to high(def.Nodes) do
+        if (def.Nodes[i].Kind = 'trigger.schedule') and
+           not IdemPropNameU(NodeSetting(def.Nodes[i], SETTING_DISABLED),
+             'true') then
+        begin
+          FormatUtf8('%/%', [graphs[g].Name, def.Nodes[i].Id], key);
+          s := Slot(key);
+          fSlots[s].Seen := true;
+          if fSlots[s].Last = 0 then
+          begin
+            // counted from now: what was due before is not caught up
+            fSlots[s].Last := aNow;
+            continue;
+          end;
+          if not ScheduleDue(def.Nodes[i].Params, fSlots[s].Last, aNow) then
+            continue;
+          fSlots[s].Last := aNow;
+          // its previous run is not finished: this time is skipped
+          if (fSlots[s].Run <> 0) and
+             (_Safe(fService.Run(fSlots[s].Run))^.U['state'] = 'running') then
+            continue;
+          try
+            fSlots[s].Run := fService.Start(graphs[g].Name, _ObjFast([
+              TRIGGER_MEMBER, def.Nodes[i].Id,
+              'firedAt', DateTimeToIso8601Text(aNow)]), 0);
+            inc(result);
+            inc(fFired);
+          except
+            // an invalid graph is not started
+          end;
+        end;
+    end;
+    // a trigger which is not active any more starts again from scratch
+    n := 0;
+    for s := 0 to high(fSlots) do
+      if fSlots[s].Seen then
+      begin
+        if n <> s then
+          fSlots[n] := fSlots[s];
+        inc(n);
+      end;
+    SetLength(fSlots, n);
+  finally
+    fLock.UnLock;
+    def.Free;
+    ObjArrayClear(graphs);
+  end;
+end;
+
+procedure TGraphTriggers.StartSchedules;
+begin
+  if fThread <> nil then
+    exit;
+  fThread := TTickThread.Create({suspended=}true);
+  TTickThread(fThread).fOwner := self;
+  fThread.Start;
+end;
+
+procedure TGraphTriggers.StartWebhooks(aPort: integer; const aAddress: RawUtf8);
+var
+  address: RawUtf8;
+begin
+  if fServer <> nil then
+    exit;
+  address := aAddress;
+  if address = '' then
+    address := WEBHOOK_LOCAL;
+  fServer := THttpServer.Create(FormatUtf8('%:%', [address, aPort]), nil, nil,
+    'harness', 4);
+  fServer.OnRequest := OnRequest;
+  fServer.WaitStarted;
+end;
+
+function TGraphTriggers.OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
+var
+  url, query, graph, path, json, expected, given: RawUtf8;
+  secret: SpiUtf8;
+  def: TGraphDef;
+  graphs: TOrmGraphObjArray;
+  body, input: variant;
+  p: PUtf8Char;
+  g, i, node: PtrInt;
+  run: Int64;
+begin
+  result := HTTP_NOTFOUND;
+  url := Ctxt.Url;
+  i := PosExChar('?', url);
+  query := '';
+  if i > 0 then
+  begin
+    query := copy(url, i + 1, maxInt);
+    SetLength(url, i - 1);
+  end;
+  if not IdemPChar(pointer(url), '/HOOK/') then
+    exit;
+  p := PUtf8Char(pointer(url)) + 6;
+  GetNextItem(p, '/', graph);
+  path := '';
+  if p <> nil then
+    path := p;
+  while (path <> '') and
+        (path[length(path)] = '/') do
+    SetLength(path, length(path) - 1);
+  if length(Ctxt.InContent) > fMaxBody then
+  begin
+    result := HTTP_PAYLOADTOOLARGE;
+    exit;
+  end;
+  json := '';
+  graphs := fGraphs.Graphs({activeonly=}true);
+  try
+    for g := 0 to high(graphs) do
+      if graphs[g].Name = graph then
+        json := graphs[g].Definition;
+  finally
+    ObjArrayClear(graphs);
+  end;
+  if json = '' then
+    exit;
+  def := TGraphDef.Create;
+  try
+    try
+      def.FromJson(json);
+      node := -1;
+      for i := 0 to high(def.Nodes) do
+        if (def.Nodes[i].Kind = 'trigger.webhook') and
+           not IdemPropNameU(NodeSetting(def.Nodes[i], SETTING_DISABLED),
+             'true') and
+           (WebhookPath(def.Nodes[i].Params) = path) then
+          node := i;
+      if node < 0 then
+        exit;
+      expected := TrimU(_Safe(def.Nodes[node].Params)^.U['secret']);
+      if expected <> '' then
+      begin
+        // a secret which can not be read refuses everyone
+        result := HTTP_FORBIDDEN;
+        if (fSecrets = nil) or
+           not fSecrets.Get(expected, secret) then
+          exit;
+        given := TrimU(RawUtf8(FindNameValue(pointer(Ctxt.InHeaders),
+          'X-WEBHOOK-SECRET: ')));
+        if not SameSecret(given, secret) then
+          exit;
+      end;
+      body := _Json(Ctxt.InContent, JSON_FAST_FLOAT);
+      if not _Safe(body)^.IsObject and
+         not _Safe(body)^.IsArray then
+        RawUtf8ToVariant(Ctxt.InContent, body);
+      input := _ObjFast([
+        TRIGGER_MEMBER, def.Nodes[node].Id,
+        'method', Ctxt.Method,
+        'path', path,
+        'query', query,
+        'body', body]);
+      run := fService.Start(graph, input, 0);
+      LockedInc32(@fFired);
+      Ctxt.OutContent := FormatUtf8('{"run":%}', [run]);
+      Ctxt.OutContentType := JSON_CONTENT_TYPE;
+      result := HTTP_ACCEPTED;
+    except
+      // what went wrong is not told to the caller
+      result := HTTP_SERVERERROR;
+    end;
+  finally
+    def.Free;
+  end;
+end;
+
+end.

@@ -131,6 +131,38 @@ type
     procedure Execute(aRun: TNodeRun); override;
   end;
 
+  /// trigger.schedule: starts its graph every so often, or every day at a time
+  // - harness.serv.triggers starts the runs: as a node, it gives what the
+  // run received
+  TScheduleTriggerNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// trigger.webhook: starts its graph when its address is called
+  // - its output has the "method", "path", "query" and "body" of the request
+  TWebhookTriggerNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+const
+  /// the member of the input of a run which names the trigger which started
+  // it: the other triggers of the graph then start nothing
+  TRIGGER_MEMBER = '_trigger';
+
+/// false, and nothing follows this node, if another trigger started the run
+function TriggerFires(aRun: TNodeRun): boolean;
+
+/// true if a trigger.schedule node with these parameters is due
+// - aLast is when it was last fired, or first seen
+function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
+
+/// the path of a trigger.webhook node, without its first and last slashes
+function WebhookPath(const aParams: variant): RawUtf8;
+
 /// compare two texts as the condition node does
 // - raise EGraph on unknown operator
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -163,6 +195,8 @@ begin
   aRegistry.Register(TFilterNode.Create);
   aRegistry.Register(TWaitNode.Create);
   aRegistry.Register(TStopNode.Create);
+  aRegistry.Register(TScheduleTriggerNode.Create);
+  aRegistry.Register(TWebhookTriggerNode.Create);
 end;
 
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -232,6 +266,8 @@ var
   given: PDocVariantData;
   i: PtrInt;
 begin
+  if not TriggerFires(aRun) then
+    exit;
   if not DocGet(aRun.Params, 'payload', aRun.Output) or
      (VarIsStr(aRun.Output) and
       (TrimU(ValueText(aRun.Output)) = '')) then
@@ -242,6 +278,122 @@ begin
     for i := 0 to given^.Count - 1 do
       TDocVariantData(aRun.Output).AddOrUpdateValue(given^.Names[i],
         given^.Values[i]);
+end;
+
+
+function TriggerFires(aRun: TNodeRun): boolean;
+var
+  fired: RawUtf8;
+begin
+  fired := _Safe(aRun.RunInput)^.U[TRIGGER_MEMBER];
+  result := (fired = '') or
+            (fired = aRun.NodeId);
+  if result then
+    exit;
+  aRun.Route := 'none';
+  SetVariantNull(aRun.Output);
+end;
+
+function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
+var
+  at, every, each: RawUtf8;
+  p: PUtf8Char;
+  h, m: integer;
+  seconds: double;
+  moment: TDateTime;
+begin
+  result := false;
+  at := TrimU(_Safe(aParams)^.U['at']);
+  if at <> '' then
+  begin
+    p := pointer(at);
+    h := GetNextItemCardinal(p, ':');
+    if p = nil then
+      exit;
+    m := GetNextItemCardinal(p, ':');
+    if (h > 23) or
+       (m > 59) then
+      exit;
+    moment := Trunc(aNow) + EncodeTime(h, m, 0, 0);
+    result := (aNow >= moment) and
+              (aLast < moment);
+    exit;
+  end;
+  every := TrimU(_Safe(aParams)^.U['every']);
+  if every = '' then
+    every := '15';
+  seconds := GetExtended(pointer(every));
+  each := _Safe(aParams)^.U['unit'];
+  if each = 'seconds' then
+    // as written
+  else if each = 'hours' then
+    seconds := seconds * 3600
+  else if each = 'days' then
+    seconds := seconds * 86400
+  else
+    seconds := seconds * 60;
+  if seconds < 1 then
+    exit;
+  result := (aNow - aLast) * 86400 >= seconds - 0.01;
+end;
+
+function WebhookPath(const aParams: variant): RawUtf8;
+begin
+  result := TrimU(_Safe(aParams)^.U['path']);
+  while (result <> '') and
+        (result[1] = '/') do
+    delete(result, 1, 1);
+  while (result <> '') and
+        (result[length(result)] = '/') do
+    SetLength(result, length(result) - 1);
+end;
+
+procedure GiveRunInput(aRun: TNodeRun);
+begin
+  if not TriggerFires(aRun) then
+    exit;
+  if _Safe(aRun.RunInput)^.IsObject then
+    aRun.Output := aRun.RunInput
+  else
+    aRun.Output := _ObjFast([]);
+end;
+
+
+{ TScheduleTriggerNode }
+
+constructor TScheduleTriggerNode.Create;
+begin
+  inherited Create('trigger.schedule', 'Schedule',
+    'Starts every so often, or every day at a time', 'Triggers',
+    'alarm-symbolic', 'green');
+  AddOutput('out', 'Start');
+  AddField('every', 'Every', nfNumber, '15');
+  AddField('unit', 'Unit', nfChoice, 'minutes', 'seconds,minutes,hours,days');
+  AddField('at', 'Or every day at (HH:MM)');
+end;
+
+procedure TScheduleTriggerNode.Execute(aRun: TNodeRun);
+begin
+  GiveRunInput(aRun);
+end;
+
+
+{ TWebhookTriggerNode }
+
+constructor TWebhookTriggerNode.Create;
+begin
+  inherited Create('trigger.webhook', 'Webhook',
+    'Starts when its address is called', 'Triggers',
+    'network-receive-symbolic', 'green');
+  AddOutput('out', 'Request');
+  AddField('path', 'Path');
+  AddField('secret', 'Secret name', nfSecret);
+  Required(['path']);
+end;
+
+procedure TWebhookTriggerNode.Execute(aRun: TNodeRun);
+begin
+  GiveRunInput(aRun);
 end;
 
 

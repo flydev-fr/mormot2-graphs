@@ -52,6 +52,14 @@ type
     function Load(const aName: RawUtf8): variant;
     function Names: TRawUtf8DynArray;
     function Remove(const aName: RawUtf8): boolean;
+    /// the stored graphs, as an array of objects with "name", "active",
+    // "updatedAt" and the kinds of their "triggers"
+    function List: variant;
+    /// let the triggers of a graph start it, or not
+    procedure Activate(const aName: RawUtf8; aActive: boolean);
+    /// forget the runs of every graph but its aKeep last ones
+    // - returns how many were forgotten
+    function Prune(aKeep: integer): integer;
     /// execute a stored graph, and returns the identifier of its run
     // - aInput is given to the trigger of the graph
     // - aRun is 0 for a new run, or a previous run to execute again: only
@@ -110,6 +118,9 @@ type
     function Load(const aName: RawUtf8): variant;
     function Names: TRawUtf8DynArray;
     function Remove(const aName: RawUtf8): boolean;
+    function List: variant;
+    procedure Activate(const aName: RawUtf8; aActive: boolean);
+    function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
@@ -600,6 +611,61 @@ end;
 function TGraphService.Remove(const aName: RawUtf8): boolean;
 begin
   result := fDatabase.Graphs.DeleteGraph(aName);
+end;
+
+function TGraphService.List: variant;
+var
+  graphs: TOrmGraphObjArray;
+  def: TGraphDef;
+  triggers: variant;
+  g, i: PtrInt;
+begin
+  VarClear(result);
+  TDocVariantData(result).InitFast(dvArray);
+  graphs := fDatabase.Graphs.Graphs({activeonly=}false);
+  def := TGraphDef.Create;
+  try
+    for g := 0 to high(graphs) do
+    begin
+      TDocVariantData(triggers).InitFast(dvArray);
+      try
+        def.FromJson(graphs[g].Definition);
+        for i := 0 to high(def.Nodes) do
+          if IdemPChar(pointer(def.Nodes[i].Kind), 'TRIGGER.') and
+             (TDocVariantData(triggers).SearchItemByValue(
+                def.Nodes[i].Kind) < 0) then
+            TDocVariantData(triggers).AddItemText(def.Nodes[i].Kind);
+      except
+        // listed without its triggers
+      end;
+      TDocVariantData(result).AddItem(_ObjFast([
+        'name', graphs[g].Name,
+        'active', graphs[g].Active,
+        'updatedAt', graphs[g].UpdatedAt,
+        'triggers', triggers]));
+      VarClear(triggers);
+    end;
+  finally
+    def.Free;
+    ObjArrayClear(graphs);
+  end;
+end;
+
+procedure TGraphService.Activate(const aName: RawUtf8; aActive: boolean);
+begin
+  if not fDatabase.Graphs.SetActive(aName, aActive) then
+    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+end;
+
+function TGraphService.Prune(aKeep: integer): integer;
+var
+  names: TRawUtf8DynArray;
+  i: PtrInt;
+begin
+  result := 0;
+  names := fDatabase.Graphs.GraphNames;
+  for i := 0 to high(names) do
+    inc(result, fDatabase.Graphs.PruneRuns(names[i], aKeep));
 end;
 
 function TGraphService.Start(const aName: RawUtf8; const aInput: variant;

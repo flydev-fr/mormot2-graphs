@@ -258,6 +258,7 @@ type
     fName: RawUtf8;
     fDefinition: RawUtf8;
     fUpdatedAt: TUnixMSTime;
+    fActive: boolean;
   published
     property Name: RawUtf8 index 250
       read fName write fName stored AS_UNIQUE;
@@ -266,7 +267,11 @@ type
       read fDefinition write fDefinition;
     property UpdatedAt: TUnixMSTime
       read fUpdatedAt write fUpdatedAt;
+    /// its triggers start it
+    property Active: boolean
+      read fActive write fActive;
   end;
+  TOrmGraphObjArray = array of TOrmGraph;
 
   /// one execution of a graph
   TOrmGraphRun = class(TOrm)
@@ -324,6 +329,13 @@ type
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
+    /// every graph, or the active ones - to be freed by ObjArrayClear()
+    function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
+    /// returns false if there is no such graph
+    function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
+    /// forget the runs of a graph but its aKeep last ones, with their journal
+    // - a run in execution is kept - returns how many were forgotten
+    function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
     /// add a new run, or update an existing one
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
