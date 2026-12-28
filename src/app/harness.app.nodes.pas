@@ -160,6 +160,10 @@ type
 /// false, and nothing follows this node, if another trigger started the run
 function TriggerFires(aRun: TNodeRun): boolean;
 
+const
+  /// a daily time which was missed by more than this is not caught up
+  SCHEDULE_LATE = 10 / 1440;
+
 /// true if a trigger.schedule node with these parameters is due
 // - aLast is when it was last fired, or first seen
 function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
@@ -363,7 +367,9 @@ begin
        (m > 59) then
       exit;
     moment := Trunc(aNow) + EncodeTime(h, m, 0, 0);
+    // not hours later: after a sleep, or once the time was changed
     result := (aNow >= moment) and
+              (aNow - moment <= SCHEDULE_LATE) and
               (aLast < moment);
     exit;
   end;
@@ -382,7 +388,9 @@ begin
     seconds := seconds * 60;
   if seconds < 1 then
     exit;
-  result := (aNow - aLast) * 86400 >= seconds - 0.01;
+  // a clock which was set back starts again from now
+  result := (aNow < aLast) or
+            ((aNow - aLast) * 86400 >= seconds - 0.01);
 end;
 
 function WebhookPath(const aParams: variant): RawUtf8;

@@ -54,6 +54,8 @@ type
   TTriggerSlot = record
     Key: RawUtf8;
     Last: TDateTime;
+    /// what it was asked: counted again from now when this changes
+    Params: RawUtf8;
     Run: Int64;
     Seen: boolean;
   end;
@@ -214,8 +216,10 @@ begin
           FormatUtf8('%/%', [graphs[g].Name, def.Nodes[i].Id], key);
           s := Slot(key);
           fSlots[s].Seen := true;
-          if fSlots[s].Last = 0 then
+          if (fSlots[s].Last = 0) or
+             (fSlots[s].Params <> VariantSaveJson(def.Nodes[i].Params)) then
           begin
+            fSlots[s].Params := VariantSaveJson(def.Nodes[i].Params);
             // counted from now: what was due before is not caught up
             fSlots[s].Last := aNow;
             continue;

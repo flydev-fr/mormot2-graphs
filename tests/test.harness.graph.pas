@@ -2633,6 +2633,14 @@ begin
   env := TEnvSecrets.Create('');
   Check(env.Get('PATH', value), 'unless its host says so');
   env := nil;
+  // a time which was missed by hours is not caught up
+  Check(ScheduleDue(_JsonFast('{"at":"09:00"}'), 46000 + 8 / 24,
+    46000 + 9 / 24 + 1 / 1440), 'on time');
+  Check(not ScheduleDue(_JsonFast('{"at":"09:00"}'), 46000 + 8 / 24,
+    46000 + 12 / 24), 'three hours late');
+  // a clock which is set back does not leave an hour without a start
+  Check(ScheduleDue(_JsonFast('{"every":"15","unit":"minutes"}'),
+    46000 + 3 / 24, 46000 + 2 / 24 + 10 / 1440), 'clock set back');
   Open;
   g := TGraphDef.Create;
   try
