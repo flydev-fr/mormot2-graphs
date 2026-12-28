@@ -136,7 +136,10 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 
 Each node may have `settings`, whatever its kind: `retries` with `retryDelay` and `retryBackoff`,
 `onError` set to `continue` to follow its `error` output instead of failing, `disabled` to be as a
-link, `pin` for a value which replaces its execution, `cache` set to `never`, or `cacheSeconds`.
+link, `pin` for a value which replaces its execution - with `pinRoute`, the output it follows,
+when its kind has several - `cache` set to `never`, or `cacheSeconds`. A disabled node with
+several outputs, or a disabled trigger, follows none. A failure which continues stays a failure
+in the journal: the next execution of the run tries the node again.
 A graph may have `settings` too: `onFailure` names the graph started when one of its runs fails,
 and `maxUsd` is the budget of a run.
 
@@ -167,7 +170,9 @@ process: one thread per run, `MaxRuns` of them at once, the others waiting for t
 or whose previous run is not finished, is not caught up. Webhooks listen on `127.0.0.1` unless
 another address is given, answer 202 with the identifier of the run, check the secret of their
 node in the `X-Webhook-Secret` header, and give the same run to a request sent again with the same
-`Idempotency-Key`.
+`Idempotency-Key`. Only POST is accepted, a request which has an `Origin` header is refused, so
+that a web page can not start a graph, and 429 is answered when `MaxActive` runs are not
+finished. Out of this machine, a webhook without a secret is refused.
 
 `graphd` is the server: `graphd graphd.json` stores the graphs, executes them, starts them from
 their schedules and webhooks, and publishes `IGraphService` to the editors. `TGraphServer` and

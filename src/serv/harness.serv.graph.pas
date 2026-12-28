@@ -85,6 +85,8 @@ type
     function Run(aRun: Int64): variant;
     /// the last runs of a graph, or of all graphs if aName is ''
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    /// the runs of this process which are not finished
+    function Active: TInt64DynArray;
     /// the names of the stored secrets - their values are never given
     function SecretNames: TRawUtf8DynArray;
     /// store or replace a secret - raise EGraph if this process stores none
@@ -146,6 +148,7 @@ type
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    function Active: TInt64DynArray;
     function SecretNames: TRawUtf8DynArray;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     function RemoveSecret(const aName: RawUtf8): boolean;
@@ -517,7 +520,10 @@ begin
     try
       flow.MaxUsd := Service.fMaxUsd;
       limit := GetExtended(pointer(_Safe(Graph.Settings)^.U[GRAPH_MAX_USD]));
-      if limit > 0 then
+      // a graph may ask for less than the service allows, never for more
+      if (limit > 0) and
+         ((flow.MaxUsd <= 0) or
+          (limit < flow.MaxUsd)) then
         flow.MaxUsd := limit;
       rec := TOrmGraphRun.Create;
       try
@@ -676,6 +682,21 @@ end;
 procedure TGraphService.SetConcurrency(aValue: integer);
 begin
   fRunner.Concurrency := aValue;
+end;
+
+function TGraphService.Active: TInt64DynArray;
+var
+  i: PtrInt;
+begin
+  result := nil;
+  fLock.Lock;
+  try
+    for i := 0 to high(fJobs) do
+      if not TGraphJob(fJobs[i]).Finished then
+        AddInt64(result, TGraphJob(fJobs[i]).Run);
+  finally
+    fLock.UnLock;
+  end;
 end;
 
 procedure TGraphService.UseVault(aVault: TStoredSecrets);

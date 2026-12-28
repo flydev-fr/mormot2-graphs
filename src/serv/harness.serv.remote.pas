@@ -99,6 +99,7 @@ type
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    function Active: TInt64DynArray;
     function SecretNames: TRawUtf8DynArray;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     function RemoveSecret(const aName: RawUtf8): boolean;
@@ -368,6 +369,16 @@ begin
   end;
 end;
 
+
+function TGraphProxy.Active: TInt64DynArray;
+begin
+  try
+    result := fRemote.Active;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
 
 function TGraphProxy.SecretNames: TRawUtf8DynArray;
 begin

@@ -28,6 +28,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.buffers,
   mormot.core.datetime,
   mormot.core.data,
   mormot.core.variants,
@@ -67,12 +68,15 @@ type
     fSlots: array of TTriggerSlot;
     fKeys: TRawUtf8DynArray;
     fKeyRuns: TInt64DynArray;
+    fNeedSecret: boolean;
+    fMaxActive: integer;
     fThread: TThread;
     fServer: THttpServer;
     fFired: integer;
     fMaxBody: integer;
     function Slot(const aKey: RawUtf8): PtrInt;
     function OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
+    procedure SetMaxBody(aValue: integer);
   public
     /// aSecrets is where the secrets of the webhooks are read
     constructor Create(const aService: IGraphService;
@@ -92,8 +96,15 @@ type
     property Fired: integer
       read fFired;
     /// a larger request is refused - one megabyte by default
+    /// refuse a webhook which has no secret - set when listening out of
+    // this machine
+    property NeedSecret: boolean
+      read fNeedSecret write fNeedSecret;
+    /// answer 429 when this many runs are not finished - 50 by default
+    property MaxActive: integer
+      read fMaxActive write fMaxActive;
     property MaxBody: integer
-      read fMaxBody write fMaxBody;
+      read fMaxBody write SetMaxBody;
   end;
 
 
@@ -148,6 +159,7 @@ begin
   fGraphs := aGraphs;
   fSecrets := aSecrets;
   fMaxBody := 1 shl 20;
+  fMaxActive := 50;
 end;
 
 destructor TGraphTriggers.Destroy;
@@ -211,11 +223,11 @@ begin
           if not ScheduleDue(def.Nodes[i].Params, fSlots[s].Last, aNow) then
             continue;
           fSlots[s].Last := aNow;
-          // its previous run is not finished: this time is skipped
-          if (fSlots[s].Run <> 0) and
-             (_Safe(fService.Run(fSlots[s].Run))^.U['state'] = 'running') then
-            continue;
           try
+            // its previous run is not finished: this time is skipped
+            if (fSlots[s].Run <> 0) and
+               (_Safe(fService.Run(fSlots[s].Run))^.U['state'] = 'running') then
+              continue;
             fSlots[s].Run := fService.Start(graphs[g].Name, _ObjFast([
               TRIGGER_MEMBER, def.Nodes[i].Id,
               'firedAt', DateTimeToIso8601Text(aNow)]), 0);
@@ -252,6 +264,13 @@ begin
   fThread.Start;
 end;
 
+procedure TGraphTriggers.SetMaxBody(aValue: integer);
+begin
+  fMaxBody := aValue;
+  if fServer <> nil then
+    fServer.MaximumAllowedContentLength := aValue;
+end;
+
 procedure TGraphTriggers.StartWebhooks(aPort: integer; const aAddress: RawUtf8);
 var
   address: RawUtf8;
@@ -261,10 +280,23 @@ begin
   address := aAddress;
   if address = '' then
     address := WEBHOOK_LOCAL;
+  // out of this machine, a webhook without a secret is open to everyone
+  if (address <> WEBHOOK_LOCAL) and
+     (address <> 'localhost') and
+     (address <> '::1') then
+    fNeedSecret := true;
   fServer := THttpServer.Create(FormatUtf8('%:%', [address, aPort]), nil, nil,
     'harness', 4);
-  fServer.OnRequest := OnRequest;
-  fServer.WaitStarted;
+  try
+    // refused while it is received, not once it is in memory
+    fServer.MaximumAllowedContentLength := fMaxBody;
+    fServer.OnRequest := OnRequest;
+    fServer.WaitStarted;
+  except
+    // another port can then be tried
+    FreeAndNil(fServer);
+    raise;
+  end;
 end;
 
 function TGraphTriggers.OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
@@ -294,6 +326,22 @@ begin
   path := '';
   if p <> nil then
     path := p;
+  graph := UrlDecode(graph);
+  path := UrlDecode(path);
+  // a link or a form of a web page can not start a graph
+  if not IdemPropNameU(Ctxt.Method, 'POST') then
+  begin
+    result := HTTP_NOTALLOWED;
+    exit;
+  end;
+  given := '';
+  FindNameValue(Ctxt.InHeaders, 'ORIGIN:', given);
+  if TrimU(given) <> '' then
+  begin
+    // only a browser says where its page comes from
+    result := HTTP_FORBIDDEN;
+    exit;
+  end;
   while (path <> '') and
         (path[length(path)] = '/') do
     SetLength(path, length(path) - 1);
@@ -327,12 +375,19 @@ begin
       if node < 0 then
         exit;
       expected := TrimU(_Safe(def.Nodes[node].Params)^.U['secret']);
+      if (expected = '') and
+         fNeedSecret then
+      begin
+        result := HTTP_FORBIDDEN;
+        exit;
+      end;
       if expected <> '' then
       begin
-        // a secret which can not be read refuses everyone
+        // a secret which can not be read, or is void, refuses everyone
         result := HTTP_FORBIDDEN;
         if (fSecrets = nil) or
-           not fSecrets.Get(expected, secret) then
+           not fSecrets.Get(expected, secret) or
+           (secret = '') then
           exit;
         // only its line of the headers
         given := '';
@@ -363,31 +418,59 @@ begin
           i := FindRawUtf8(fKeys, given);
           if i >= 0 then
           begin
-            Ctxt.OutContent := FormatUtf8('{"run":%,"duplicate":true}',
-              [fKeyRuns[i]]);
-            Ctxt.OutContentType := JSON_CONTENT_TYPE;
-            result := HTTP_SUCCESS;
+            if fKeyRuns[i] = 0 then
+              // the same request is being started
+              result := HTTP_CONFLICT
+            else
+            begin
+              Ctxt.OutContent := FormatUtf8('{"run":%,"duplicate":true}',
+                [fKeyRuns[i]]);
+              Ctxt.OutContentType := JSON_CONTENT_TYPE;
+              result := HTTP_SUCCESS;
+            end;
             exit;
           end;
-        finally
-          fLock.UnLock;
-        end;
-      end;
-      run := fService.Start(graph, input, 0);
-      LockedInc32(@fFired);
-      if given <> '' then
-      begin
-        fLock.Lock;
-        try
+          // kept before the run starts: the same request sent at the same
+          // time finds it
           if length(fKeys) >= KEPT_KEYS then
           begin
             DeleteRawUtf8(fKeys, 0);
             DeleteInt64(fKeyRuns, 0);
           end;
           AddRawUtf8(fKeys, given);
-          AddInt64(fKeyRuns, run);
+          AddInt64(fKeyRuns, 0);
         finally
           fLock.UnLock;
+        end;
+      end;
+      run := 0;
+      try
+        if (fMaxActive > 0) and
+           (length(fService.Active) >= fMaxActive) then
+        begin
+          result := 429;
+          exit;
+        end;
+        run := fService.Start(graph, input, 0);
+        LockedInc32(@fFired);
+      finally
+        if given <> '' then
+        begin
+          fLock.Lock;
+          try
+            i := FindRawUtf8(fKeys, given);
+            if i >= 0 then
+              if run <> 0 then
+                fKeyRuns[i] := run
+              else
+              begin
+                // not started: it may be sent again
+                DeleteRawUtf8(fKeys, i);
+                DeleteInt64(fKeyRuns, i);
+              end;
+          finally
+            fLock.UnLock;
+          end;
         end;
       end;
       Ctxt.OutContent := FormatUtf8('{"run":%}', [run]);

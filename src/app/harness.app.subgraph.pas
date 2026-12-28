@@ -133,6 +133,8 @@ var
   i, l: PtrInt;
   final: boolean;
   given: variant;
+  parent: TFlow;
+  left: double;
 begin
   // what started the caller is not what starts this graph
   given := DetachedCopy(aInput);
@@ -142,6 +144,17 @@ begin
   flow := TFlow.Create(fFlows, aFlow, aRun.Cancel);
   try
     runner.Secrets := aRun.Secrets;
+    // what is left of the budget of the caller is the budget of this graph
+    parent := TFlowContext(aRun.Host).Flow;
+    if parent.MaxUsd > 0 then
+    begin
+      left := parent.MaxUsd - parent.SpentUsd - aRun.Usd;
+      if left <= 0 then
+        EGraph.RaiseUtf8('[%] is not executed: the budget of % USD is spent',
+          [aGraph, parent.MaxUsd]);
+      // its own limit counts what its previous executions cost
+      flow.MaxUsd := flow.SpentUsd + left;
+    end;
     results := runner.Execute(aDef, flow, given);
     for i := 0 to high(results) do
       if not results[i].Resumed then

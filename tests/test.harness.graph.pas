@@ -53,6 +53,8 @@ type
     Spoil: boolean;
     /// fails until this attempt
     FailUntil: integer;
+    /// what each execution costs
+    Usd: double;
     constructor Create; reintroduce;
     procedure Execute(aRun: TNodeRun); override;
   end;
@@ -166,6 +168,7 @@ begin
   if (FailText <> '') and
      (txt = FailText) then
     EGraph.RaiseUtf8('% is not accepted', [txt]);
+  aRun.Usd := Usd;
   aRun.Output := _ObjFast(['text', txt]);
 end;
 
@@ -179,7 +182,9 @@ end;
 function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
 begin
   result := true;
-  if aName = 'TOKEN_X' then
+  if aName = 'VOID' then
+    aValue := ''
+  else if aName = 'TOKEN_X' then
     aValue := 's3cr3t'
   else if aName = 'EDITOR_PW' then
     aValue := 'a long enough password'
@@ -1516,7 +1521,7 @@ procedure TTestGraph.Triggers;
 var
   impl: TGraphService;
   svc: IGraphService;
-  triggers: TGraphTriggers;
+  triggers, second: TGraphTriggers;
   g: TGraphDef;
   port: THttpPort;
   http: IHttpPort;
@@ -1644,6 +1649,89 @@ begin
     CheckEqual(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'], id);
     Check(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.B['duplicate']);
     Check(impl.WaitFor(id, 10000));
+    // only POST, and never from the page of a browser
+    call.Headers := 'X-Webhook-Secret: s3cr3t';
+    call.Method := 'GET';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 405);
+    call.Method := 'DELETE';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 405);
+    call.Method := 'POST';
+    call.Headers := 'X-Webhook-Secret: s3cr3t'#13#10'Origin: https://evil.example';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'a page of a browser');
+    // a name may be encoded in the address
+    call.Headers := 'X-Webhook-Secret: s3cr3t';
+    call.Url := 'http://127.0.0.1:18918/hook/tim%65d/orders';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202, 'encoded');
+    Check(impl.WaitFor(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'], 10000));
+    // a secret which is void opens nothing
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('hook', 'trigger.webhook', '{"path":"x","secret":"VOID"}');
+    g.AddNode('e', 'test.echo', '{"text":"x"}');
+    g.AddLink('hook', 'out', 'e', 'in');
+    svc.Save('void', g.ToVariant);
+    svc.Activate('void', true);
+    call.Headers := '';
+    call.Url := 'http://127.0.0.1:18918/hook/void/x';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'a void secret');
+    call.Headers := 'X-Webhook-Secret: ';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'a void secret');
+    // without a secret: on this machine only
+    g.Nodes[0].Params := _JsonFast('{"path":"x"}');
+    svc.Save('free', g.ToVariant);
+    svc.Activate('free', true);
+    call.Headers := '';
+    call.Url := 'http://127.0.0.1:18918/hook/free/x';
+    triggers.NeedSecret := true;
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'no secret, out of this machine');
+    triggers.NeedSecret := false;
+    // no more runs at once than what was said
+    CheckEqual(length(svc.Active), 0);
+    fEcho.DelayMs := 400;
+    triggers.MaxActive := 1;
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202);
+    id := _Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'];
+    CheckEqual(length(svc.Active), 1);
+    if length(svc.Active) = 1 then
+      CheckEqual(svc.Active[0], id);
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 429, 'too many runs');
+    Check(impl.WaitFor(id, 10000));
+    fEcho.DelayMs := 0;
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202);
+    Check(impl.WaitFor(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'], 10000));
+    triggers.MaxActive := 50;
+    svc.Activate('void', false);
+    svc.Activate('free', false);
+    svc.Remove('void');
+    svc.Remove('free');
+    // a port which is taken is said, and another one can then be used
+    second := TGraphTriggers.Create(svc, fDb.Graphs, TFakeSecrets.Create);
+    try
+      try
+        second.StartWebhooks(18918);
+        Check(false, 'port taken');
+      except
+        on E: Exception do
+          ;
+      end;
+      second.StartWebhooks(18917);
+      call.Url := 'http://127.0.0.1:18917/hook/nothing/x';
+      http.Call(call, reply);
+      CheckEqual(reply.Status, 404, 'the other port answers');
+    finally
+      second.Free;
+    end;
+    call.Url := 'http://127.0.0.1:18918/hook/timed/orders?source=shop';
     // the wrong secret, the wrong path, the wrong graph
     call.Headers := 'X-Webhook-Secret: s3cr3T';
     http.Call(call, reply);
@@ -1673,8 +1761,8 @@ begin
     CheckEqual(reply.Status, 404);
     CheckEqual(triggers.Tick(t0 + 3), 0);
     // old runs are forgotten, with their journal
-    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 5);
-    CheckEqual(svc.Prune(1), 4);
+    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 6);
+    CheckEqual(svc.Prune(1), 5);
     CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 1);
     Check(VarIsNull(svc.Run(1)));
     CheckEqual(svc.Prune(1), 0);
@@ -2323,8 +2411,11 @@ procedure TTestGraph.Review;
 var
   g, kid: TGraphDef;
   r: TGraphNodeResultDynArray;
-  scope, v: variant;
+  scope, v, input: variant;
   n: integer;
+  impl: TGraphService;
+  svc: IGraphService;
+  id: Int64;
 
   function Refused(aKind: TNodeFieldKind; const aText: RawUtf8): boolean;
   var
@@ -2464,6 +2555,49 @@ begin
     g.AddLink('t', 'out', 'c', 'in');
     r := Run(g, 'choice', '');
     Check(Find(r, 'c').State = gnFailed, 'a choice out of its list');
+    // the budget of the service is not raised by a graph
+    impl := TGraphService.Create(fDb, fRegistry);
+    svc := impl;
+    try
+      impl.MaxUsd := 1;
+      impl.Concurrency := 1;
+      fEcho.Usd := 1;
+      g.Nodes := nil;
+      g.Links := nil;
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('e1', 'test.echo', '{"text":"1"}');
+      g.AddNode('e2', 'test.echo', '{"text":"2 {{in.text}}"}');
+      g.AddNode('e3', 'test.echo', '{"text":"3 {{in.text}}"}');
+      g.AddLink('t', 'out', 'e1', 'in');
+      g.AddLink('e1', 'out', 'e2', 'in');
+      g.AddLink('e2', 'out', 'e3', 'in');
+      g.Settings := _JsonFast('{"maxUsd":100}');
+      svc.Save('greedy', g.ToVariant);
+      n := fEcho.Count;
+      id := svc.Start('greedy', input, 0);
+      Check(impl.WaitFor(id, 10000));
+      CheckEqual(fEcho.Count, n + 1, 'the smallest budget');
+      Check(_Safe(svc.Run(id))^.U['state'] <> 'completed');
+      // and it holds inside the graphs which are called
+      impl.MaxUsd := 2;
+      g.Settings := _JsonFast('{}');
+      g.Nodes := nil;
+      g.Links := nil;
+      g.AddNode('t', 'trigger.manual', '{"payload":"{\"list\":[{\"n\":1},{\"n\":2},{\"n\":3},{\"n\":4},{\"n\":5}]}"}');
+      g.AddNode('each', 'graph.run',
+        '{"graph":"kid","input":"{{in.list}}","mode":"for each item"}');
+      g.AddLink('t', 'out', 'each', 'in');
+      svc.Save('spender', g.ToVariant);
+      n := fEcho.Count;
+      id := svc.Start('spender', input, 0);
+      Check(impl.WaitFor(id, 10000));
+      v := svc.Run(id);
+      CheckEqual(fEcho.Count, n + 2, _Safe(v)^.U['error']);
+      Check(_Safe(v)^.U['state'] <> 'completed', 'out of budget');
+    finally
+      fEcho.Usd := 0;
+      svc := nil;
+    end;
   finally
     fEcho.FailText := '';
     kid.Free;
