@@ -213,6 +213,7 @@ var
   call: THttpCall;
   reply: THttpReply;
   body: variant;
+  short: RawUtf8;
 begin
   call.Method := UpperCaseU(TrimU(aRun.Param('method')));
   call.Url := TrimU(aRun.Param('url'));
@@ -227,8 +228,12 @@ begin
   if aRun.ParamBool('failOnError') and
      ((reply.Status < 200) or
       (reply.Status >= 400)) then
+  begin
+    short := reply.Body;
+    Utf8TruncateToLength(short, 300);
     EGraph.RaiseUtf8('% % returned %: %', [call.Method, call.Url,
-      reply.Status, copy(reply.Body, 1, 300)]);
+      reply.Status, short]);
+  end;
   body := _Json(reply.Body, JSON_FAST_FLOAT);
   if not _Safe(body)^.IsObject and
      not _Safe(body)^.IsArray then

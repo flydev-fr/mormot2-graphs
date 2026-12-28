@@ -170,11 +170,17 @@ type
     Nodes: variant;
     Saving: TOSLock;
     Finished: boolean;
+    /// its final state was queued
+    Closed: boolean;
+    /// how many callers use it out of the lock of the service
+    Pins: integer;
     constructor Create;
     destructor Destroy; override;
     procedure Persist;
-    procedure Push(const aEvent: variant);
-    procedure PushState(const aState, aError: RawUtf8);
+    procedure Push(const aEvent: variant; aFinal: boolean = false;
+      aUnlessClosed: boolean = false);
+    procedure PushState(const aState, aError: RawUtf8; aFinal: boolean = false;
+      aUnlessClosed: boolean = false);
     procedure Node(const aNode: TGraphNodeResult);
     procedure Execute;
   end;
@@ -229,7 +235,7 @@ begin
   inherited Destroy;
 end;
 
-procedure TGraphJob.Push(const aEvent: variant);
+procedure TGraphJob.Push(const aEvent: variant; aFinal, aUnlessClosed: boolean);
 var
   wake: TOnGraphWake;
   v: variant;
@@ -237,6 +243,12 @@ begin
   v := aEvent;
   Lock.Lock;
   try
+    // nothing is said after the final state
+    if Closed and
+       aUnlessClosed then
+      exit;
+    if aFinal then
+      Closed := true;
     if Count = length(Events) then
       SetLength(Events, NextGrow(Count));
     inc(Count);
@@ -253,12 +265,13 @@ begin
     end;
 end;
 
-procedure TGraphJob.PushState(const aState, aError: RawUtf8);
+procedure TGraphJob.PushState(const aState, aError: RawUtf8; aFinal,
+  aUnlessClosed: boolean);
 begin
   Push(_ObjFast([
     'kind', 'state',
     'state', aState,
-    'error', aError]));
+    'error', aError]), aFinal, aUnlessClosed);
 end;
 
 procedure TGraphJob.Node(const aNode: TGraphNodeResult);
@@ -307,7 +320,7 @@ begin
         rec.Free;
       end;
       PushState('running', '');
-      results := Service.fRunner.Execute(Graph, flow, Input, Node);
+      results := Service.fRunner.Execute(Graph, flow, Input, Node, self);
       usd := flow.SpentUsd;
       if GraphSucceeded(results) then
         state := grCompleted
@@ -372,10 +385,14 @@ begin
       Saving.UnLock;
     end;
   except
+    on E: Exception do
+      // the run is not left as running without a word
+      if error = '' then
+        FormatUtf8('state not stored: %', [E.Message], error);
   end;
   // the run can be started again as soon as its last event is read
   Finished := true;
-  PushState(ToText(state), error);
+  PushState(ToText(state), error, {final=}true);
 end;
 
 
@@ -400,6 +417,10 @@ begin
   fOnWake := nil;
   for i := 0 to high(fJobs) do
     TGraphJob(fJobs[i]).Cancel.Cancel;
+  // no run is freed while another one is still executed
+  for i := 0 to high(fJobs) do
+    if TGraphJob(fJobs[i]).Thread <> nil then
+      TGraphJob(fJobs[i]).Thread.WaitFor;
   for i := 0 to high(fJobs) do
     fJobs[i].Free;
   fJobs := nil;
@@ -456,6 +477,7 @@ begin
   n := 0;
   for i := 0 to high(fJobs) do
     if TGraphJob(fJobs[i]).Finished and
+       (TGraphJob(fJobs[i]).Pins = 0) and
        (finished > KEPT_JOBS) then
     begin
       fJobs[i].Free;
@@ -471,33 +493,22 @@ end;
 
 procedure TGraphService.AgentEvent(const aEvent: TAgentEvent);
 var
-  i: PtrInt;
-  job: TGraphJob;
-  targets: array of TGraphJob;
+  owner: TObject;
+  id, txt: RawUtf8;
 begin
-  targets := nil;
-  fLock.Lock;
-  try
-    for i := 0 to high(fJobs) do
-    begin
-      job := TGraphJob(fJobs[i]);
-      if not job.Finished and
-         (job.Graph.IndexOf(aEvent.Agent) >= 0) then
-      begin
-        SetLength(targets, length(targets) + 1);
-        targets[high(targets)] := job;
-      end;
-    end;
-  finally
-    fLock.UnLock;
-  end;
-  for i := 0 to high(targets) do
-    targets[i].Push(_ObjFast([
-      'kind', 'agent',
-      'id', aEvent.Agent,
-      'what', AGENT_TXT[aEvent.Kind],
-      'tool', aEvent.Tool,
-      'text', copy(aEvent.Text, 1, 2000)]));
+  // an agent works in the thread of its node: this run is alive
+  if not CurrentGraphNode(owner, id) or
+     not (owner is TGraphJob) or
+     (TGraphJob(owner).Service <> self) then
+    exit;
+  txt := aEvent.Text;
+  Utf8TruncateToLength(txt, 2000);
+  TGraphJob(owner).Push(_ObjFast([
+    'kind', 'agent',
+    'id', id,
+    'what', AGENT_TXT[aEvent.Kind],
+    'tool', aEvent.Tool,
+    'text', txt]));
 end;
 
 function TGraphService.WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
@@ -641,11 +652,11 @@ begin
       job.Input := rec.Input;
       job.Cancel := TCancelToken.Create;
       Trim;
+      job.Thread := TGraphThread.Create({suspended=}true);
+      job.Thread.fJob := job;
       SetLength(fJobs, length(fJobs) + 1);
       fJobs[high(fJobs)] := job;
       result := job.Run;
-      job.Thread := TGraphThread.Create({suspended=}true);
-      job.Thread.fJob := job;
       job := nil; // owned by fJobs
       TGraphJob(fJobs[high(fJobs)]).Thread.Start;
     finally
@@ -668,10 +679,18 @@ begin
        job.Finished then
       exit;
     job.Cancel.Cancel;
+    // not freed until its event is queued
+    inc(job.Pins);
   finally
     fLock.UnLock;
   end;
-  job.PushState('stopping', '');
+  try
+    job.PushState('stopping', '', false, {unlessclosed=}true);
+  finally
+    fLock.Lock;
+    dec(job.Pins);
+    fLock.UnLock;
+  end;
 end;
 
 function TGraphService.Events(aRun: Int64; aAfter: integer): variant;

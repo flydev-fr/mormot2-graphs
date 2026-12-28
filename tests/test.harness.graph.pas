@@ -83,6 +83,7 @@ type
     procedure Requests;
     procedure Network;
     procedure Agents;
+    procedure AgentEvents;
     procedure Storage;
     procedure Service;
   end;
@@ -816,6 +817,91 @@ begin
   except
     on E: Exception do
       Check(not E.InheritsFrom(EGraph));
+  end;
+end;
+
+procedure TTestGraph.AgentEvents;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  registry: TNodeRegistry;
+  echo: TEchoNode;
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  input: variant;
+  one, two: Int64;
+
+  function Starts(aRun: Int64): integer;
+  var
+    events: variant;
+    e: PDocVariantData;
+    i: PtrInt;
+  begin
+    result := 0;
+    events := svc.Events(aRun, 0);
+    for i := 0 to _Safe(events)^.Count - 1 do
+    begin
+      e := _Safe(_Safe(events)^.Values[i]);
+      if (e^.U['kind'] = 'agent') and
+         (e^.U['what'] = 'start') then
+      begin
+        CheckEqual(e^.U['id'], 'writer');
+        inc(result);
+      end;
+    end;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  registry := TNodeRegistry.Create;
+  RegisterBaseNodes(registry, nil, stage);
+  echo := TEchoNode.Create;
+  registry.Register(echo);
+  impl := TGraphService.Create(fDb, registry);
+  svc := impl;
+  runner.OnEvent := impl.AgentEvent;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('slow', 'test.echo', '{"text":"x"}');
+    g.AddNode('writer', 'agent', '{"model":"m","prompt":"Write."}');
+    g.AddLink('t', 'out', 'slow', 'in');
+    g.AddLink('t', 'out', 'writer', 'in');
+    svc.Save('two', g.ToVariant);
+    script.Say('one');
+    script.Say('two');
+    // two runs of the same graph, at the same time
+    echo.DelayMs := 600;
+    one := svc.Start('two', input, 0);
+    SleepHiRes(200);
+    two := svc.Start('two', input, 0);
+    Check(impl.WaitFor(one, 10000));
+    Check(impl.WaitFor(two, 10000));
+    CheckEqual(_Safe(svc.Run(one))^.U['state'], 'completed');
+    CheckEqual(_Safe(svc.Run(two))^.U['state'], 'completed');
+    CheckEqual(Starts(one), 1, 'only its own agent');
+    CheckEqual(Starts(two), 1, 'only its own agent');
+    // closing while two runs are executed
+    echo.DelayMs := 300;
+    echo.Patient := true;
+    svc.Start('two', input, 0);
+    svc.Start('two', input, 0);
+    SleepHiRes(50);
+  finally
+    runner.OnEvent := nil;
+    svc := nil;
+    g.Free;
+    registry.Free;
+    stage.Free;
+    runner.Free;
+    FreeAndNil(fDb);
   end;
 end;
 

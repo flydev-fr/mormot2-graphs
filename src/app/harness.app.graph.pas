@@ -89,7 +89,8 @@ type
     // - aOnNode is called when a node starts, then with its final state
     // - TFlow.OnJournal is used by this method
     function Execute(aGraph: TGraphDef; aFlow: TFlow; const aInput: variant;
-      const aOnNode: TOnGraphNode = nil): TGraphNodeResultDynArray;
+      const aOnNode: TOnGraphNode = nil;
+      aOwner: TObject = nil): TGraphNodeResultDynArray;
     /// how many nodes may run at the same time - 4 by default
     property Concurrency: integer
       read fConcurrency write fConcurrency;
@@ -102,6 +103,10 @@ type
 // - a node which was never started is not returned
 function JournalNodes(const aFlows: IFlowRepository;
   aFlow: TID): TGraphNodeResultDynArray;
+
+/// the node executed by the current thread, and the aOwner of its Execute
+// - returns false out of a node
+function CurrentGraphNode(out aOwner: TObject; out aNodeId: RawUtf8): boolean;
 
 /// true if no node failed, and none was left aside
 function GraphSucceeded(const aResults: TGraphNodeResultDynArray): boolean;
@@ -228,15 +233,32 @@ type
   public
     Graph: TGraphDef;
     Input: variant;
+    Owner: TObject;
     OnNode: TOnGraphNode;
     Results: TGraphNodeResultDynArray;
     procedure Journal(aFlow: TFlow; aStep: TOrmFlowStep);
     procedure Notify(aIndex: PtrInt);
   end;
 
+threadvar
+  CurrentStep: pointer;
+
+function CurrentGraphNode(out aOwner: TObject; out aNodeId: RawUtf8): boolean;
+var
+  step: TNodeStep;
+begin
+  step := CurrentStep;
+  result := step <> nil;
+  if not result then
+    exit;
+  aOwner := step.Owner.Owner;
+  aNodeId := step.Owner.Graph.Nodes[step.Index].Id;
+end;
+
 procedure TNodeStep.Run(aContext: TFlowContext);
 var
   run: TNodeRun;
+  previous: pointer;
 begin
   run := TNodeRun.Create;
   try
@@ -250,9 +272,12 @@ begin
     run.PreviousError := aContext.PreviousError;
     run.Host := aContext;
     run.Priced := true;
+    previous := CurrentStep;
+    CurrentStep := self;
     try
       Kind.Execute(run);
     finally
+      CurrentStep := previous;
       // a node may also have set them directly to the context
       aContext.Usd := aContext.Usd + run.Usd;
       aContext.Priced := aContext.Priced and
@@ -303,7 +328,8 @@ begin
 end;
 
 function TGraphRunner.Execute(aGraph: TGraphDef; aFlow: TFlow;
-  const aInput: variant; const aOnNode: TOnGraphNode): TGraphNodeResultDynArray;
+  const aInput: variant; const aOnNode: TOnGraphNode;
+  aOwner: TObject): TGraphNodeResultDynArray;
 var
   exec: TGraphExecution;
   errors: TRawUtf8DynArray;
@@ -434,6 +460,7 @@ begin
   try
     exec.Graph := aGraph;
     exec.Input := aInput;
+    exec.Owner := aOwner;
     exec.OnNode := aOnNode;
     SetLength(exec.Results, length(aGraph.Nodes));
     for i := 0 to high(aGraph.Nodes) do
