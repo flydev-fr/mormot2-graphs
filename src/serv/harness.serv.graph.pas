@@ -237,6 +237,8 @@ type
     Finished: boolean;
     /// its thread has nothing left to do: it asks no lock any more
     Ended: boolean;
+    /// its thread was waited for: twice is an error on POSIX
+    Joined: boolean;
     /// its final state was queued
     Closed: boolean;
     /// how many callers use it out of the lock of the service
@@ -251,6 +253,7 @@ type
     procedure PushState(const aState, aError: RawUtf8; aFinal: boolean = false;
       aUnlessClosed: boolean = false);
     procedure Node(const aNode: TGraphNodeResult);
+    procedure Join;
     function Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean;
     function Queue: boolean;
@@ -328,11 +331,20 @@ begin
   end;
 end;
 
+procedure TGraphJob.Join;
+begin
+  if (Thread = nil) or
+     Joined then
+    exit;
+  Joined := true;
+  Thread.WaitFor;
+end;
+
 destructor TGraphJob.Destroy;
 begin
   if Thread <> nil then
   begin
-    Thread.WaitFor;
+    Join;
     Thread.Free;
   end;
   Graph.Free;
@@ -662,8 +674,7 @@ begin
     TGraphJob(fJobs[i]).Cancel.Cancel;
   // no run is freed while another one is still executed
   for i := 0 to high(fJobs) do
-    if TGraphJob(fJobs[i]).Thread <> nil then
-      TGraphJob(fJobs[i]).Thread.WaitFor;
+    TGraphJob(fJobs[i]).Join;
   // only now: the threads read it
   fOnWake := nil;
   for i := 0 to high(fJobs) do
@@ -776,6 +787,7 @@ begin
   for i := 0 to high(fJobs) do
     // never a run whose thread may still ask for the lock held here
     if TGraphJob(fJobs[i]).Ended and
+       TGraphJob(fJobs[i]).Thread.Finished and
        (TGraphJob(fJobs[i]).Pins = 0) and
        (finished > KEPT_JOBS) then
     begin
@@ -820,8 +832,9 @@ begin
     fLock.Lock;
     try
       job := TGraphJob(FindJob(aRun));
+      // once its last event was given to whoever listens
       result := (job = nil) or
-                job.Finished;
+                job.Ended;
     finally
       fLock.UnLock;
     end;

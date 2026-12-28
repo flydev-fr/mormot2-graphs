@@ -93,7 +93,7 @@ type
     fHttp: TFakeHttp;
     fWoken: integer;
     fSlowRun: Int64;
-    fSlowService: IGraphService;
+    fSlowService: TGraphService;
     procedure Wake(aRun: Int64);
     procedure SlowWake(aRun: Int64);
     function OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
@@ -1890,7 +1890,12 @@ begin
     fEcho.DelayMs := 0;
     impl.MaxRuns := 0;
     queued := false;
+    // whichever of both took the place first
     events := svc.Events(other, 0);
+    for i := 0 to _Safe(events)^.Count - 1 do
+      if _Safe(_Safe(events)^.Values[i])^.U['state'] = 'queued' then
+        queued := true;
+    events := svc.Events(id, 0);
     for i := 0 to _Safe(events)^.Count - 1 do
       if _Safe(_Safe(events)^.Values[i])^.U['state'] = 'queued' then
         queued := true;
@@ -2368,7 +2373,7 @@ begin
     g.Settings := _JsonFast('{"onFailure":"short"}');
     svc.Save('bad', g.ToVariant);
     // the oldest run ends while its listener is slow, and others are started
-    fSlowService := svc;
+    fSlowService := impl;
     impl.OnWake := SlowWake;
     fEcho.DelayMs := 200;
     long := svc.Start('long', input, 0);
@@ -2399,10 +2404,10 @@ begin
     id := svc.Start('short', input, 0);
     Check(impl.WaitFor(id, 10000));
   finally
-    impl.OnWake := nil;
-    fSlowService := nil;
     g.Free;
+    // the service waits for its runs, and for what they tell
     svc := nil;
+    fSlowService := nil;
     Close;
   end;
 end;
