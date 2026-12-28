@@ -637,6 +637,14 @@ begin
   Required(['url']);
 end;
 
+procedure Mask(var aText: RawUtf8; const aSecret: SpiUtf8);
+begin
+  // a very short one would hide half of the answer
+  if (length(aSecret) >= 4) and
+     (PosEx(aSecret, aText) > 0) then
+    aText := StringReplaceAll(aText, aSecret, '***');
+end;
+
 procedure AddHeader(var aHeaders: RawUtf8; const aLine: RawUtf8);
 begin
   if aHeaders <> '' then
@@ -805,6 +813,15 @@ begin
     AddHeader(call.Headers, 'Authorization: Bearer ' + Token(aRun, {fresh=}true));
     fHttp.Call(call, reply);
   end;
+  // a server which sends back what it received gives no secret to the
+  // journal
+  Mask(reply.Body, aRun.Secret('secret'));
+  Mask(reply.Headers, aRun.Secret('secret'));
+  if auth = 'oauth2' then
+  begin
+    Mask(reply.Body, Token(aRun, {fresh=}false));
+    Mask(reply.Headers, Token(aRun, {fresh=}false));
+  end;
   if aRun.ParamBool('failOnError') and
      ((reply.Status < 200) or
       (reply.Status >= 400)) then
@@ -971,13 +988,13 @@ begin
      (left > 24 * 3600 * 1000) then
     EGraph.RaiseUtf8('[%] is not a number of seconds, up to one day',
       [aRun.Param('seconds')]);
-  while left > 0 do
+  left := GetTickCount64 + left;
+  while GetTickCount64 < left do
   begin
     if (aRun.Cancel <> nil) and
        aRun.Cancel.Cancelled then
       EGraph.RaiseU('cancelled');
-    SleepHiRes(20);
-    dec(left, 20);
+    SleepHiRes(10);
   end;
   aRun.Input('in', aRun.Output);
 end;

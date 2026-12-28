@@ -1272,6 +1272,9 @@ begin
     name := aGraph.Nodes[i].Id;
     if not ValidId(name) then
       Error('Node % has an invalid identifier [%]', [i + 1, name])
+    else if IdemPropNameU(name, 'run') then
+      // {{$run}} is what the run received
+      Error('A node can not be named [%]', [name])
     else
       // a template finds a node whatever its case
       for j := 0 to i - 1 do

@@ -245,6 +245,9 @@ type
     Pins: integer;
     /// the approvals which wait for an answer
     Asks: array of TGraphAsk;
+    /// how many of them: a run which only waits for a user leaves its
+    // place to another run
+    Parked: integer;
     constructor Create;
     destructor Destroy; override;
     procedure Persist;
@@ -257,6 +260,7 @@ type
     function Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean;
     function Queue: boolean;
+    procedure Park(aParked: boolean);
     procedure Execute;
   end;
 
@@ -433,6 +437,7 @@ begin
   if aTimeoutSeconds > 0 then
     stop := GetTickCount64 + Int64(aTimeoutSeconds) * 1000;
   done := false;
+  Park(true);
   try
     repeat
       SleepHiRes(50);
@@ -458,6 +463,7 @@ begin
         EGraph.RaiseUtf8('No answer in % seconds', [aTimeoutSeconds]);
     until false;
   finally
+    Park(false);
     Lock.Lock;
     try
       n := 0;
@@ -478,6 +484,53 @@ begin
     'id', aNode,
     'decided', true,
     'approved', result]));
+end;
+
+procedure TGraphJob.Park(aParked: boolean);
+var
+  change: boolean;
+begin
+  Lock.Lock;
+  try
+    if aParked then
+    begin
+      inc(Parked);
+      change := Parked = 1;
+    end
+    else
+    begin
+      dec(Parked);
+      change := Parked = 0;
+    end;
+  finally
+    Lock.UnLock;
+  end;
+  if not change then
+    exit;
+  if aParked then
+  begin
+    Service.fLock.Lock;
+    dec(Service.fExecuting);
+    Service.fLock.UnLock;
+    exit;
+  end;
+  // back to work once there is a place - at once if it is being stopped,
+  // so that it ends
+  repeat
+    Service.fLock.Lock;
+    try
+      if (Service.fMaxRuns <= 0) or
+         (Service.fExecuting < Service.fMaxRuns) or
+         Cancel.Cancelled then
+      begin
+        inc(Service.fExecuting);
+        exit;
+      end;
+    finally
+      Service.fLock.UnLock;
+    end;
+    SleepHiRes(20);
+  until false;
 end;
 
 function TGraphJob.Queue: boolean;

@@ -50,8 +50,11 @@ type
     fGraphs: IGraphRepository;
     fFlows: IFlowRepository;
     fRegistry: TNodeRegistry;
+    fStampLock: TLightLock;
+    fStamping: TRawUtf8DynArray;
     function Definition(const aName: RawUtf8): RawUtf8;
     function DeepStamp(const aName: RawUtf8; aDepth: integer): RawUtf8;
+    function Loop(const aName: RawUtf8; var aChain: TRawUtf8DynArray): boolean;
     function RunOne(aRun: TNodeRun; aDef: TGraphDef;
       const aGraph, aFlow: RawUtf8; const aInput: variant): variant;
   public
@@ -88,18 +91,66 @@ begin
     EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
 end;
 
+function TSubGraphNode.Loop(const aName: RawUtf8;
+  var aChain: TRawUtf8DynArray): boolean;
+var
+  json, called: RawUtf8;
+  def: TGraphDef;
+  i: PtrInt;
+begin
+  // true if aName is called again by what it calls: aChain is then how
+  result := FindRawUtf8(aChain, aName) >= 0;
+  AddRawUtf8(aChain, aName);
+  if result or
+     not fGraphs.LoadGraph(aName, json) then
+    exit;
+  def := TGraphDef.Create;
+  try
+    try
+      def.FromJson(json);
+    except
+      exit;
+    end;
+    for i := 0 to high(def.Nodes) do
+      if def.Nodes[i].Kind = fInfo.Id then
+      begin
+        called := TrimU(_Safe(def.Nodes[i].Params)^.U['graph']);
+        // a name which is computed is only known when it runs
+        if (called <> '') and
+           (PosEx('{{', called) = 0) and
+           Loop(called, aChain) then
+        begin
+          result := true;
+          exit;
+        end;
+      end;
+  finally
+    def.Free;
+  end;
+  SetLength(aChain, length(aChain) - 1);
+end;
+
 function TSubGraphNode.DeepStamp(const aName: RawUtf8;
   aDepth: integer): RawUtf8;
 var
   json: RawUtf8;
   def: TGraphDef;
+  doc: variant;
+  nodes: PDocVariantData;
   i: PtrInt;
 begin
   result := '';
   if (aDepth > SUBGRAPH_MAX_DEPTH) or
+     (FindRawUtf8(fStamping, aName) >= 0) or
      not fGraphs.LoadGraph(aName, json) then
     exit;
-  result := json;
+  // each graph once, and not where its nodes are drawn
+  AddRawUtf8(fStamping, aName);
+  doc := _Json(json, JSON_FAST_FLOAT);
+  nodes := _Safe(_Safe(doc)^.Value['nodes']);
+  for i := 0 to nodes^.Count - 1 do
+    _Safe(nodes^.Values[i])^.Delete('layout');
+  result := VariantSaveJson(doc);
   def := TGraphDef.Create;
   try
     try
@@ -119,7 +170,14 @@ end;
 
 function TSubGraphNode.Stamp(const aParams: variant): RawUtf8;
 begin
-  result := DeepStamp(TrimU(_Safe(aParams)^.U['graph']), 1);
+  fStampLock.Lock;
+  try
+    fStamping := nil;
+    result := DeepStamp(TrimU(_Safe(aParams)^.U['graph']), 1);
+    fStamping := nil;
+  finally
+    fStampLock.UnLock;
+  end;
   result := CardinalToHexLower(crc32c(0, pointer(result), length(result)));
 end;
 
@@ -202,7 +260,7 @@ procedure TSubGraphNode.Execute(aRun: TNodeRun);
 var
   name, base: RawUtf8;
   def: TGraphDef;
-  errors: TRawUtf8DynArray;
+  errors, chain: TRawUtf8DynArray;
   input: variant;
   items: PDocVariantData;
   i, depth: PtrInt;
@@ -219,6 +277,10 @@ begin
   if depth > SUBGRAPH_MAX_DEPTH * 2 + 2 then
     EGraph.RaiseUtf8('[%] is called from too many graphs: does it call ' +
       'itself?', [name]);
+  chain := nil;
+  if Loop(name, chain) then
+    EGraph.RaiseUtf8('[%] calls itself: %', [name,
+      RawUtf8ArrayToCsv(chain, ' > ')]);
   def := TGraphDef.Create;
   try
     def.FromJson(Definition(name));

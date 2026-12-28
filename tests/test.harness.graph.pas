@@ -126,6 +126,7 @@ type
     procedure Vault;
     procedure Trimming;
     procedure Review;
+    procedure Hardening;
   end;
 
 implementation
@@ -874,7 +875,7 @@ begin
       fDb.Graphs.SaveGraph('loop', g.ToJson);
       r := Run(g, 'graph/loop/1', '');
       Check(Find(r, 'one').State = gnFailed);
-      Check(PosEx('too many graphs', Find(r, 'one').Error) > 0);
+      Check(PosEx('calls itself', Find(r, 'one').Error) > 0, Find(r, 'one').Error);
       // an unknown graph
       g.Nodes[1].Params := _JsonFast('{"graph":"nothing"}');
       r := Run(g, 'graph/parent/2', '');
@@ -2606,6 +2607,134 @@ begin
   finally
     fEcho.FailText := '';
     kid.Free;
+    g.Free;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Hardening;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  env: ISecretStore;
+  value: SpiUtf8;
+  impl: TGraphService;
+  svc: IGraphService;
+  input, seen: variant;
+  n, i: integer;
+  t: Int64;
+  id, other: Int64;
+begin
+  // a graph does not read any variable of the environment
+  env := TEnvSecrets.Create;
+  Check(not env.Get('PATH', value), 'only what was meant as a secret');
+  Check(value = '');
+  env := TEnvSecrets.Create('');
+  Check(env.Get('PATH', value), 'unless its host says so');
+  env := nil;
+  Open;
+  g := TGraphDef.Create;
+  try
+    // a server which sends back what it received does not put a secret
+    // into the journal
+    fRunner.Secrets := TFakeSecrets.Create;
+    fHttp.Body := '{"youSent":"Bearer s3cr3t","again":"s3cr3t"}';
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('h', 'http.request',
+      '{"url":"http://example.test/echo","auth":"bearer","secret":"TOKEN_X"}');
+    g.AddLink('t', 'out', 'h', 'in');
+    r := Run(g, 'mask', '');
+    Check(Find(r, 'h').State = gnCompleted, Find(r, 'h').Error);
+    Check(PosEx('s3cr3t', VariantSaveJson(Find(r, 'h').Output)) = 0, 'masked');
+    Check(PosEx('youSent', VariantSaveJson(Find(r, 'h').Output)) > 0);
+    // "run" is what the run received, not a node
+    g.Nodes[1].Id := 'run';
+    g.Links[0].Target := 'run';
+    Check(ValidateGraph(g, fRegistry) <> nil, 'a node named run');
+    // a wait lasts what it says
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('w', 'wait', '{"seconds":"0.6"}');
+    g.AddLink('t', 'out', 'w', 'in');
+    t := GetTickCount64;
+    r := Run(g, 'wait', '');
+    t := GetTickCount64 - t;
+    Check(Find(r, 'w').State = gnCompleted);
+    Check((t >= 580) and (t < 800), FormatUtf8('% ms for 600', [t]));
+    // a graph which calls itself runs nothing
+    fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"once"}');
+    g.AddNode('again', 'graph.run', '{"graph":"ping"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    g.AddLink('e', 'out', 'again', 'in');
+    g.Nodes[2].Params := _JsonFast('{"graph":"pong"}');
+    fDb.Graphs.SaveGraph('ping', g.ToJson);
+    g.Nodes[2].Params := _JsonFast('{"graph":"ping"}');
+    fDb.Graphs.SaveGraph('pong', g.ToJson);
+    n := fEcho.Count;
+    r := Run(g, 'recursive', '');
+    Check(Find(r, 'again').State = gnFailed);
+    Check(PosEx('ping > pong > ping', Find(r, 'again').Error) > 0,
+      Find(r, 'again').Error);
+    CheckEqual(fEcho.Count, n + 1, 'only the node before the call');
+    // moving a node of a called graph runs nothing again
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('start', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"leaf"}');
+    g.AddLink('start', 'out', 'e', 'in');
+    fDb.Graphs.SaveGraph('leaf', g.ToJson);
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('sub', 'graph.run', '{"graph":"leaf","input":"{}"}');
+    g.AddLink('t', 'out', 'sub', 'in');
+    r := Run(g, 'moved', '');
+    Check(Find(r, 'sub').State = gnCompleted, Find(r, 'sub').Error);
+    n := fEcho.Count;
+    fDb.Graphs.SaveGraph('leaf', '{"nodes":[{"id":"start","kind":' +
+      '"trigger.manual","layout":{"x":500,"y":90}},{"id":"e","kind":' +
+      '"test.echo","params":{"text":"leaf"},"layout":{"x":10,"y":20}}],' +
+      '"links":[{"from":"start","fromPort":"out","to":"e","toPort":"in"}]}');
+    r := Run(g, 'moved', '');
+    Check(Find(r, 'sub').Resumed, 'a layout is not what a graph does');
+    CheckEqual(fEcho.Count, n);
+    // a question which waits does not keep the others waiting
+    impl := TGraphService.Create(fDb, fRegistry);
+    svc := impl;
+    try
+      impl.MaxRuns := 1;
+      g.Nodes := nil;
+      g.Links := nil;
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('ask', 'approval', '{"message":"ok?"}');
+      g.AddLink('t', 'out', 'ask', 'in');
+      svc.Save('asking', g.ToVariant);
+      g.Nodes[1].Kind := 'test.echo';
+      g.Nodes[1].Params := _JsonFast('{"text":"x"}');
+      svc.Save('quick', g.ToVariant);
+      id := svc.Start('asking', input, 0);
+      for i := 1 to 100 do
+      begin
+        seen := svc.Run(id);
+        if _Safe(_Safe(seen)^.Value['approvals'])^.Count = 1 then
+          break;
+        SleepHiRes(20);
+      end;
+      other := svc.Start('quick', input, 0);
+      Check(impl.WaitFor(other, 3000), 'not kept waiting by a question');
+      CheckEqual(_Safe(svc.Run(other))^.U['state'], 'completed');
+      svc.Decide(id, 'ask', true, '');
+      Check(impl.WaitFor(id, 10000));
+      CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed');
+    finally
+      svc := nil;
+    end;
+  finally
     g.Free;
     Close;
   end;

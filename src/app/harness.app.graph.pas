@@ -118,10 +118,19 @@ function CurrentGraphNode(out aOwner: TObject; out aNodeId: RawUtf8): boolean;
 function GraphSucceeded(const aResults: TGraphNodeResultDynArray;
   aPartial: boolean = false): boolean;
 
+const
+  /// what starts the name of an environment variable a graph may read
+  ENV_SECRET_PREFIX = 'HARNESS_SECRET_';
+
 type
-  /// the secrets are the environment variables of the process
+  /// the secrets are some environment variables of the process
   TEnvSecrets = class(TInterfacedObject, ISecretStore)
+  protected
+    fPrefix: RawUtf8;
   public
+    /// the secret [name] is the variable aPrefix + name: a graph can then
+    // not read the other variables of the process
+    constructor Create(const aPrefix: RawUtf8 = ENV_SECRET_PREFIX); reintroduce;
     function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
   end;
 
@@ -156,9 +165,20 @@ begin
     'elapsedMs', aNode.ElapsedMs]);
 end;
 
+constructor TEnvSecrets.Create(const aPrefix: RawUtf8);
+begin
+  inherited Create;
+  fPrefix := aPrefix;
+end;
+
 function TEnvSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
 begin
-  StringToUtf8(GetEnvironmentVariable(Utf8ToString(aName)), RawUtf8(aValue));
+  aValue := '';
+  result := false;
+  if aName = '' then
+    exit;
+  StringToUtf8(GetEnvironmentVariable(Utf8ToString(fPrefix + aName)),
+    RawUtf8(aValue));
   result := aValue <> '';
 end;
 
@@ -339,13 +359,14 @@ begin
     wait := DelayMs;
     for i := 3 to aContext.Attempt do
       wait := Round(wait * Backoff);
-    while wait > 0 do
+    // up to a time, not a count of naps which each last more than asked
+    wait := GetTickCount64 + wait;
+    while GetTickCount64 < wait do
     begin
       if (aContext.Cancel <> nil) and
          aContext.Cancel.Cancelled then
         EGraph.RaiseU('cancelled');
-      SleepHiRes(20);
-      dec(wait, 20);
+      SleepHiRes(10);
     end;
   end;
   run := TNodeRun.Create;

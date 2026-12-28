@@ -140,12 +140,17 @@ link, `pin` for a value which replaces its execution - with `pinRoute`, the outp
 when its kind has several - `cache` set to `never`, or `cacheSeconds`. A disabled node with
 several outputs, or a disabled trigger, follows none. A failure which continues stays a failure
 in the journal: the next execution of the run tries the node again.
+A graph which calls itself, directly or not, is refused before any of its nodes runs. A run
+which waits for an approval leaves its place to another run.
+
 A graph may have `settings` too: `onFailure` names the graph started when one of its runs fails,
 and `maxUsd` is the budget of a run.
 
 A secret is never written in a graph: a node has the name of a secret, which is asked to an
-`ISecretStore` when it runs - the environment variables by default. Its value is not in the
-parameters, the journal, the events nor the errors.
+`ISecretStore` when it runs - by default the environment variables whose name starts with
+`HARNESS_SECRET_`: the secret `GMAIL` is the variable `HARNESS_SECRET_GMAIL`, and a graph can not
+read the other variables of the process. Its value is not in the parameters, the journal, the
+events nor the errors, and it is replaced by `***` in what a server answers.
 
 With its `oauth2` authentication, `http.request` asks a token to `tokenUrl` from a refresh token,
 or from the client alone, keeps it in memory until it expires, and asks another one if the

@@ -123,7 +123,7 @@ type
     fRegistry: TNodeRegistry;
     fRunner: TAgentRunner;
     fStage: TAgentStage;
-    fSecrets: ISecretStore;
+    fSecrets, fOwn: ISecretStore;
     fImpl: TGraphService;
     fService: IGraphService;
     fTriggers: TGraphTriggers;
@@ -210,20 +210,25 @@ var
   vault: TStoredSecrets;
 begin
   inherited Create;
+  // what the graphs may read, and what this process reads for itself
   fSecrets := aSecrets;
+  fOwn := aSecrets;
   if fSecrets = nil then
+  begin
     fSecrets := TEnvSecrets.Create;
+    fOwn := TEnvSecrets.Create('');
+  end;
   // what may fail is checked before anything is started
   password := '';
   if aConfig.Port <> 0 then
     if (aConfig.User = '') or
        (aConfig.PasswordEnv = '') or
-       not fSecrets.Get(aConfig.PasswordEnv, password) then
+       not fOwn.Get(aConfig.PasswordEnv, password) then
       EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
         'which names an environment variable', [self]);
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
-     not fSecrets.Get(aConfig.SecretsKeyEnv, master) then
+     not fOwn.Get(aConfig.SecretsKeyEnv, master) then
     EGraphDaemon.RaiseUtf8('%: SecretsKeyEnv does not name an environment ' +
       'variable which is set', [self]);
   http := THttpPort.Create;
@@ -259,7 +264,7 @@ begin
     if not ForceDirectories(files) then
       EGraphDaemon.RaiseUtf8('%: the folder % can not be made', [self, files]);
   end;
-  RegisterPortNodes(fRegistry, SmtpFromEnvironment(fSecrets), files);
+  RegisterPortNodes(fRegistry, SmtpFromEnvironment(fOwn), files);
   fRegistry.Register(TSubGraphNode.Create(fDatabase.Graphs, fDatabase.Flows,
     fRegistry));
   fImpl := TGraphService.Create(fDatabase, fRegistry);
