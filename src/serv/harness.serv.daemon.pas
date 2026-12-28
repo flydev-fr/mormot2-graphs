@@ -37,6 +37,7 @@ uses
   harness.app.graph,
   harness.app.nodes,
   harness.app.subgraph,
+  harness.app.secrets,
   harness.infra.http,
   harness.infra.mail,
   harness.infra.store.orm,
@@ -53,7 +54,7 @@ type
   TGraphDaemonConfig = class(TSynPersistent)
   protected
     fDatabase, fFiles, fListen, fUser, fPasswordEnv: RawUtf8;
-    fWebhookListen, fReach: RawUtf8;
+    fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
     fMaxUsd: double;
     fAllowed: TRawUtf8DynArray;
@@ -82,6 +83,11 @@ type
     /// name of the environment variable which has its password
     property PasswordEnv: RawUtf8
       read fPasswordEnv write fPasswordEnv;
+    /// name of the environment variable which has the key of the stored
+    // secrets, of at least 16 characters - none by default: the secrets
+    // are then only the environment variables
+    property SecretsKeyEnv: RawUtf8
+      read fSecretsKeyEnv write fSecretsKeyEnv;
     /// the address of the webhooks: as Listen
     property WebhookListen: RawUtf8
       read fWebhookListen write fWebhookListen;
@@ -200,7 +206,8 @@ var
   http: THttpPort;
   port: IHttpPort;
   files: TFileName;
-  password: SpiUtf8;
+  password, master: SpiUtf8;
+  vault: TStoredSecrets;
 begin
   inherited Create;
   fSecrets := aSecrets;
@@ -214,6 +221,11 @@ begin
        not fSecrets.Get(aConfig.PasswordEnv, password) then
       EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
         'which names an environment variable', [self]);
+  master := '';
+  if (aConfig.SecretsKeyEnv <> '') and
+     not fSecrets.Get(aConfig.SecretsKeyEnv, master) then
+    EGraphDaemon.RaiseUtf8('%: SecretsKeyEnv does not name an environment ' +
+      'variable which is set', [self]);
   http := THttpPort.Create;
   port := http;
   if aConfig.Reach = 'all' then
@@ -252,7 +264,14 @@ begin
     fRegistry));
   fImpl := TGraphService.Create(fDatabase, fRegistry);
   fService := fImpl;
-  fImpl.Secrets := fSecrets;
+  if master <> '' then
+  begin
+    vault := TStoredSecrets.Create(fDatabase.Graphs, master, fSecrets);
+    fSecrets := vault;
+    fImpl.UseVault(vault);
+  end
+  else
+    fImpl.Secrets := fSecrets;
   fImpl.MaxRuns := aConfig.MaxRuns;
   fImpl.MaxUsd := aConfig.MaxUsd;
   if fRunner <> nil then

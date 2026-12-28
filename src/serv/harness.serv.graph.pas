@@ -35,6 +35,7 @@ uses
   harness.app.flow,
   harness.app.session,
   harness.app.graph,
+  harness.app.secrets,
   harness.infra.store.orm;
 
 type
@@ -84,6 +85,11 @@ type
     function Run(aRun: Int64): variant;
     /// the last runs of a graph, or of all graphs if aName is ''
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    /// the names of the stored secrets - their values are never given
+    function SecretNames: TRawUtf8DynArray;
+    /// store or replace a secret - raise EGraph if this process stores none
+    procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
   /// TGraphService.OnWake callback
@@ -100,6 +106,7 @@ type
     fMaxUsd: double;
     fMaxRuns, fExecuting: integer;
     fClosing: boolean;
+    fVault: TStoredSecrets;
     fOnWake: TOnGraphWake;
     function FindJob(aRun: Int64): TObject;
     procedure Trim;
@@ -139,10 +146,17 @@ type
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    function SecretNames: TRawUtf8DynArray;
+    procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    function RemoveSecret(const aName: RawUtf8): boolean;
     /// no new node of a run starts once it has cost this amount - 0 for none
     // - the previous executions of the same run are included
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
+    /// let secrets be stored, and found by the nodes
+    // - aVault is not owned as an object: it lives as the ISecretStore of
+    // the nodes
+    procedure UseVault(aVault: TStoredSecrets);
     /// where the nodes find their secrets - the environment by default
     property Secrets: ISecretStore
       read GetSecrets write SetSecrets;
@@ -218,6 +232,8 @@ type
     Nodes: variant;
     Saving: TOSLock;
     Finished: boolean;
+    /// its thread has nothing left to do: it asks no lock any more
+    Ended: boolean;
     /// its final state was queued
     Closed: boolean;
     /// how many callers use it out of the lock of the service
@@ -609,6 +625,7 @@ begin
   // the run can be started again as soon as its last event is read
   Finished := true;
   PushState(ToText(state), error, {final=}true);
+  Ended := true;
 end;
 
 
@@ -632,14 +649,17 @@ destructor TGraphService.Destroy;
 var
   i: PtrInt;
 begin
-  fOnWake := nil;
+  fLock.Lock;
   fClosing := true;
+  fLock.UnLock;
   for i := 0 to high(fJobs) do
     TGraphJob(fJobs[i]).Cancel.Cancel;
   // no run is freed while another one is still executed
   for i := 0 to high(fJobs) do
     if TGraphJob(fJobs[i]).Thread <> nil then
       TGraphJob(fJobs[i]).Thread.WaitFor;
+  // only now: the threads read it
+  fOnWake := nil;
   for i := 0 to high(fJobs) do
     fJobs[i].Free;
   fJobs := nil;
@@ -658,6 +678,33 @@ begin
   fRunner.Concurrency := aValue;
 end;
 
+procedure TGraphService.UseVault(aVault: TStoredSecrets);
+begin
+  fRunner.Secrets := aVault;
+  fVault := aVault;
+end;
+
+function TGraphService.SecretNames: TRawUtf8DynArray;
+begin
+  result := nil;
+  if fVault <> nil then
+    result := fVault.Names;
+end;
+
+procedure TGraphService.SetSecret(const aName: RawUtf8;
+  const aValue: SpiUtf8);
+begin
+  if fVault = nil then
+    EGraph.RaiseU('No secret can be stored: this process has no key for them');
+  fVault.Put(aName, aValue);
+end;
+
+function TGraphService.RemoveSecret(const aName: RawUtf8): boolean;
+begin
+  result := (fVault <> nil) and
+            fVault.Remove(aName);
+end;
+
 function TGraphService.GetSecrets: ISecretStore;
 begin
   result := fRunner.Secrets;
@@ -665,6 +712,7 @@ end;
 
 procedure TGraphService.SetSecrets(const aValue: ISecretStore);
 begin
+  fVault := nil;
   fRunner.Secrets := aValue;
 end;
 
@@ -705,7 +753,8 @@ begin
   // the oldest ones are first
   n := 0;
   for i := 0 to high(fJobs) do
-    if TGraphJob(fJobs[i]).Finished and
+    // never a run whose thread may still ask for the lock held here
+    if TGraphJob(fJobs[i]).Ended and
        (TGraphJob(fJobs[i]).Pins = 0) and
        (finished > KEPT_JOBS) then
     begin
@@ -920,6 +969,8 @@ begin
     job.Target := aNode;
     fLock.Lock;
     try
+      if fClosing then
+        EGraph.RaiseUtf8('% is closing', [self]);
       if aRun <> 0 then
       begin
         previous := TGraphJob(FindJob(aRun));

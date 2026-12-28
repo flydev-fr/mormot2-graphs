@@ -275,6 +275,22 @@ type
   end;
   TOrmGraphObjArray = array of TOrmGraph;
 
+  /// a secret of the graphs, as stored
+  TOrmSecret = class(TOrm)
+  protected
+    fName: RawUtf8;
+    fValue: RawUtf8;
+    fUpdatedAt: TUnixMSTime;
+  published
+    property Name: RawUtf8 index 100
+      read fName write fName stored AS_UNIQUE;
+    /// encrypted, then as Base64
+    property Value: RawUtf8
+      read fValue write fValue;
+    property UpdatedAt: TUnixMSTime
+      read fUpdatedAt write fUpdatedAt;
+  end;
+
   /// one execution of a graph
   TOrmGraphRun = class(TOrm)
   protected
@@ -338,6 +354,11 @@ type
     /// forget the runs of a graph but its aKeep last ones, with their journal
     // - a run in execution is kept - returns how many were forgotten
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
+    /// what TStoredSecrets keeps: values are already encrypted
+    procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
+    function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
+    function DeleteSecret(const aName: RawUtf8): boolean;
+    function SecretNames: TRawUtf8DynArray;
     /// add a new run, or update an existing one
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;

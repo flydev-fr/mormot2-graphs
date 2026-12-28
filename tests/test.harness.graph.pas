@@ -32,6 +32,7 @@ uses
   harness.app.graph,
   harness.app.nodes,
   harness.app.subgraph,
+  harness.app.secrets,
   harness.infra.mail,
   harness.serv.triggers,
   harness.serv.remote,
@@ -62,6 +63,11 @@ type
     Calls: array of THttpCall;
     Status: integer;
     Body: RawUtf8;
+    /// what an URL with /token answers, and how many 401 come first
+    TokenStatus: integer;
+    TokenBody: RawUtf8;
+    Refuse: integer;
+    Safe: TLightLock;
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
   end;
 
@@ -84,7 +90,10 @@ type
     fEcho: TEchoNode;
     fHttp: TFakeHttp;
     fWoken: integer;
+    fSlowRun: Int64;
+    fSlowService: IGraphService;
     procedure Wake(aRun: Int64);
+    procedure SlowWake(aRun: Int64);
     function OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
     procedure Open;
     procedure Close;
@@ -112,6 +121,8 @@ type
     procedure Humans;
     procedure Remote;
     procedure Daemon;
+    procedure Vault;
+    procedure Trimming;
   end;
 
 implementation
@@ -182,12 +193,27 @@ procedure TFakeHttp.Call(const aCall: THttpCall; out aReply: THttpReply);
 var
   n: PtrInt;
 begin
-  n := length(Calls);
-  SetLength(Calls, n + 1);
-  Calls[n] := aCall;
-  aReply.Status := Status;
-  aReply.Body := Body;
-  aReply.Headers := 'Content-Type: application/json';
+  Safe.Lock;
+  try
+    n := length(Calls);
+    SetLength(Calls, n + 1);
+    Calls[n] := aCall;
+    aReply.Status := Status;
+    aReply.Body := Body;
+    aReply.Headers := 'Content-Type: application/json';
+    if PosEx('/token', aCall.Url) > 0 then
+    begin
+      aReply.Status := TokenStatus;
+      aReply.Body := TokenBody;
+    end
+    else if Refuse > 0 then
+    begin
+      dec(Refuse);
+      aReply.Status := 401;
+    end;
+  finally
+    Safe.UnLock;
+  end;
 end;
 
 
@@ -2039,6 +2065,256 @@ begin
     d.Free;
     g.Free;
     config.Free;
+  end;
+end;
+
+procedure TTestGraph.Vault;
+var
+  env: ISecretStore;
+  vault, other: TStoredSecrets;
+  keep, keepOther: ISecretStore;
+  impl: TGraphService;
+  svc: IGraphService;
+  http: TFakeHttp;
+  port: IHttpPort;
+  g: TGraphDef;
+  value: SpiUtf8;
+  one, two: RawByteString;
+  run, input: variant;
+  id: Int64;
+begin
+  env := TFakeSecrets.Create;
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{}';
+  RegisterBaseNodes(fRegistry, port, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    Check(IsSecretName('GMAIL_TOKEN-2.a'));
+    Check(not IsSecretName(''));
+    Check(not IsSecretName('a b'));
+    Check(not IsSecretName(SECRETS_SALT));
+    // a short key is refused
+    try
+      TStoredSecrets.Create(fDb.Graphs, 'short', env).Free;
+      Check(false, 'short key');
+    except
+      on EGraph do
+        ;
+    end;
+    // without a vault nothing is stored
+    CheckEqual(length(svc.SecretNames), 0);
+    try
+      svc.SetSecret('API', 'v');
+      Check(false, 'no vault');
+    except
+      on EGraph do
+        ;
+    end;
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', env);
+    keep := vault;
+    impl.UseVault(vault);
+    Check(vault.Writable);
+    // stored, listed by name, read by the nodes only
+    svc.SetSecret('API', 'k-12345');
+    svc.SetSecret('OTHER', 'k-12345');
+    CheckEqual(RawUtf8ArrayToCsv(svc.SecretNames), 'API,OTHER');
+    Check(vault.Get('API', value));
+    CheckEqual(value, 'k-12345');
+    // what is not stored is asked to the environment
+    Check(vault.Get('TOKEN_X', value));
+    CheckEqual(value, 's3cr3t');
+    Check(not vault.Get('NOTHING', value));
+    // the database has no value, and the same value is not stored twice alike
+    Check(fDb.Graphs.LoadSecret('API', one));
+    Check(fDb.Graphs.LoadSecret('OTHER', two));
+    Check(PosEx('k-12345', one) = 0);
+    Check(one <> two);
+    Check(length(one) > length('k-12345'));
+    // a stored value does not work under another name
+    fDb.Graphs.SaveSecret('OTHER', one);
+    Check(not vault.Get('OTHER', value));
+    CheckEqual(value, '');
+    // nor with another key
+    other := TStoredSecrets.Create(fDb.Graphs, 'another master key, as long', nil);
+    keepOther := other;
+    Check(not other.Get('API', value));
+    CheckEqual(value, '');
+    keepOther := nil;
+    // refused names and values
+    try
+      svc.SetSecret('a b', 'v');
+      Check(false, 'name');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      svc.SetSecret('VOID', '');
+      Check(false, 'void');
+    except
+      on EGraph do
+        ;
+    end;
+    // replaced, then used by a node
+    svc.SetSecret('API', 'k-67890');
+    Check(vault.Get('API', value));
+    CheckEqual(value, 'k-67890');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('call', 'http.request',
+      '{"url":"https://api.example.org/x","auth":"bearer","secret":"API"}');
+    g.AddLink('t', 'out', 'call', 'in');
+    svc.Save('call', g.ToVariant);
+    id := svc.Start('call', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed', VariantSaveJson(run));
+    CheckEqual(length(http.Calls), 1);
+    if length(http.Calls) = 1 then
+      Check(PosEx('Authorization: Bearer k-67890', http.Calls[0].Headers) > 0,
+        'the node has the value');
+    Check(PosEx('k-67890', VariantSaveJson(run)) = 0);
+    Check(PosEx('k-67890', VariantSaveJson(svc.Events(id, 0))) = 0);
+    // a token is asked once from the refresh token, then used again
+    svc.SetSecret('G_SECRET', 'client-s3cret');
+    svc.SetSecret('G_REFRESH', 'refresh-t0ken');
+    http.TokenStatus := 200;
+    http.TokenBody := '{"access_token":"at-1","expires_in":3600}';
+    g.Nodes[1].Params := _JsonFast('{"url":"https://api.example.org/mail",' +
+      '"auth":"oauth2","tokenUrl":"https://auth.example.org/token",' +
+      '"clientId":"me.apps","clientSecret":"G_SECRET",' +
+      '"refreshToken":"G_REFRESH","scope":"mail.send"}');
+    svc.Save('oauth', g.ToVariant);
+    id := svc.Start('oauth', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed', VariantSaveJson(run));
+    CheckEqual(length(http.Calls), 3);
+    if length(http.Calls) = 3 then
+    begin
+      CheckEqual(http.Calls[1].Url, 'https://auth.example.org/token');
+      CheckEqual(http.Calls[1].Body, 'grant_type=refresh_token&refresh_token=' +
+        'refresh-t0ken&client_id=me.apps&client_secret=client-s3cret&' +
+        'scope=mail.send');
+      Check(PosEx('Authorization: Bearer at-1', http.Calls[2].Headers) > 0);
+    end;
+    Check(PosEx('at-1', VariantSaveJson(run)) = 0);
+    Check(PosEx('refresh-t0ken', VariantSaveJson(run)) = 0);
+    id := svc.Start('oauth', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(length(http.Calls), 4, 'the token is kept');
+    // a token refused before its time is asked again, once
+    http.TokenBody := '{"access_token":"at-2","expires_in":3600}';
+    http.Refuse := 1;
+    id := svc.Start('oauth', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed');
+    CheckEqual(length(http.Calls), 7);
+    if length(http.Calls) = 7 then
+      Check(PosEx('Authorization: Bearer at-2', http.Calls[6].Headers) > 0);
+    // what the server of the tokens refuses is said, without the secrets
+    http.TokenStatus := 400;
+    http.TokenBody := '{"error":"invalid_grant","error_description":"expired",' +
+      '"echo":"refresh-t0ken"}';
+    http.Refuse := 1;
+    id := svc.Start('oauth', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'failed');
+    Check(PosEx('returned 400 invalid_grant: expired', VariantSaveJson(run)) > 0,
+      VariantSaveJson(run));
+    Check(PosEx('refresh-t0ken', VariantSaveJson(run)) = 0);
+    svc.RemoveSecret('G_SECRET');
+    svc.RemoveSecret('G_REFRESH');
+    // removed
+    Check(svc.RemoveSecret('API'));
+    Check(not svc.RemoveSecret('API'));
+    Check(not svc.RemoveSecret(SECRETS_SALT));
+    Check(not vault.Get('API', value));
+    CheckEqual(RawUtf8ArrayToCsv(svc.SecretNames), 'OTHER');
+  finally
+    g.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.SlowWake(aRun: Int64);
+begin
+  // a listener which is slow for one run, and asks the service as they do
+  if aRun = fSlowRun then
+    SleepHiRes(300);
+  if fSlowService <> nil then
+    fSlowService.Events(aRun, 0);
+end;
+
+procedure TTestGraph.Trimming;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  input: variant;
+  long, id: Int64;
+  i: integer;
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    svc.Save('short', g.ToVariant);
+    g.AddNode('e', 'test.echo', '{"text":"x"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    svc.Save('long', g.ToVariant);
+    g.Nodes[1].Params := _JsonFast('{"text":"boom"}');
+    g.Settings := _JsonFast('{"onFailure":"short"}');
+    svc.Save('bad', g.ToVariant);
+    // the oldest run ends while its listener is slow, and others are started
+    fSlowService := svc;
+    impl.OnWake := SlowWake;
+    fEcho.DelayMs := 200;
+    long := svc.Start('long', input, 0);
+    fSlowRun := long;
+    fEcho.DelayMs := 0;
+    for i := 1 to 21 do
+    begin
+      id := svc.Start('short', input, 0);
+      Check(impl.WaitFor(id, 10000));
+    end;
+    Check(impl.WaitFor(long, 10000));
+    for i := 1 to 3 do
+    begin
+      id := svc.Start('short', input, 0);
+      Check(impl.WaitFor(id, 10000));
+    end;
+    CheckEqual(_Safe(svc.Run(long))^.U['state'], 'completed');
+    // a failed run which starts another one, with many finished runs
+    fSlowRun := 0;
+    fEcho.FailText := 'boom';
+    for i := 1 to 3 do
+    begin
+      id := svc.Start('bad', input, 0);
+      Check(impl.WaitFor(id, 10000));
+      CheckEqual(_Safe(svc.Run(id))^.U['state'], 'failed');
+    end;
+    fEcho.FailText := '';
+    id := svc.Start('short', input, 0);
+    Check(impl.WaitFor(id, 10000));
+  finally
+    impl.OnWake := nil;
+    fSlowService := nil;
+    g.Free;
+    svc := nil;
+    Close;
   end;
 end;
 

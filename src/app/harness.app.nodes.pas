@@ -49,9 +49,18 @@ type
   /// http.request
   // - its output is {"status":200,"body":...,"headers":"..."}, where body is
   // the parsed JSON, or the text if it is not JSON
+  // - with the oauth2 authentication, a token is asked to tokenUrl from a
+  // refresh token, or from the client alone, and kept until it expires
   THttpRequestNode = class(TNodeKind)
   protected
     fHttp: IHttpPort;
+    fTokenLock: TLightLock;
+    fTokens: array of record
+      Key: RawUtf8;
+      Token: SpiUtf8;
+      Expires: Int64;
+    end;
+    function Token(aRun: TNodeRun; aFresh: boolean): SpiUtf8;
   public
     constructor Create(const aHttp: IHttpPort); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
@@ -622,10 +631,119 @@ begin
   AddField('body', 'Body', nfJson);
   AddField('failOnError', 'Fail on error status', nfBoolean, 'true');
   AddField('auth', 'Authentication', nfChoice, 'none',
-    'none,bearer,basic,header');
+    'none,bearer,basic,header,oauth2');
   AddField('secret', 'Secret name', nfSecret);
   AddField('authHeader', 'Header of the secret', nfText, 'X-Api-Key');
+  AddField('tokenUrl', 'OAuth2: address of the tokens');
+  AddField('clientId', 'OAuth2: client identifier');
+  AddField('clientSecret', 'OAuth2: secret of the client', nfSecret);
+  AddField('refreshToken', 'OAuth2: refresh token', nfSecret);
+  AddField('scope', 'OAuth2: scope');
   Required(['url']);
+end;
+
+procedure AddHeader(var aHeaders: RawUtf8; const aLine: RawUtf8);
+begin
+  if aHeaders <> '' then
+    aHeaders := aHeaders + #13#10;
+  aHeaders := aHeaders + aLine;
+end;
+
+function THttpRequestNode.Token(aRun: TNodeRun; aFresh: boolean): SpiUtf8;
+var
+  url, id, key, form, said: RawUtf8;
+  secret, refresh: SpiUtf8;
+  call: THttpCall;
+  reply: THttpReply;
+  doc: PDocVariantData;
+  answer: variant;
+  now, life: Int64;
+  i, found: PtrInt;
+begin
+  url := TrimU(aRun.Param('tokenUrl'));
+  id := TrimU(aRun.Param('clientId'));
+  if not IdemPChar(pointer(url), 'HTTPS://') and
+     not IdemPChar(pointer(url), 'HTTP://') then
+    EGraph.RaiseU('The oauth2 authentication needs the address of the tokens');
+  if id = '' then
+    EGraph.RaiseU('The oauth2 authentication needs a client identifier');
+  secret := aRun.Secret('clientSecret');
+  refresh := aRun.Secret('refreshToken');
+  // the secrets are part of the key by their names only
+  key := FormatUtf8('%|%|%|%|%', [url, id, aRun.Param('clientSecret'),
+    aRun.Param('refreshToken'), aRun.Param('scope')]);
+  now := GetTickCount64;
+  found := -1;
+  fTokenLock.Lock;
+  try
+    for i := 0 to high(fTokens) do
+      if fTokens[i].Key = key then
+        found := i;
+    if (found >= 0) and
+       not aFresh and
+       (fTokens[found].Expires > now) then
+    begin
+      result := fTokens[found].Token;
+      exit;
+    end;
+  finally
+    fTokenLock.UnLock;
+  end;
+  if refresh <> '' then
+    form := 'grant_type=refresh_token&refresh_token=' + UrlEncode(refresh)
+  else
+    form := 'grant_type=client_credentials';
+  form := form + '&client_id=' + UrlEncode(id);
+  if secret <> '' then
+    form := form + '&client_secret=' + UrlEncode(secret);
+  if TrimU(aRun.Param('scope')) <> '' then
+    form := form + '&scope=' + UrlEncode(TrimU(aRun.Param('scope')));
+  call.Method := 'POST';
+  call.Url := url;
+  call.Headers := 'Content-Type: application/x-www-form-urlencoded'#13#10 +
+    'Accept: application/json';
+  call.Body := form;
+  fHttp.Call(call, reply);
+  answer := _Json(reply.Body, JSON_FAST);
+  doc := _Safe(answer);
+  result := doc^.U['access_token'];
+  if (reply.Status <> 200) or
+     (result = '') then
+  begin
+    // only what the standard says an error has: never the whole answer
+    said := doc^.U['error'];
+    if doc^.U['error_description'] <> '' then
+      said := said + ': ' + doc^.U['error_description'];
+    Utf8TruncateToLength(said, 200);
+    EGraph.RaiseUtf8('The server of the tokens returned % %',
+      [reply.Status, said]);
+  end;
+  if (PosExChar(#13, result) > 0) or
+     (PosExChar(#10, result) > 0) then
+    EGraph.RaiseU('The token has a line feed');
+  life := doc^.I['expires_in'];
+  if life <= 0 then
+    life := 300;
+  // not used in its last minute
+  if life > 120 then
+    dec(life, 60);
+  fTokenLock.Lock;
+  try
+    found := -1;
+    for i := 0 to high(fTokens) do
+      if fTokens[i].Key = key then
+        found := i;
+    if found < 0 then
+    begin
+      found := length(fTokens);
+      SetLength(fTokens, found + 1);
+      fTokens[found].Key := key;
+    end;
+    fTokens[found].Token := result;
+    fTokens[found].Expires := now + life * 1000;
+  finally
+    fTokenLock.UnLock;
+  end;
 end;
 
 procedure THttpRequestNode.Execute(aRun: TNodeRun);
@@ -633,8 +751,9 @@ var
   call: THttpCall;
   reply: THttpReply;
   body: variant;
-  short, auth: RawUtf8;
+  short, auth, bare: RawUtf8;
   secret: SpiUtf8;
+  retried: boolean;
   i: PtrInt;
 begin
   call.Method := UpperCaseU(TrimU(aRun.Param('method')));
@@ -646,7 +765,11 @@ begin
   // the secret is only known here: not in the parameters, nor in the journal
   secret := aRun.Secret('secret');
   auth := aRun.Param('auth');
-  if (auth <> '') and
+  retried := false;
+  bare := call.Headers;
+  if auth = 'oauth2' then
+    AddHeader(call.Headers, 'Authorization: Bearer ' + Token(aRun, {fresh=}false))
+  else if (auth <> '') and
      (auth <> 'none') then
   begin
     if secret = '' then
@@ -668,6 +791,16 @@ begin
      not IdemPChar(pointer(call.Url), 'HTTPS://') then
     EGraph.RaiseUtf8('[%] is not an http or https URL', [call.Url]);
   fHttp.Call(call, reply);
+  if (auth = 'oauth2') and
+     (reply.Status = 401) and
+     not retried then
+  begin
+    // the token was revoked before its time: once more with a new one
+    retried := true;
+    call.Headers := bare;
+    AddHeader(call.Headers, 'Authorization: Bearer ' + Token(aRun, {fresh=}true));
+    fHttp.Call(call, reply);
+  end;
   if aRun.ParamBool('failOnError') and
      ((reply.Status < 200) or
       (reply.Status >= 400)) then

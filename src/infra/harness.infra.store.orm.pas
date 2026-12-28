@@ -14,6 +14,7 @@ uses
   mormot.core.text,
   mormot.core.json,
   mormot.core.variants,
+  mormot.core.buffers,
   mormot.crypt.core,
   mormot.orm.core,
   mormot.rest.sqlite3,
@@ -84,6 +85,10 @@ type
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
+    procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
+    function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
+    function DeleteSecret(const aName: RawUtf8): boolean;
+    function SecretNames: TRawUtf8DynArray;
   end;
 
   /// owns the SQLite3 database, and publishes its repositories
@@ -393,6 +398,61 @@ begin
             fOrm.Delete(TOrmGraph, id);
 end;
 
+procedure TGraphRepositoryOrm.SaveSecret(const aName: RawUtf8;
+  const aValue: RawByteString);
+var
+  rec: TOrmSecret;
+  ok: boolean;
+begin
+  rec := TOrmSecret.Create;
+  try
+    fOrm.Retrieve('Name=?', [], [aName], rec);
+    rec.Name := aName;
+    rec.Value := BinToBase64(aValue);
+    rec.UpdatedAt := UnixMSTimeUtc;
+    if rec.IDValue = 0 then
+      ok := fOrm.Add(rec, {senddata=}true) <> 0
+    else
+      ok := fOrm.Update(rec);
+    if not ok then
+      EHarnessStore.RaiseUtf8('%.SaveSecret failed for [%]', [self, aName]);
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.LoadSecret(const aName: RawUtf8;
+  out aValue: RawByteString): boolean;
+var
+  rec: TOrmSecret;
+begin
+  aValue := '';
+  rec := TOrmSecret.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec);
+    if result then
+      aValue := Base64ToBin(rec.Value);
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.DeleteSecret(const aName: RawUtf8): boolean;
+var
+  id: Int64;
+begin
+  id := GetInt64(pointer(fOrm.OneFieldValue(TOrmSecret, 'RowID', 'Name=?',
+    [], [aName])));
+  result := (id <> 0) and
+            fOrm.Delete(TOrmSecret, id);
+end;
+
+function TGraphRepositoryOrm.SecretNames: TRawUtf8DynArray;
+begin
+  result := nil;
+  fOrm.OneFieldValues(TOrmSecret, 'Name', '1=1 order by Name', result);
+end;
+
 function TGraphRepositoryOrm.GraphNames: TRawUtf8DynArray;
 begin
   result := nil;
@@ -511,7 +571,7 @@ begin
     fn := SQLITE_MEMORY_DATABASE_NAME;
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
-    TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun], fn);
+    TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then

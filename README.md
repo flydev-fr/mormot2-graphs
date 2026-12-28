@@ -126,7 +126,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | Kind | What it does |
 |---|---|
 | `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called |
-| `http.request` | calls a server, with a bearer, basic or header authentication from a secret |
+| `http.request` | calls a server, with a bearer, basic or header authentication from a secret, or OAuth2 |
 | `agent` | a model working on a prompt, with stored files |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
@@ -144,10 +144,22 @@ A secret is never written in a graph: a node has the name of a secret, which is 
 `ISecretStore` when it runs - the environment variables by default. Its value is not in the
 parameters, the journal, the events nor the errors.
 
+With its `oauth2` authentication, `http.request` asks a token to `tokenUrl` from a refresh token,
+or from the client alone, keeps it in memory until it expires, and asks another one if the
+server answers 401. This is enough for an API such as Gmail once a refresh token was obtained
+elsewhere and stored as a secret: the consent screen which gives it is not done, and a refresh
+token which the server replaces is not stored back.
+
+`TStoredSecrets` in `harness.app.secrets` keeps secrets in the database, each one encrypted with
+AES-256-GCM under a key derived from a master key which is itself never stored: `SecretsKeyEnv`
+of `graphd` names the environment variable which has it. `SetSecret`, `RemoveSecret` and
+`SecretNames` of `IGraphService` write, remove and list them: nothing gives a value back. What
+is not stored is still asked to the environment. A lost master key loses the stored secrets.
+
 `IGraphService` in `harness.serv.graph` is what an editor or a remote client needs: the catalog
 of the kinds, `Validate`, `Save`, `Load`, `List`, `Activate`, `Start`, `StartUpTo` a node, `Stop`,
-`Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`
-and `Prune`. It only exchanges names, numbers and JSON values, so that it can be published later
+`Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`,
+`Prune`, and the secrets. It only exchanges names, numbers and JSON values, so that it can be published later
 as a mORMot interface-based service. `TGraphService` is its implementation in the current
 process: one thread per run, `MaxRuns` of them at once, the others waiting for their turn.
 
@@ -169,6 +181,7 @@ for this process or for a server.
   "Listen": "127.0.0.1", "Port": 8765,
   "User": "me", "PasswordEnv": "GRAPHD_PASSWORD",
   "WebhookListen": "127.0.0.1", "WebhookPort": 8766,
+  "SecretsKeyEnv": "GRAPHD_SECRETS_KEY",
   "MaxRuns": 4, "KeepRuns": 50, "MaxUsd": 2,
   "Reach": "public", "Allowed": ["localhost:11434"],
   "Provider": { "Kind": "anthropic", "ApiKeyEnv": "ANTHROPIC_API_KEY" }
@@ -182,8 +195,8 @@ encrypted, and the password of a mail server or the secret of a webhook travel a
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
 of the process: there is one user, and no isolation between the graphs.
 
-Not done: several users and their rights, TLS in the server itself, stored and
-encrypted credentials, and OAuth2; a wait or an approval which survives the end of the process;
+Not done: several users and their rights, TLS in the server itself, the consent screen of
+OAuth2, changing the master key of the secrets; a wait or an approval which survives the end of the process;
 the nodes of a called graph in the events of its caller; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before

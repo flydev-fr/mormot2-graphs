@@ -99,6 +99,9 @@ type
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    function SecretNames: TRawUtf8DynArray;
+    procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
   /// the IGraphService of a server
@@ -359,6 +362,37 @@ function TGraphProxy.Runs(const aName: RawUtf8; aLimit: integer): variant;
 begin
   try
     result := fRemote.Runs(aName, aLimit);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+
+function TGraphProxy.SecretNames: TRawUtf8DynArray;
+begin
+  try
+    result := fRemote.SecretNames;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+begin
+  try
+    fRemote.SetSecret(aName, aValue);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.RemoveSecret(const aName: RawUtf8): boolean;
+begin
+  try
+    result := fRemote.RemoveSecret(aName);
   except
     on E: Exception do
       Fail(E);
