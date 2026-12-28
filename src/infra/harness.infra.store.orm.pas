@@ -85,6 +85,7 @@ type
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
+    function RunGraphs: TRawUtf8DynArray;
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
     function DeleteSecret(const aName: RawUtf8): boolean;
@@ -396,6 +397,20 @@ begin
     [], [aName])));
   result := (id <> 0) and
             fOrm.Delete(TOrmGraph, id);
+end;
+
+function TGraphRepositoryOrm.RunGraphs: TRawUtf8DynArray;
+var
+  all: TRawUtf8DynArray;
+  i: PtrInt;
+begin
+  result := nil;
+  all := nil;
+  fOrm.OneFieldValues(TOrmGraphRun, 'Graph', '1=1 order by Graph', all);
+  for i := 0 to high(all) do
+    if (i = 0) or
+       (all[i] <> all[i - 1]) then
+      AddRawUtf8(result, all[i]);
 end;
 
 procedure TGraphRepositoryOrm.SaveSecret(const aName: RawUtf8;

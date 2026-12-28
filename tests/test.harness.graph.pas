@@ -1763,7 +1763,8 @@ begin
     CheckEqual(triggers.Tick(t0 + 3), 0);
     // old runs are forgotten, with their journal
     CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 6);
-    CheckEqual(svc.Prune(1), 5);
+    // with the runs of the graphs which were removed
+    CheckEqual(svc.Prune(1), 6);
     CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 1);
     Check(VarIsNull(svc.Run(1)));
     CheckEqual(svc.Prune(1), 0);
@@ -2731,9 +2732,58 @@ begin
       svc.Decide(id, 'ask', true, '');
       Check(impl.WaitFor(id, 10000));
       CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed');
+      impl.MaxRuns := 0;
+      // a setting which does not exist is not ignored without a word
+      g.Nodes := nil;
+      g.Links := nil;
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('e1', 'test.echo', '{"text":"1"}');
+      g.AddNode('e2', 'test.echo', '{"text":"2 {{in.text}}"}');
+      g.AddLink('t', 'out', 'e1', 'in');
+      g.AddLink('e1', 'out', 'e2', 'in');
+      g.Nodes[1].Settings := _JsonFast('{"retry":2}');
+      Check(ValidateGraph(g, fRegistry) <> nil, 'an unknown setting');
+      g.Nodes[1].Settings := _JsonFast('{"retries":2}');
+      CheckEqual(RawUtf8ArrayToCsv(ValidateGraph(g, fRegistry)), '');
+      // running up to a node keeps what is known of the others
+      svc.Save('partial', g.ToVariant);
+      id := svc.Start('partial', input, 0);
+      Check(impl.WaitFor(id, 10000));
+      seen := svc.Run(id);
+      CheckEqual(_Safe(_Safe(seen)^.Value['nodes'])^.Count, 3);
+      Check(_Safe(seen)^.I['seq'] > 0, 'where to read the events from');
+      CheckEqual(_Safe(seen)^.I['seq'], _Safe(svc.Events(id, 0))^.Count);
+      svc.StartUpTo('partial', input, id, 'e1');
+      Check(impl.WaitFor(id, 10000));
+      seen := svc.Run(id);
+      CheckEqual(_Safe(_Safe(seen)^.Value['nodes'])^.Count, 3, 'e2 is kept');
+      // the runs of a graph which was removed are forgotten too
+      Check(svc.Remove('partial'));
+      CheckEqual(_Safe(svc.Runs('partial', 10))^.Count, 1);
+      Check(svc.Prune(0) >= 1);
+      CheckEqual(_Safe(svc.Runs('partial', 10))^.Count, 0, 'no orphan');
     finally
       svc := nil;
     end;
+    // what a run received is a reason to compute again what reads it
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('m', 'map', '{"items":"{{in.list}}","each":"{{item}} {{$run.suffix}}"}');
+    g.AddLink('t', 'out', 'm', 'in');
+    r := Run(g, 'raw', '{"list":["x"],"suffix":"a"}');
+    CheckEqual(VariantSaveJson(Find(r, 'm').Output), '["x a"]');
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('c', 'compose', '{"value":"fixed"}');
+    g.AddNode('m', 'map', '{"items":"[\"x\"]","each":"{{item}} {{$run.suffix}}"}');
+    g.AddLink('t', 'out', 'c', 'in');
+    g.AddLink('c', 'out', 'm', 'in');
+    r := Run(g, 'raw2', '{"suffix":"a"}');
+    CheckEqual(VariantSaveJson(Find(r, 'm').Output), '["x a"]');
+    r := Run(g, 'raw2', '{"suffix":"b"}');
+    CheckEqual(VariantSaveJson(Find(r, 'm').Output), '["x b"]', 'not the old one');
   finally
     g.Free;
     Close;

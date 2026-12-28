@@ -780,6 +780,13 @@ begin
               given := VariantSaveJson(aInput)
             else
               given := '';
+            // so may a text which the node fills itself
+            if given = '' then
+              for err := 0 to high(objs[n].Kind.Info.Fields) do
+                if (objs[n].Kind.Info.Fields[err].Kind = nfRaw) and
+                   (PosEx('$run', ValueText(_Safe(objs[n].Params)^.Value[
+                      objs[n].Kind.Info.Fields[err].Name])) > 0) then
+                  given := VariantSaveJson(aInput);
             steps[n] := FlowStep(aGraph.Nodes[ready[i]].Id,
               Fingerprint([aGraph.Nodes[ready[i]].Kind,
                 VariantSaveJson(objs[n].Params),

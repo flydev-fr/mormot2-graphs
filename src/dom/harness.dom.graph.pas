@@ -354,6 +354,8 @@ type
     /// forget the runs of a graph but its aKeep last ones, with their journal
     // - a run in execution is kept - returns how many were forgotten
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
+    /// the graphs which have runs, removed ones included
+    function RunGraphs: TRawUtf8DynArray;
     /// what TStoredSecrets keeps: values are already encrypted
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
@@ -1283,6 +1285,12 @@ begin
           Error('Several nodes are named [%]', [name]);
           break;
         end;
+    d := _Safe(aGraph.Nodes[i].Settings);
+    for j := 0 to d^.Count - 1 do
+      if FindPropName(['retries', 'retryDelay', 'retryBackoff', 'onError',
+           'cache', 'cacheSeconds', 'disabled', 'pin', 'pinRoute'],
+           d^.Names[j]) < 0 then
+        Error('Node [%] has an unknown setting [%]', [name, d^.Names[j]]);
     head := NodeSetting(aGraph.Nodes[i], SETTING_ON_ERROR);
     if (head <> '') and
        (head <> 'stop') and

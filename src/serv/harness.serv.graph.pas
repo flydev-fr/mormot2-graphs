@@ -1009,7 +1009,8 @@ var
   i: PtrInt;
 begin
   result := 0;
-  names := fDatabase.Graphs.GraphNames;
+  // from the runs, not from the graphs: a removed graph has runs too
+  names := fDatabase.Graphs.RunGraphs;
   for i := 0 to high(names) do
     inc(result, fDatabase.Graphs.PruneRuns(names[i], aKeep));
 end;
@@ -1076,7 +1077,12 @@ begin
       rec.EndedAt := 0;
       // an execution is explained by the graph it executed
       rec.Definition := json;
-      rec.Nodes := _ObjFast([]);
+      // up to a node: what is known of the other nodes is kept
+      if (aNode = '') or
+         not _Safe(rec.Nodes)^.IsObject then
+        rec.Nodes := _ObjFast([])
+      else
+        job.Nodes := DetachedCopy(rec.Nodes);
       rec.Execution := rec.Execution + 1;
       job.First := rec.Seq;
       fDatabase.Graphs.SaveRun(rec);
@@ -1238,6 +1244,8 @@ begin
       exit;
     result := RunToVariant(rec);
     TDocVariantData(result).AddValue('execution', rec.Execution);
+    // Events() of this run are numbered up to this one
+    TDocVariantData(result).AddValue('seq', rec.Seq);
     TDocVariantData(result).AddValue('definition',
       _Json(rec.Definition, JSON_FAST_FLOAT));
     TDocVariantData(list).InitFast(dvArray);
