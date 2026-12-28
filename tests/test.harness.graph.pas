@@ -2794,6 +2794,26 @@ begin
     finally
       svc := nil;
     end;
+    // a long list costs its length, not its square
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('m', 'map', '{"items":"{{in.list}}","each":"{\"n\":\"{{item.n}}\",\"at\":\"{{index}}\"}"}');
+    g.AddNode('f', 'filter', '{"items":"{{in}}","value":"{{item.at}}","operator":"equals","operand":"7"}');
+    g.AddLink('t', 'out', 'm', 'in');
+    g.AddLink('m', 'out', 'f', 'in');
+    TDocVariantData(input).InitFast(dvArray);
+    for i := 1 to 6000 do
+      TDocVariantData(input).AddItem(_ObjFast(['n', i, 'pad',
+        'some text which makes each item a little heavier than a number']));
+    input := _ObjFast(['list', input]);
+    t := GetTickCount64;
+    r := Run(g, 'long', VariantSaveJson(input));
+    t := GetTickCount64 - t;
+    CheckEqual(_Safe(Find(r, 'm').Output)^.Count, 6000, Find(r, 'm').Error);
+    CheckEqual(VariantSaveJson(Find(r, 'f').Output), '[{"n":8,"at":7}]');
+    Check(t < 1500, FormatUtf8('% ms for 6000 items', [t]));
+    VarClear(input);
     // what a run received is a reason to compute again what reads it
     g.Nodes := nil;
     g.Links := nil;

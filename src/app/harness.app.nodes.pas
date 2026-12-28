@@ -1066,14 +1066,19 @@ begin
 end;
 
 /// what the templates of an item may read
-function ItemScope(aRun: TNodeRun; const aItem: variant; aIndex: PtrInt): variant;
+procedure ItemScope(aRun: TNodeRun; var aScope: variant; const aItem: variant;
+  aIndex: PtrInt);
 begin
-  result := DetachedCopy(aRun.Inputs);
-  if not _Safe(result)^.IsObject then
-    result := _ObjFast([]);
-  TDocVariantData(result).AddOrUpdateValue('item', aItem);
-  TDocVariantData(result).AddOrUpdateValue('index', aIndex);
-  TDocVariantData(result).AddOrUpdateValue('$run', aRun.RunInput);
+  // what the node received is copied once, not for each item of its list
+  if not _Safe(aScope)^.IsObject then
+  begin
+    aScope := DetachedCopy(aRun.Inputs);
+    if not _Safe(aScope)^.IsObject then
+      aScope := _ObjFast([]);
+    TDocVariantData(aScope).AddOrUpdateValue('$run', aRun.RunInput);
+  end;
+  TDocVariantData(aScope).AddOrUpdateValue('item', aItem);
+  TDocVariantData(aScope).AddOrUpdateValue('index', aIndex);
 end;
 
 function ItemsOf(aRun: TNodeRun): PDocVariantData;
@@ -1104,15 +1109,17 @@ end;
 procedure TMapNode.Execute(aRun: TNodeRun);
 var
   items: PDocVariantData;
-  each: variant;
+  each, scope: variant;
   i: PtrInt;
 begin
   items := ItemsOf(aRun);
   DocGet(aRun.Params, 'each', each);
   aRun.Output := _ArrFast([]);
   for i := 0 to items^.Count - 1 do
-    TDocVariantData(aRun.Output).AddItem(
-      ExpandField(nfJson, each, ItemScope(aRun, items^.Values[i], i)));
+  begin
+    ItemScope(aRun, scope, items^.Values[i], i);
+    TDocVariantData(aRun.Output).AddItem(ExpandField(nfJson, each, scope));
+  end;
 end;
 
 
@@ -1145,7 +1152,7 @@ begin
   aRun.Output := _ArrFast([]);
   for i := 0 to items^.Count - 1 do
   begin
-    scope := ItemScope(aRun, items^.Values[i], i);
+    ItemScope(aRun, scope, items^.Values[i], i);
     if ConditionMatch(ValueText(ExpandField(nfText, value, scope)), op,
          ValueText(ExpandField(nfText, operand, scope))) then
       TDocVariantData(aRun.Output).AddItem(items^.Values[i]);
