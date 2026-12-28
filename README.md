@@ -11,7 +11,7 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 | `harness.app.session`, `.tools` | agents: tools, sub-agents, limits, retries, costs |
 | `harness.app.flow`, `.stage` | workflows: steps, parallelism, journal, resume, budget |
 | `harness.app.improve`, `.evidence`, `.native`, `.report` | improvement loop |
-| `harness.app.graph`, `.nodes` | graphs of nodes drawn by a user, over the workflows |
+| `harness.app.graph`, `.nodes`, `.subgraph` | graphs of nodes drawn by a user, over the workflows |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
 | `src/serv` | composition of everything, and the `harness2` program |
@@ -118,25 +118,64 @@ the run does not complete, when one of its sources failed or was blocked, or whe
 cancelled or went out of budget before it: a node never runs with a part of its inputs.
 
 A kind of node is an `INodeKind` registered into a `TNodeRegistry`: it declares its ports and
-parameters, and executes. A connector is one more implementation. `harness.app.nodes` has the
-kinds which need none: `trigger.manual`, `http.request`, `agent` and `condition`.
+parameters, and executes. A connector is one more implementation. A parameter has a kind which
+says how it is edited and how values are written into it: `nfJson`, `nfUrl`, `nfHeaders`, `nfRaw`
+for a template its node replaces itself, `nfSecret` for the name of a secret. `Info.Version` and
+`Stamp` say what else a result depends on, so that a node runs again when its kind changed.
+
+| Kind | What it does |
+|---|---|
+| `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called |
+| `http.request` | calls a server, with a bearer, basic or header authentication from a secret |
+| `agent` | a model working on a prompt, with stored files |
+| `condition`, `switch` | follow one output |
+| `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
+| `wait`, `stop`, `approval` | give the input later, end a branch or fail the run, wait for the answer of a user |
+| `graph.run` | executes another stored graph, once or for each item of a list: this is how a graph loops |
+| `email.send`, `file.read`, `file.write` | need a mail server and a folder, given when they are registered |
+
+Each node may have `settings`, whatever its kind: `retries` with `retryDelay` and `retryBackoff`,
+`onError` set to `continue` to follow its `error` output instead of failing, `disabled` to be as a
+link, `pin` for a value which replaces its execution, `cache` set to `never`, or `cacheSeconds`.
+A graph may have `settings` too: `onFailure` names the graph started when one of its runs fails,
+and `maxUsd` is the budget of a run.
+
+A secret is never written in a graph: a node has the name of a secret, which is asked to an
+`ISecretStore` when it runs - the environment variables by default. Its value is not in the
+parameters, the journal, the events nor the errors.
 
 `IGraphService` in `harness.serv.graph` is what an editor or a remote client needs: the catalog
-of the kinds, `Validate`, `Save`, `Load`, `Start`, `Stop`, the `Events` of a run after a sequence
-number, and `Run` for its state from the journal. It only exchanges names, numbers and JSON
-values, so that it can be published later as a mORMot interface-based service. `TGraphService`
-is its implementation in the current process.
+of the kinds, `Validate`, `Save`, `Load`, `List`, `Activate`, `Start`, `StartUpTo` a node, `Stop`,
+`Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`
+and `Prune`. It only exchanges names, numbers and JSON values, so that it can be published later
+as a mORMot interface-based service. `TGraphService` is its implementation in the current
+process: one thread per run, `MaxRuns` of them at once, the others waiting for their turn.
 
-Not done: loops, triggers other than a user, stored credentials, a server. A graph can not
-contain a loop. An `agent` node reads and writes stored files only, and runs no command.
-`MaxUsd` is checked before a node starts, so nodes running together may exceed it.
+`TGraphTriggers` in `harness.serv.triggers` starts the active graphs. A schedule which was missed,
+or whose previous run is not finished, is not caught up. Webhooks listen on `127.0.0.1` unless
+another address is given, answer 202 with the identifier of the run, check the secret of their
+node in the `X-Webhook-Secret` header, and give the same run to a request sent again with the same
+`Idempotency-Key`.
+
+Not done: a server which publishes `IGraphService`, with its authentication; stored and
+encrypted credentials, and OAuth2; a wait or an approval which survives the end of the process;
+the nodes of a called graph in the events of its caller; triggers which poll. An `agent` node
+reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
+starts, so nodes running together may exceed it. A node which sent or wrote something just before
+the process ended is executed again: `email.send` may then send twice.
+
+Not checked: `email.send` with a real mail server, a webhook on another address than `127.0.0.1`,
+an `agent` node with a real model, Delphi and Linux for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
 graph can not reach this machine nor its private networks, `hrLocal` for only those, `hrAll`,
 or `hrSelection` for only the `Allowed` servers. An `Allowed` server - `host`, `host:port` or
 `*.domain` - may always be called, e.g. `localhost:11434` with `hrPublic`. A name is checked from
-the address it leads to, and redirections are not followed. The name is resolved again by the
-request itself: a DNS answer which changes between both is not detected.
+the address it leads to, redirections are not followed, an answer larger than `MaxBody` is an
+error, and cookies are not kept. The name is resolved again by the request itself, and only its
+IPv4 address is checked: a name with a public IPv4 address and a local IPv6 one, or a DNS answer
+which changes between both, is not detected. On a server, a firewall for outgoing connections is
+the real protection.
 ## Compared to the original
 
 `tests/fixtures/harness2.py` executes the original code to produce the reference values.
