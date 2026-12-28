@@ -146,6 +146,9 @@ type
     /// stable name of this flow
     property Name: RawUtf8
       read fName;
+    /// what asks this flow to stop, if any
+    property Cancel: ICancelToken
+      read fCancel;
     /// identifier in the journal
     property ID: TID
       read fID;

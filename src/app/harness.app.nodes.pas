@@ -157,11 +157,6 @@ type
     procedure Execute(aRun: TNodeRun); override;
   end;
 
-const
-  /// the member of the input of a run which names the trigger which started
-  // it: the other triggers of the graph then start nothing
-  TRIGGER_MEMBER = '_trigger';
-
 /// false, and nothing follows this node, if another trigger started the run
 function TriggerFires(aRun: TNodeRun): boolean;
 
@@ -782,7 +777,16 @@ begin
     else if auth = 'basic' then
       secret := 'Authorization: Basic ' + BinToBase64(secret)
     else
-      secret := TrimU(aRun.Param('authHeader')) + ': ' + secret;
+    begin
+      short := TrimU(aRun.Param('authHeader'));
+      // the name of a header, and nothing more
+      if short = '' then
+        EGraph.RaiseU('The header of the secret has no name');
+      for i := 1 to length(short) do
+        if not (short[i] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
+          EGraph.RaiseUtf8('[%] is not the name of a header', [short]);
+      secret := short + ': ' + secret;
+    end;
     if call.Headers <> '' then
       call.Headers := call.Headers + #13#10;
     call.Headers := call.Headers + secret;

@@ -132,12 +132,17 @@ var
   last: TIntegerDynArray;
   i, l: PtrInt;
   final: boolean;
+  given: variant;
 begin
+  // what started the caller is not what starts this graph
+  given := DetachedCopy(aInput);
+  if _Safe(given)^.IsObject then
+    _Safe(given)^.Delete(TRIGGER_MEMBER);
   runner := TGraphRunner.Create(fRegistry);
   flow := TFlow.Create(fFlows, aFlow, aRun.Cancel);
   try
     runner.Secrets := aRun.Secrets;
-    results := runner.Execute(aDef, flow, aInput);
+    results := runner.Execute(aDef, flow, given);
     for i := 0 to high(results) do
       if not results[i].Resumed then
       begin

@@ -250,6 +250,7 @@ type
     Params, Inputs: variant;
     Mode: (nsRun, nsDisabled, nsPinned);
     Pin: variant;
+    PinRoute: RawUtf8;
     OnErrorContinue: boolean;
     Attempts: integer;
     DelayMs: Int64;
@@ -269,6 +270,10 @@ type
     procedure Journal(aFlow: TFlow; aStep: TOrmFlowStep);
     procedure Notify(aIndex: PtrInt);
   end;
+
+const
+  /// no link starts from this output: the branch is not taken
+  DEAD_ROUTE = 'none';
 
 threadvar
   CurrentStep: pointer;
@@ -290,26 +295,42 @@ var
   run: TNodeRun;
   previous: pointer;
   first: variant;
+  route, fired: RawUtf8;
   wait: Int64;
   i: integer;
 begin
-  if Mode = nsPinned then
+  if Mode <> nsRun then
   begin
-    aContext.Output := _ObjFast([
-      'value', Pin,
-      'route', '']);
-    exit;
-  end;
-  if Mode = nsDisabled then
-  begin
-    // as if it was replaced by a link
-    if _Safe(Inputs)^.Count > 0 then
-      first := _Safe(Inputs)^.Values[0]
-    else
-      SetVariantNull(first);
+    SetVariantNull(first);
+    route := DEAD_ROUTE;
+    if Kind.Info.Inputs = nil then
+    begin
+      // a trigger: pinned, it still only fires for its own start
+      fired := _Safe(Owner.Input)^.U[TRIGGER_MEMBER];
+      if (Mode = nsPinned) and
+         ((fired = '') or
+          (fired = Owner.Graph.Nodes[Index].Id)) then
+      begin
+        first := Pin;
+        route := PinRoute;
+      end;
+    end
+    else if Mode = nsPinned then
+    begin
+      first := Pin;
+      route := PinRoute;
+    end
+    else if length(Kind.Info.Outputs) = 1 then
+      // as if it was replaced by a link, from its first input which has one
+      for i := 0 to high(Kind.Info.Inputs) do
+        if DocGet(Inputs, Kind.Info.Inputs[i].Name, first) then
+        begin
+          route := '';
+          break;
+        end;
     aContext.Output := _ObjFast([
       'value', first,
-      'route', '']);
+      'route', route]);
     exit;
   end;
   if (aContext.Attempt > 1) and
@@ -343,24 +364,9 @@ begin
     previous := CurrentStep;
     CurrentStep := self;
     try
-      try
-        Kind.Execute(run);
-      except
-        on E: Exception do
-        begin
-          // the last failure of a node which continues goes to its error
-          // output, unless the run is being stopped
-          if not OnErrorContinue or
-             (aContext.Attempt < Attempts) or
-             ((aContext.Cancel <> nil) and
-              aContext.Cancel.Cancelled) then
-            raise;
-          run.Output := _ObjFast([
-            'message', StringToUtf8(E.Message),
-            'node', run.NodeId]);
-          run.Route := ERROR_PORT;
-        end;
-      end;
+      // a failure stays a failure in the journal, so that the next
+      // execution tries again: its error output is followed by the runner
+      Kind.Execute(run);
     finally
       CurrentStep := previous;
       // a node may also have set them directly to the context
@@ -424,7 +430,8 @@ var
   objs: array of TNodeStep;
   flowResults: TFlowResultDynArray;
   outputs: variant;
-  given, blocker, pinned, onError, fresh: RawUtf8;
+  given, blocker, pinned, onError, fresh, stamp: RawUtf8;
+  failed: variant;
   changed: boolean;
   decided: integer;
   needed: array of boolean;
@@ -574,6 +581,13 @@ var
       if not DocGet(aGraph.Nodes[aIndex].Params, aInfo.Fields[f].Name, value) then
         RawUtf8ToVariant(aInfo.Fields[f].Default, value);
       expanded := ExpandField(aInfo.Fields[f].Kind, value, scope);
+      // a value does not make a choice which the node does not offer
+      if (aInfo.Fields[f].Kind = nfChoice) and
+         (aInfo.Fields[f].Choices <> nil) and
+         (ValueText(expanded) <> '') and
+         (FindPropName(aInfo.Fields[f].Choices, ValueText(expanded)) < 0) then
+        EGraph.RaiseUtf8('[%] is not a choice of [%]', [ValueText(expanded),
+          aInfo.Fields[f].Name]);
       TDocVariantData(result).AddValue(aInfo.Fields[f].Name, expanded);
       VarClear(expanded);
       VarClear(value);
@@ -673,7 +687,9 @@ begin
             begin
               objs[n].Mode := nsPinned;
               objs[n].Pin := pin;
-              pinned := VariantSaveJson(pin);
+              objs[n].PinRoute := NodeSetting(aGraph.Nodes[node],
+                SETTING_PIN_ROUTE);
+              pinned := VariantSaveJson(pin) + objs[n].PinRoute;
             end
             else if IdemPropNameU(NodeSetting(aGraph.Nodes[node],
                       SETTING_DISABLED), 'true') then
@@ -713,11 +729,26 @@ begin
                   objs[n].Inputs)
               else
                 objs[n].Params := _ObjFast([]);
+              stamp := objs[n].Kind.Stamp(objs[n].Params);
             except
               on E: Exception do
               begin
-                exec.Results[ready[i]].State := gnFailed;
-                exec.Results[ready[i]].Error := StringToUtf8(E.Message);
+                with exec.Results[ready[i]] do
+                begin
+                  Error := StringToUtf8(E.Message);
+                  if objs[n].OnErrorContinue then
+                  begin
+                    // what could not be prepared is a failure as another
+                    State := gnCompleted;
+                    Route := ERROR_PORT;
+                    Output := _ObjFast([
+                      'message', Error,
+                      'node', Id]);
+                    TDocVariantData(outputs).AddValue('$' + Id, Output);
+                  end
+                  else
+                    State := gnFailed;
+                end;
                 exec.Notify(ready[i]);
                 FreeAndNil(objs[n]);
                 continue;
@@ -733,8 +764,7 @@ begin
                 VariantSaveJson(objs[n].Params),
                 VariantSaveJson(objs[n].Inputs), given,
                 Int32ToUtf8(objs[n].Kind.Info.Version),
-                Int32ToUtf8(ord(objs[n].Mode)), pinned, onError,
-                objs[n].Kind.Stamp(objs[n].Params), fresh]),
+                Int32ToUtf8(ord(objs[n].Mode)), pinned, stamp, fresh]),
               objs[n].Run, objs[n].Attempts);
             inc(n);
           end;
@@ -761,6 +791,20 @@ begin
                   State := gnBlocked;
               else
                 State := gnFailed;
+                if objs[i].OnErrorContinue and
+                   not ((aFlow.Cancel <> nil) and
+                        aFlow.Cancel.Cancelled) then
+                begin
+                  // its error output is followed, with what went wrong
+                  State := gnCompleted;
+                  Route := ERROR_PORT;
+                  Output := _ObjFast([
+                    'message', Error,
+                    'node', Id]);
+                  TDocVariantData(outputs).AddValue('$' + Id, Output);
+                  exec.Notify(objs[i].Index);
+                  continue;
+                end;
               end;
               // an executed node was already notified from its journal
               if Resumed or

@@ -433,8 +433,14 @@ const
   SETTING_CACHE_SECONDS = 'cacheSeconds';
   /// TGraphNode.Settings: true to give its first input as its output
   SETTING_DISABLED = 'disabled';
+  /// the member of the input of a run which names the trigger which started
+  // it: the other triggers of the graph then start nothing
+  TRIGGER_MEMBER = '_trigger';
   /// TGraphNode.Settings: a value to be its output, instead of executing it
   SETTING_PIN = 'pin';
+  /// TGraphNode.Settings: the output a pinned node follows - required when
+  // its kind has several outputs
+  SETTING_PIN_ROUTE = 'pinRoute';
 
 /// a setting of a node as text - '' if not set
 function NodeSetting(const aNode: TGraphNode; const aName: RawUtf8): RawUtf8;
@@ -607,7 +613,6 @@ var
   pos, start, stop, done: PtrInt;
   path, txt: RawUtf8;
   value: variant;
-  query: boolean;
 begin
   result := '';
   pos := 1;
@@ -620,12 +625,9 @@ begin
     txt := ValueText(value);
     case aMode of
       emUrl:
-        begin
-          // what was written by the user tells where the query starts
-          query := PosExChar('?', result) > 0;
-          if query then
-            txt := UrlEncode(txt);
-        end;
+        // a value stays where it was written: in a part of the path, or
+        // in a value of the query
+        txt := StringReplaceAll(UrlEncode(txt), '+', '%20');
       emHeaders:
         if (PosExChar(#13, txt) > 0) or
            (PosExChar(#10, txt) > 0) then
@@ -686,10 +688,50 @@ begin
     RawUtf8ToVariant(ExpandText(ValueText(aValue), aScope, emText), aValue);
 end;
 
+/// a JSON text where each {{path}} is replaced by one JSON value, or by
+// escaped characters when it is inside a string
+function ExpandJsonText(const aText: RawUtf8; const aScope: variant): RawUtf8;
+var
+  pos, start, stop, done, i: PtrInt;
+  path, txt: RawUtf8;
+  value: variant;
+  quoted, escaped: boolean;
+begin
+  result := '';
+  pos := 1;
+  done := 1;
+  quoted := false;
+  escaped := false;
+  while NextTemplate(pos, aText, start, stop, path) do
+  begin
+    // is this one inside a string?
+    for i := done to start - 1 do
+      if escaped then
+        escaped := false
+      else if aText[i] = '\' then
+        escaped := quoted
+      else if aText[i] = '"' then
+        quoted := not quoted;
+    if not ValueByPath(aScope, path, value) then
+      EGraph.RaiseUtf8('{{%}} has no value', [path]);
+    result := result + copy(aText, done, start - done);
+    if quoted then
+    begin
+      txt := QuotedStrJson(ValueText(value));
+      result := result + copy(txt, 2, length(txt) - 2);
+    end
+    else
+      result := result + VariantSaveJson(value);
+    done := pos;
+  end;
+  result := result + copy(aText, done, maxInt);
+end;
+
 function ExpandField(aKind: TNodeFieldKind; const aValue: variant;
   const aScope: variant): variant;
 var
-  txt: RawUtf8;
+  txt, path: RawUtf8;
+  found: variant;
 begin
   VarClear(result);
   if aKind = nfJson then
@@ -700,8 +742,26 @@ begin
       result := _Json(txt, JSON_FAST_FLOAT);
       if not _Safe(result)^.IsObject and
          not _Safe(result)^.IsArray then
+      begin
+        // what was meant as JSON is not filled as a text: a value could
+        // then add members
+        path := TrimU(txt);
+        // a text which starts with a {{value}} is a text
+        if (path <> '') and
+           (path[1] in ['{', '[']) and
+           (copy(path, 1, 2) <> '{{') then
+        begin
+          // written as JSON with values out of quotes: each one is then
+          // one JSON value, whatever it contains
+          result := _Json(ExpandJsonText(txt, aScope), JSON_FAST_FLOAT);
+          if not _Safe(result)^.IsObject and
+             not _Safe(result)^.IsArray then
+            EGraph.RaiseU('A JSON parameter is not valid JSON');
+          exit;
+        end;
         // not JSON: a text, or the value of one template
         RawUtf8ToVariant(txt, result);
+      end;
     end
     else
       result := DetachedCopy(aValue);
@@ -716,7 +776,15 @@ begin
   txt := ValueText(aValue);
   case aKind of
     nfUrl:
-      txt := ExpandText(txt, aScope, emUrl);
+      // a whole URL may come from a value, but not a part of one
+      if OneTemplate(txt, path) then
+      begin
+        if not ValueByPath(aScope, path, found) then
+          EGraph.RaiseUtf8('{{%}} has no value', [path]);
+        txt := ValueText(found);
+      end
+      else
+        txt := ExpandText(txt, aScope, emUrl);
     nfHeaders:
       txt := ExpandText(txt, aScope, emHeaders);
     nfRaw,
@@ -1224,6 +1292,22 @@ begin
     begin
       infos[i] := kind.Info;
       known[i] := true;
+      // a pinned node follows one output, as it would if it was executed
+      if DocGet(aGraph.Nodes[i].Settings, SETTING_PIN, value) and
+         not VarIsEmptyOrNull(value) then
+      begin
+        head := NodeSetting(aGraph.Nodes[i], SETTING_PIN_ROUTE);
+        if head = '' then
+        begin
+          if length(infos[i].Outputs) > 1 then
+            Error('Node [%] is pinned, and should say which output it ' +
+              'follows', [name]);
+        end
+        else if (head <> ERROR_PORT) and
+                not HasPort(infos[i].Outputs, head) then
+          Error('Node [%] is pinned to its unknown output [%]', [name, head]);
+      end;
+      VarClear(value);
     end;
   end;
   for i := 0 to high(aGraph.Links) do

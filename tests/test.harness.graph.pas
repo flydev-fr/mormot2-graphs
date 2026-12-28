@@ -123,6 +123,7 @@ type
     procedure Daemon;
     procedure Vault;
     procedure Trimming;
+    procedure Review;
   end;
 
 implementation
@@ -2314,6 +2315,159 @@ begin
     fSlowService := nil;
     g.Free;
     svc := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Review;
+var
+  g, kid: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  scope, v: variant;
+  n: integer;
+
+  function Refused(aKind: TNodeFieldKind; const aText: RawUtf8): boolean;
+  var
+    res, value: variant;
+  begin
+    result := false;
+    RawUtf8ToVariant(aText, value);
+    try
+      res := ExpandField(aKind, value, scope);
+    except
+      on EGraph do
+        result := true;
+    end;
+  end;
+
+begin
+  Open;
+  g := TGraphDef.Create;
+  kid := TGraphDef.Create;
+  try
+    // a pinned node with several outputs follows the one it is told
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('c', 'condition', '{"value":"a","operator":"equals","operand":"a"}');
+    g.AddNode('yes', 'test.echo', '{"text":"yes"}');
+    g.AddNode('no', 'test.echo', '{"text":"no"}');
+    g.AddLink('t', 'out', 'c', 'in');
+    g.AddLink('c', 'true', 'yes', 'in');
+    g.AddLink('c', 'false', 'no', 'in');
+    g.Nodes[1].Settings := _JsonFast('{"pin":{"x":1}}');
+    Check(ValidateGraph(g, fRegistry) <> nil, 'a pin without its output');
+    g.Nodes[1].Settings := _JsonFast('{"pin":{"x":1},"pinRoute":"maybe"}');
+    Check(ValidateGraph(g, fRegistry) <> nil, 'a pin to an unknown output');
+    g.Nodes[1].Settings := _JsonFast('{"pin":{"x":1},"pinRoute":"false"}');
+    CheckEqual(RawUtf8ArrayToCsv(ValidateGraph(g, fRegistry)), '');
+    r := Run(g, 'pinned', '');
+    Check(Find(r, 'yes').State = gnSkipped, 'not both outputs');
+    Check(Find(r, 'no').State = gnCompleted);
+    // disabled with several outputs: none is followed
+    g.Nodes[1].Settings := _JsonFast('{"disabled":true}');
+    r := Run(g, 'off', '');
+    Check(Find(r, 'yes').State = gnSkipped);
+    Check(Find(r, 'no').State = gnSkipped);
+    // a disabled trigger starts nothing
+    g.Nodes[1].Settings := _JsonFast('{}');
+    g.Nodes[0].Settings := _JsonFast('{"disabled":true}');
+    r := Run(g, 'notrigger', '');
+    Check(Find(r, 'c').State = gnSkipped, 'a disabled trigger fired');
+    Check(Find(r, 'yes').State = gnSkipped);
+    // nor does a pinned trigger which is not the one which fired
+    g.Nodes[0].Settings := _JsonFast('{"pin":{"a":1}}');
+    r := Run(g, 'othertrigger', '{"_trigger":"another"}');
+    Check(Find(r, 'c').State = gnSkipped, 'a pinned trigger fired');
+    r := Run(g, 'thistrigger', '{"_trigger":"t"}');
+    Check(Find(r, 'yes').State = gnCompleted);
+    // what started a graph does not stop the graphs it calls
+    kid.AddNode('start', 'trigger.manual');
+    kid.AddNode('e', 'test.echo', '{"text":"kid {{in.n}}"}');
+    kid.AddLink('start', 'out', 'e', 'in');
+    fDb.Graphs.SaveGraph('kid', kid.ToJson);
+    fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('hook', 'trigger.manual');
+    g.AddNode('sub', 'graph.run', '{"graph":"kid"}');
+    g.AddLink('hook', 'out', 'sub', 'in');
+    r := Run(g, 'caller', '{"_trigger":"hook","n":4}');
+    Check(Find(r, 'sub').State = gnCompleted);
+    CheckEqual(_Safe(Find(r, 'sub').Output)^.U['text'], 'kid 4');
+    // a failure which continues is tried again by the next execution
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"boom"}');
+    g.AddNode('h', 'test.echo', '{"text":"handled {{in.message}}"}');
+    g.AddNode('after', 'test.echo', '{"text":"after"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    g.AddLink('e', 'error', 'h', 'in');
+    g.AddLink('e', 'out', 'after', 'in');
+    g.Nodes[1].Settings := _JsonFast('{"onError":"continue"}');
+    fEcho.FailText := 'boom';
+    r := Run(g, 'again', '');
+    CheckEqual(Find(r, 'e').Route, 'error');
+    Check(Find(r, 'e').Error <> '', 'a failure which continues is shown');
+    Check(Find(r, 'h').State = gnCompleted);
+    Check(Find(r, 'after').State = gnSkipped);
+    fEcho.FailText := '';
+    n := fEcho.Count;
+    r := Run(g, 'again', '');
+    CheckEqual(Find(r, 'e').Route, '', 'tried again');
+    CheckEqual(Find(r, 'e').Error, '');
+    Check(Find(r, 'after').State = gnCompleted);
+    Check(Find(r, 'h').State = gnSkipped);
+    CheckEqual(fEcho.Count, n + 2);
+    // changing what a failure does runs nothing again
+    g.Nodes[1].Settings := _JsonFast('{"onError":"stop"}');
+    g.Links[1].SourcePort := 'out';
+    n := fEcho.Count;
+    r := Run(g, 'again', '');
+    Check(Find(r, 'e').Resumed, 'onError is not a reason to run again');
+    CheckEqual(fEcho.Count, n, 'nothing again');
+    // a parameter without a value is a failure which continues too
+    g.Links[1].SourcePort := 'error';
+    g.Nodes[1].Settings := _JsonFast('{"onError":"continue"}');
+    g.Nodes[1].Params := _JsonFast('{"text":"{{in.missing}}"}');
+    r := Run(g, 'novalue', '');
+    CheckEqual(Find(r, 'e').Route, 'error');
+    Check(Find(r, 'h').State = gnCompleted, 'the error branch is followed');
+    Check(PosEx('has no value', _Safe(Find(r, 'h').Output)^.U['text']) > 0);
+    // what looks like JSON and is not is refused, not filled as a text
+    scope := _JsonFast('{"in":{"n":"1,\"admin\":true","p":"../../admin?x=1",' +
+      '"u":"https://other.example.org/a?b=1","a":"q?z","m":"GET\r\nX-A: 1"}}');
+    // a value out of quotes is one value, whatever it contains
+    RawUtf8ToVariant('{"n":{{in.n}},"t":"a {{in.n}}"}', v);
+    v := ExpandField(nfJson, v, scope);
+    CheckEqual(_Safe(v)^.Count, 2, 'no member from a value');
+    CheckEqual(_Safe(v)^.U['n'], '1,"admin":true');
+    CheckEqual(_Safe(v)^.U['t'], 'a 1,"admin":true');
+    Check(Refused(nfJson, '{"n":"{{in.n}}",}'));
+    Check(not Refused(nfJson, '{"n":"{{in.n}}"}'));
+    Check(not Refused(nfJson, 'plain {{in.a}}'));
+    // a value does not leave its place in the path of an URL
+    RawUtf8ToVariant('https://x.example.org/users/{{in.p}}', v);
+    CheckEqual(ValueText(ExpandField(nfUrl, v, scope)),
+      'https://x.example.org/users/..%2F..%2Fadmin%3Fx%3D1');
+    RawUtf8ToVariant('https://x.example.org/{{in.a}}/y?k={{in.a}}', v);
+    CheckEqual(ValueText(ExpandField(nfUrl, v, scope)),
+      'https://x.example.org/q%3Fz/y?k=q%3Fz');
+    // but a whole URL may come from a value
+    RawUtf8ToVariant('{{in.u}}', v);
+    CheckEqual(ValueText(ExpandField(nfUrl, v, scope)),
+      'https://other.example.org/a?b=1');
+    // a choice is one of its choices
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"m\":\"GET\\r\\nX-A: 1\"}"}');
+    g.AddNode('c', 'condition', '{"value":"a","operator":"{{in.m}}","operand":"a"}');
+    g.AddLink('t', 'out', 'c', 'in');
+    r := Run(g, 'choice', '');
+    Check(Find(r, 'c').State = gnFailed, 'a choice out of its list');
+  finally
+    fEcho.FailText := '';
+    kid.Free;
+    g.Free;
     Close;
   end;
 end;
