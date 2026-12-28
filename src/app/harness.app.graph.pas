@@ -80,6 +80,7 @@ type
   protected
     fRegistry: TNodeRegistry;
     fConcurrency, fAttempts: integer;
+    fSecrets: ISecretStore;
   public
     /// aRegistry is not owned
     constructor Create(aRegistry: TNodeRegistry); reintroduce;
@@ -89,8 +90,12 @@ type
     // - aOnNode is called when a node starts, then with its final state
     // - TFlow.OnJournal is used by this method
     function Execute(aGraph: TGraphDef; aFlow: TFlow; const aInput: variant;
-      const aOnNode: TOnGraphNode = nil;
-      aOwner: TObject = nil): TGraphNodeResultDynArray;
+      const aOnNode: TOnGraphNode = nil; aOwner: TObject = nil;
+      const aTarget: RawUtf8 = ''): TGraphNodeResultDynArray;
+    /// where the nodes read their secrets - the environment variables by
+    // default
+    property Secrets: ISecretStore
+      read fSecrets write fSecrets;
     /// how many nodes may run at the same time - 4 by default
     property Concurrency: integer
       read fConcurrency write fConcurrency;
@@ -109,7 +114,16 @@ function JournalNodes(const aFlows: IFlowRepository;
 function CurrentGraphNode(out aOwner: TObject; out aNodeId: RawUtf8): boolean;
 
 /// true if no node failed, and none was left aside
-function GraphSucceeded(const aResults: TGraphNodeResultDynArray): boolean;
+// - aPartial accepts the nodes which were not asked, when a run stops at a node
+function GraphSucceeded(const aResults: TGraphNodeResultDynArray;
+  aPartial: boolean = false): boolean;
+
+type
+  /// the secrets are the environment variables of the process
+  TEnvSecrets = class(TInterfacedObject, ISecretStore)
+  public
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+  end;
 
 function ToVariant(const aNode: TGraphNodeResult): variant; overload;
 function ToText(aState: TGraphNodeState): RawUtf8; overload;
@@ -142,13 +156,22 @@ begin
     'elapsedMs', aNode.ElapsedMs]);
 end;
 
-function GraphSucceeded(const aResults: TGraphNodeResultDynArray): boolean;
+function TEnvSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+begin
+  StringToUtf8(GetEnvironmentVariable(Utf8ToString(aName)), RawUtf8(aValue));
+  result := aValue <> '';
+end;
+
+function GraphSucceeded(const aResults: TGraphNodeResultDynArray;
+  aPartial: boolean): boolean;
 var
   i: PtrInt;
 begin
   result := false;
   for i := 0 to high(aResults) do
-    if aResults[i].State in [gnFailed, gnPending, gnRunning, gnBlocked] then
+    if (aResults[i].State in [gnFailed, gnRunning, gnBlocked]) or
+       ((aResults[i].State = gnPending) and
+        not aPartial) then
       exit;
   result := true;
 end;
@@ -225,6 +248,12 @@ type
     Index: PtrInt;
     Kind: INodeKind;
     Params, Inputs: variant;
+    Mode: (nsRun, nsDisabled, nsPinned);
+    Pin: variant;
+    OnErrorContinue: boolean;
+    Attempts: integer;
+    DelayMs: Int64;
+    Backoff: double;
     procedure Run(aContext: TFlowContext);
   end;
 
@@ -234,6 +263,7 @@ type
     Graph: TGraphDef;
     Input: variant;
     Owner: TObject;
+    Secrets: ISecretStore;
     OnNode: TOnGraphNode;
     Results: TGraphNodeResultDynArray;
     procedure Journal(aFlow: TFlow; aStep: TOrmFlowStep);
@@ -259,7 +289,44 @@ procedure TNodeStep.Run(aContext: TFlowContext);
 var
   run: TNodeRun;
   previous: pointer;
+  first: variant;
+  wait: Int64;
+  i: integer;
 begin
+  if Mode = nsPinned then
+  begin
+    aContext.Output := _ObjFast([
+      'value', Pin,
+      'route', '']);
+    exit;
+  end;
+  if Mode = nsDisabled then
+  begin
+    // as if it was replaced by a link
+    if _Safe(Inputs)^.Count > 0 then
+      first := _Safe(Inputs)^.Values[0]
+    else
+      SetVariantNull(first);
+    aContext.Output := _ObjFast([
+      'value', first,
+      'route', '']);
+    exit;
+  end;
+  if (aContext.Attempt > 1) and
+     (DelayMs > 0) then
+  begin
+    wait := DelayMs;
+    for i := 3 to aContext.Attempt do
+      wait := Round(wait * Backoff);
+    while wait > 0 do
+    begin
+      if (aContext.Cancel <> nil) and
+         aContext.Cancel.Cancelled then
+        EGraph.RaiseU('cancelled');
+      SleepHiRes(20);
+      dec(wait, 20);
+    end;
+  end;
   run := TNodeRun.Create;
   try
     run.NodeId := Owner.Graph.Nodes[Index].Id;
@@ -271,11 +338,29 @@ begin
     run.Attempt := aContext.Attempt;
     run.PreviousError := aContext.PreviousError;
     run.Host := aContext;
+    run.Secrets := Owner.Secrets;
     run.Priced := true;
     previous := CurrentStep;
     CurrentStep := self;
     try
-      Kind.Execute(run);
+      try
+        Kind.Execute(run);
+      except
+        on E: Exception do
+        begin
+          // the last failure of a node which continues goes to its error
+          // output, unless the run is being stopped
+          if not OnErrorContinue or
+             (aContext.Attempt < Attempts) or
+             ((aContext.Cancel <> nil) and
+              aContext.Cancel.Cancelled) then
+            raise;
+          run.Output := _ObjFast([
+            'message', StringToUtf8(E.Message),
+            'node', run.NodeId]);
+          run.Route := ERROR_PORT;
+        end;
+      end;
     finally
       CurrentStep := previous;
       // a node may also have set them directly to the context
@@ -325,11 +410,12 @@ begin
   fRegistry := aRegistry;
   fConcurrency := 4;
   fAttempts := 1;
+  fSecrets := TEnvSecrets.Create;
 end;
 
 function TGraphRunner.Execute(aGraph: TGraphDef; aFlow: TFlow;
   const aInput: variant; const aOnNode: TOnGraphNode;
-  aOwner: TObject): TGraphNodeResultDynArray;
+  aOwner: TObject; const aTarget: RawUtf8): TGraphNodeResultDynArray;
 var
   exec: TGraphExecution;
   errors: TRawUtf8DynArray;
@@ -338,10 +424,13 @@ var
   objs: array of TNodeStep;
   flowResults: TFlowResultDynArray;
   outputs: variant;
-  given, blocker: RawUtf8;
+  given, blocker, pinned, onError: RawUtf8;
   changed: boolean;
   decided: integer;
-  i, n: PtrInt;
+  needed: array of boolean;
+  pin: variant;
+  i, n, node, err: PtrInt;
+  delay: double;
 
   function Final(aIndex: PtrInt): boolean;
   begin
@@ -354,9 +443,14 @@ var
     s: PtrInt;
   begin
     s := aGraph.IndexOf(aLink.Source);
-    result := (exec.Results[s].State = gnCompleted) and
-              ((exec.Results[s].Route = '') or
-               (exec.Results[s].Route = aLink.SourcePort));
+    result := exec.Results[s].State = gnCompleted;
+    if not result then
+      exit;
+    if aLink.SourcePort = ERROR_PORT then
+      result := exec.Results[s].Route = ERROR_PORT
+    else
+      result := (exec.Results[s].Route = '') or
+                (exec.Results[s].Route = aLink.SourcePort);
   end;
 
   /// 0 if some inputs are not known yet, 1 to execute, 2 to skip, 3 if
@@ -394,23 +488,57 @@ var
   /// the values received by each input port: several links make an array
   function InputsOf(aIndex: PtrInt): variant;
   var
-    l, s, v: PtrInt;
+    l, s, v, n, p: PtrInt;
     d: PDocVariantData;
     port: RawUtf8;
+    info: TNodeKindInfo;
+    sorted: TIntegerDynArray;
+    many: boolean;
     several: TRawUtf8DynArray;
     list: variant;
   begin
     result := _ObjFast([]);
     d := @TDocVariantData(result);
     several := nil;
+    info := fRegistry.Find(aGraph.Nodes[aIndex].Kind).Info;
+    // the same links give the same value, wherever they were drawn first
+    sorted := nil;
     for l := 0 to high(aGraph.Links) do
       if (aGraph.Links[l].Target = aGraph.Nodes[aIndex].Id) and
          IsAlive(aGraph.Links[l]) then
       begin
+        n := length(sorted);
+        SetLength(sorted, n + 1);
+        while (n > 0) and
+              (StrComp(pointer(aGraph.Links[sorted[n - 1]].Source),
+                 pointer(aGraph.Links[l].Source)) > 0) do
+        begin
+          sorted[n] := sorted[n - 1];
+          dec(n);
+        end;
+        sorted[n] := l;
+      end;
+    for n := 0 to high(sorted) do
+      begin
+        l := sorted[n];
         s := aGraph.IndexOf(aGraph.Links[l].Source);
         port := aGraph.Links[l].TargetPort;
         v := d^.GetValueIndex(port);
-        if v < 0 then
+        many := false;
+        for p := 0 to high(info.Inputs) do
+          if info.Inputs[p].Name = port then
+            many := info.Inputs[p].Many;
+        if many and
+           (v < 0) then
+        begin
+          // a list is a list, even with one link
+          AddRawUtf8(several, port);
+          TDocVariantData(list).InitFast(dvArray);
+          TDocVariantData(list).AddItem(exec.Results[s].Output);
+          d^.AddValue(port, list);
+          VarClear(list);
+        end
+        else if v < 0 then
           d^.AddValue(port, exec.Results[s].Output)
         else if FindRawUtf8(several, port) >= 0 then
           TDocVariantData(d^.Values[v]).AddItem(exec.Results[s].Output)
@@ -468,6 +596,27 @@ begin
       exec.Results[i].Id := aGraph.Nodes[i].Id;
       exec.Results[i].Priced := true;
     end;
+    exec.Secrets := fSecrets;
+    // up to a node: this node and what it needs
+    SetLength(needed, length(aGraph.Nodes));
+    node := aGraph.IndexOf(aTarget);
+    if (aTarget <> '') and
+       (node < 0) then
+      EGraph.RaiseUtf8('Unknown node [%]', [aTarget]);
+    for i := 0 to high(needed) do
+      needed[i] := (node < 0) or
+                   (i = node);
+    if node >= 0 then
+      repeat
+        changed := false;
+        for i := 0 to high(aGraph.Links) do
+          if needed[aGraph.IndexOf(aGraph.Links[i].Target)] and
+             not needed[aGraph.IndexOf(aGraph.Links[i].Source)] then
+          begin
+            needed[aGraph.IndexOf(aGraph.Links[i].Source)] := true;
+            changed := true;
+          end;
+      until not changed;
     TDocVariantData(outputs).InitFast(dvObject);
     aFlow.OnJournal := exec.Journal;
     try
@@ -477,7 +626,8 @@ begin
         repeat
           changed := false;
           for i := 0 to high(aGraph.Nodes) do
-            if exec.Results[i].State = gnPending then
+            if needed[i] and
+               (exec.Results[i].State = gnPending) then
             begin
               decided := Decide(i, blocker);
               if decided < 2 then
@@ -499,7 +649,8 @@ begin
             end;
         until not changed;
         for i := 0 to high(aGraph.Nodes) do
-          if (exec.Results[i].State = gnPending) and
+          if needed[i] and
+             (exec.Results[i].State = gnPending) and
              (Decide(i, blocker) = 1) then
             AddInteger(ready, i);
         if ready = nil then
@@ -515,10 +666,41 @@ begin
             objs[n].Owner := exec;
             objs[n].Index := ready[i];
             objs[n].Kind := fRegistry.Find(aGraph.Nodes[ready[i]].Kind);
+            node := ready[i];
+            pinned := '';
+            if DocGet(aGraph.Nodes[node].Settings, SETTING_PIN, pin) and
+               not VarIsEmptyOrNull(pin) then
+            begin
+              objs[n].Mode := nsPinned;
+              objs[n].Pin := pin;
+              pinned := VariantSaveJson(pin);
+            end
+            else if IdemPropNameU(NodeSetting(aGraph.Nodes[node],
+                      SETTING_DISABLED), 'true') then
+              objs[n].Mode := nsDisabled;
+            VarClear(pin);
+            onError := NodeSetting(aGraph.Nodes[node], SETTING_ON_ERROR);
+            objs[n].OnErrorContinue := onError = 'continue';
+            objs[n].Attempts := fAttempts;
+            err := GetInteger(pointer(NodeSetting(aGraph.Nodes[node],
+              SETTING_RETRIES)));
+            if err > 0 then
+              objs[n].Attempts := err + 1;
+            delay := GetExtended(pointer(NodeSetting(aGraph.Nodes[node],
+              SETTING_RETRY_DELAY)));
+            if delay > 0 then
+              objs[n].DelayMs := Round(delay * 1000);
+            objs[n].Backoff := GetExtended(pointer(NodeSetting(
+              aGraph.Nodes[node], SETTING_RETRY_BACKOFF)));
+            if objs[n].Backoff < 1 then
+              objs[n].Backoff := 1;
             try
               objs[n].Inputs := InputsOf(ready[i]);
-              objs[n].Params := ParamsOf(ready[i], objs[n].Kind.Info,
-                objs[n].Inputs);
+              if objs[n].Mode = nsRun then
+                objs[n].Params := ParamsOf(ready[i], objs[n].Kind.Info,
+                  objs[n].Inputs)
+              else
+                objs[n].Params := _ObjFast([]);
             except
               on E: Exception do
               begin
@@ -537,8 +719,10 @@ begin
             steps[n] := FlowStep(aGraph.Nodes[ready[i]].Id,
               Fingerprint([aGraph.Nodes[ready[i]].Kind,
                 VariantSaveJson(objs[n].Params),
-                VariantSaveJson(objs[n].Inputs), given]),
-              objs[n].Run, fAttempts);
+                VariantSaveJson(objs[n].Inputs), given,
+                Int32ToUtf8(objs[n].Kind.Info.Version),
+                Int32ToUtf8(ord(objs[n].Mode)), pinned, onError]),
+              objs[n].Run, objs[n].Attempts);
             inc(n);
           end;
           SetLength(steps, n);

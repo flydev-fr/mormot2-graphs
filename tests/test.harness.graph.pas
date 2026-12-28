@@ -45,6 +45,8 @@ type
     FailText: RawUtf8;
     Patient: boolean;
     Spoil: boolean;
+    /// fails until this attempt
+    FailUntil: integer;
     constructor Create; reintroduce;
     procedure Execute(aRun: TNodeRun); override;
   end;
@@ -56,6 +58,11 @@ type
     Status: integer;
     Body: RawUtf8;
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+  TFakeSecrets = class(TInterfacedObject, ISecretStore)
+  public
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
   end;
 
   TTestGraph = class(TSynTestCase)
@@ -80,6 +87,8 @@ type
     procedure Branches;
     procedure Failures;
     procedure Injection;
+    procedure NodeSettings;
+    procedure LogicNodes;
     procedure Requests;
     procedure Network;
     procedure Agents;
@@ -122,11 +131,21 @@ begin
     SleepHiRes(10);
     dec(left, 10);
   end;
+  if aRun.Attempt < FailUntil then
+    EGraph.RaiseUtf8('attempt % is too early', [aRun.Attempt]);
   txt := aRun.Param('text');
   if (FailText <> '') and
      (txt = FailText) then
     EGraph.RaiseUtf8('% is not accepted', [txt]);
   aRun.Output := _ObjFast(['text', txt]);
+end;
+
+
+function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+begin
+  result := aName = 'TOKEN_X';
+  if result then
+    aValue := 's3cr3t';
 end;
 
 
@@ -529,6 +548,198 @@ begin
       Check(Find(r, 'j').Resumed);
       CheckEqual(VariantSaveJson(_Safe(Find(r, 'j').Output)^.Value['at']),
         '48.8566137');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.NodeSettings;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  errors: TRawUtf8DynArray;
+  f: TFlow;
+  input: variant;
+  n: integer;
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual', '{"payload":"{\"n\":1}"}');
+      g.AddNode('x', 'test.echo', '{"text":"boom"}');
+      g.AddNode('h', 'test.echo', '{"text":"{{in.message}}"}');
+      g.AddNode('ok', 'test.echo');
+      g.AddLink('t', 'out', 'x', 'in');
+      g.AddLink('x', 'error', 'h', 'in');
+      g.AddLink('x', 'out', 'ok', 'in');
+      // an error link needs a node which continues
+      errors := ValidateGraph(g, fRegistry);
+      CheckEqual(length(errors), 1);
+      g.Nodes[1].Settings := _JsonFast('{"onError":"continue"}');
+      CheckEqual(length(ValidateGraph(g, fRegistry)), 0);
+      // a failure follows the error output, and the run goes on
+      fEcho.FailText := 'boom';
+      r := Run(g, 'err', '');
+      Check(GraphSucceeded(r));
+      Check(Find(r, 'x').State = gnCompleted);
+      CheckEqual(Find(r, 'x').Route, 'error');
+      CheckEqual(_Safe(Find(r, 'h').Output)^.U['text'], 'boom is not accepted');
+      Check(Find(r, 'ok').State = gnSkipped);
+      // without failure, the error output is not followed
+      fEcho.FailText := '';
+      r := Run(g, 'err2', '');
+      CheckEqual(Find(r, 'x').Route, '');
+      Check(Find(r, 'h').State = gnSkipped);
+      Check(Find(r, 'ok').State = gnCompleted);
+      // retries, with a delay
+      g.Nodes[1].Settings := _JsonFast('{"retries":2,"retryDelay":0.05}');
+      g.Links[1].SourcePort := 'out';
+      fEcho.FailUntil := 3;
+      r := Run(g, 'retry', '');
+      Check(Find(r, 'x').State = gnCompleted);
+      CheckEqual(Find(r, 'x').Attempt, 3);
+      g.Nodes[1].Settings := _JsonFast('{"retries":1}');
+      r := Run(g, 'retry2', '');
+      Check(Find(r, 'x').State = gnFailed);
+      CheckEqual(Find(r, 'x').Attempt, 2);
+      fEcho.FailUntil := 0;
+      // a disabled node is as a link
+      g.Nodes[1].Settings := _JsonFast('{"disabled":true}');
+      g.Nodes[3].Params := _JsonFast('{"text":"{{in.n}}"}');
+      n := fEcho.Count;
+      r := Run(g, 'off', '');
+      CheckEqual(_Safe(Find(r, 'ok').Output)^.U['text'], '1');
+      CheckEqual(fEcho.Count, n + 1, 'x was not executed, h has no message');
+      // a pinned node gives its pin
+      g.Nodes[1].Settings := _JsonFast('{"pin":{"n":7}}');
+      n := fEcho.Count;
+      r := Run(g, 'off', '');
+      CheckEqual(_Safe(Find(r, 'ok').Output)^.U['text'], '7');
+      CheckEqual(fEcho.Count, n + 1, 'x was not executed, h has no message');
+      Check(Find(r, 't').Resumed);
+      // up to a node
+      g.Nodes[1].Settings := _ObjFast([]);
+      f := TFlow.Create(fDb.Flows, 'partial');
+      try
+        r := fRunner.Execute(g, f, input, nil, nil, 'x');
+      finally
+        f.Free;
+      end;
+      Check(Find(r, 'x').State = gnCompleted);
+      Check(Find(r, 'ok').State = gnPending);
+      Check(GraphSucceeded(r, true));
+      Check(not GraphSucceeded(r));
+      // what a graph may not have
+      g.Nodes[1].Settings := _JsonFast('{"onError":"maybe"}');
+      CheckEqual(length(ValidateGraph(g, fRegistry)), 1);
+      g.Nodes[1].Settings := _ObjFast([]);
+      g.Nodes[1].Params := _JsonFast('{"txet":"x"}');
+      errors := ValidateGraph(g, fRegistry);
+      CheckEqual(length(errors), 1);
+      Check(PosEx('unknown parameter [txet]', errors[0]) > 0);
+      g.Nodes[1].Params := _ObjFast([]);
+      g.AddNode('T', 'test.echo');
+      CheckEqual(length(ValidateGraph(g, fRegistry)), 1, 'same name');
+      g.Nodes[4].Id := 'u';
+      g.Nodes[4].Kind := 'http.request';
+      errors := ValidateGraph(g, fRegistry);
+      CheckEqual(length(errors), 1);
+      Check(PosEx('needs a value for [URL]', errors[0]) > 0);
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.LogicNodes;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+begin
+  Open;
+  try
+    fRunner.Secrets := TFakeSecrets.Create;
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual', '{"payload":"{\"list\":[{\"n\":1,' +
+        '\"k\":\"a\"},{\"n\":5,\"k\":\"b\"},{\"n\":9,\"k\":\"c\"}],' +
+        '\"kind\":\"b\",\"none\":\"\"}"}');
+      g.AddNode('f', 'filter', '{"items":"{{in.list}}","value":"{{item.n}}",' +
+        '"operator":"greater than","operand":"3"}');
+      g.AddNode('m', 'map',
+        '{"each":"{\"key\":\"{{item.k}}\",\"pos\":\"{{index}}\"}"}');
+      g.AddNode('s', 'switch', '{"value":"{{in.kind}}","case1":"a","case2":"b"}');
+      g.AddNode('a', 'test.echo', '{"text":"A"}');
+      g.AddNode('b', 'test.echo', '{"text":"B"}');
+      g.AddNode('mg', 'merge');
+      g.AddNode('one', 'merge');
+      g.AddNode('st', 'stop');
+      g.AddNode('never', 'test.echo', '{"text":"never"}');
+      g.AddNode('w', 'wait', '{"seconds":"0.05"}');
+      g.AddNode('h', 'http.request', '{"url":"http://example.test/",' +
+        '"headers":"X-A: 1","auth":"bearer","secret":"TOKEN_X"}');
+      g.AddNode('nosecret', 'http.request', '{"url":"http://example.test/",' +
+        '"auth":"header","secret":"MISSING"}');
+      g.AddNode('cmp', 'condition',
+        '{"value":"{{in.none}}","operator":"less than","operand":"5"}');
+      g.AddLink('t', 'out', 'f', 'in');
+      g.AddLink('f', 'out', 'm', 'in');
+      g.AddLink('t', 'out', 's', 'in');
+      g.AddLink('s', 'case1', 'a', 'in');
+      g.AddLink('s', 'case2', 'b', 'in');
+      g.AddLink('m', 'out', 'mg', 'in');
+      g.AddLink('b', 'out', 'mg', 'in');
+      g.AddLink('b', 'out', 'one', 'in');
+      g.AddLink('t', 'out', 'st', 'in');
+      g.AddLink('st', 'out', 'never', 'in');
+      g.AddLink('t', 'out', 'w', 'in');
+      g.AddLink('t', 'out', 'cmp', 'in');
+      CheckEqual(RawUtf8ArrayToCsv(ValidateGraph(g, fRegistry)), '');
+      r := Run(g, 'logic', '');
+      CheckEqual(_Safe(Find(r, 'f').Output)^.Count, 2);
+      CheckEqual(VariantSaveJson(Find(r, 'm').Output),
+        '[{"key":"b","pos":0},{"key":"c","pos":1}]');
+      CheckEqual(Find(r, 's').Route, 'case2');
+      Check(Find(r, 'a').State = gnSkipped);
+      // a list is sorted by source, and is a list even with one link
+      CheckEqual(VariantSaveJson(Find(r, 'mg').Output),
+        '[{"text":"B"},[{"key":"b","pos":0},{"key":"c","pos":1}]]');
+      CheckEqual(VariantSaveJson(Find(r, 'one').Output), '[{"text":"B"}]');
+      Check(Find(r, 'st').State = gnCompleted);
+      Check(Find(r, 'never').State = gnSkipped);
+      CheckEqual(_Safe(Find(r, 'w').Output)^.U['kind'], 'b');
+      // a secret is given to the server, and to nothing else
+      Check(Find(r, 'h').State = gnCompleted);
+      CheckEqual(length(fHttp.Calls), 1);
+      if length(fHttp.Calls) = 1 then
+        CheckEqual(fHttp.Calls[0].Headers,
+          'X-A: 1'#13#10'Authorization: Bearer s3cr3t');
+      Check(PosEx('s3cr3t', VariantSaveJson(Find(r, 'h').Output)) = 0);
+      Check(Find(r, 'nosecret').State = gnFailed);
+      Check(PosEx('[MISSING] is unknown', Find(r, 'nosecret').Error) > 0);
+      // a threshold is not compared with nothing
+      Check(Find(r, 'cmp').State = gnFailed);
+      // the other modes of a merge
+      g.Nodes[6].Params := _JsonFast('{"mode":"concat"}');
+      g.Nodes[7].Params := _JsonFast('{"mode":"first"}');
+      r := Run(g, 'logic', '');
+      CheckEqual(VariantSaveJson(Find(r, 'mg').Output),
+        '[{"text":"B"},{"key":"b","pos":0},{"key":"c","pos":1}]');
+      CheckEqual(VariantSaveJson(Find(r, 'one').Output), '{"text":"B"}');
+      Check(Find(r, 'm').Resumed);
+      // a stop may also fail the run
+      g.Nodes[8].Params := _JsonFast(
+        '{"mode":"fail the run","message":"not today"}');
+      r := Run(g, 'logic', '');
+      Check(Find(r, 'st').State = gnFailed);
+      CheckEqual(Find(r, 'st').Error, 'not today');
+      Check(Find(r, 'never').State = gnBlocked);
     finally
       g.Free;
     end;
@@ -1061,11 +1272,12 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 5);
+    CheckEqual(_Safe(catalog)^.Count, 11);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
-    CheckEqual(kinds, 'trigger.manual http.request condition compose test.echo ');
+    CheckEqual(kinds, 'trigger.manual http.request condition compose switch ' +
+      'merge map filter wait stop test.echo ');
     e := _Safe(_Safe(catalog)^.Values[2]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');
@@ -1202,6 +1414,19 @@ begin
     fEcho.DelayMs := 0;
     fEcho.Patient := false;
     CheckEqual(_Safe(svc.Run(id))^.U['state'], 'stopped');
+    // up to a node: what is after it, or beside it, is left
+    other := svc.StartUpTo('diamond', _JsonFast('{"go":"yes"}'), 0, 'a');
+    Check(impl.WaitFor(other, 10000));
+    run := svc.Run(other);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 3, 't, c and a');
+    try
+      svc.StartUpTo('diamond', input, 0, 'nope');
+      Check(false, 'unknown node');
+    except
+      on EGraph do
+        ;
+    end;
     // a run tells what its last execution did, with the graph it executed
     loaded := g.ToVariant;
     _Safe(loaded)^.A_['nodes']^.Delete(4);

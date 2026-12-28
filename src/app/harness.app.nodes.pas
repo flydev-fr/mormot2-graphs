@@ -25,6 +25,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.buffers,
   mormot.core.data,
   mormot.core.json,
   mormot.core.variants,
@@ -86,6 +87,50 @@ type
     procedure Execute(aRun: TNodeRun); override;
   end;
 
+  /// switch: follow the output of the first case equal to its value
+  TSwitchNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// wait: give its input after some seconds
+  // - the wait starts again if the process is restarted meanwhile
+  TWaitNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// merge: one value from the values of all its links
+  TMergeNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// map: one value built for each item of an array
+  // - {{item}} and {{index}} are known in its "each" parameter
+  TMapNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// filter: the items of an array which match a condition
+  TFilterNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// stop: end its branch quietly, or fail the run with a message
+  TStopNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
 /// compare two texts as the condition node does
 // - raise EGraph on unknown operator
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -112,6 +157,12 @@ begin
     aRegistry.Register(TAgentNode.Create(aStage));
   aRegistry.Register(TConditionNode.Create);
   aRegistry.Register(TComposeNode.Create);
+  aRegistry.Register(TSwitchNode.Create);
+  aRegistry.Register(TMergeNode.Create);
+  aRegistry.Register(TMapNode.Create);
+  aRegistry.Register(TFilterNode.Create);
+  aRegistry.Register(TWaitNode.Create);
+  aRegistry.Register(TStopNode.Create);
 end;
 
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -144,6 +195,9 @@ begin
       begin
         a := GetExtended(pointer(TrimU(aValue)), e1);
         b := GetExtended(pointer(TrimU(aOperand)), e2);
+        // a threshold compared with nothing is a mistake, not a result
+        if TrimU(aValue) = '' then
+          EGraph.RaiseUtf8('Nothing to compare with [%]', [aOperand]);
         if (e1 = 0) and
            (e2 = 0) and
            (TrimU(aValue) <> '') and
@@ -206,6 +260,11 @@ begin
   AddField('headers', 'Headers', nfHeaders);
   AddField('body', 'Body', nfJson);
   AddField('failOnError', 'Fail on error status', nfBoolean, 'true');
+  AddField('auth', 'Authentication', nfChoice, 'none',
+    'none,bearer,basic,header');
+  AddField('secret', 'Secret name', nfSecret);
+  AddField('authHeader', 'Header of the secret', nfText, 'X-Api-Key');
+  Required(['url']);
 end;
 
 procedure THttpRequestNode.Execute(aRun: TNodeRun);
@@ -213,7 +272,8 @@ var
   call: THttpCall;
   reply: THttpReply;
   body: variant;
-  short: RawUtf8;
+  short, auth: RawUtf8;
+  secret: SpiUtf8;
 begin
   call.Method := UpperCaseU(TrimU(aRun.Param('method')));
   call.Url := TrimU(aRun.Param('url'));
@@ -221,6 +281,27 @@ begin
   call.Body := aRun.Param('body');
   if call.Method = '' then
     call.Method := 'GET';
+  // the secret is only known here: not in the parameters, nor in the journal
+  secret := aRun.Secret('secret');
+  auth := aRun.Param('auth');
+  if (auth <> '') and
+     (auth <> 'none') then
+  begin
+    if secret = '' then
+      EGraph.RaiseUtf8('The % authentication needs a secret', [auth]);
+    if (PosExChar(#13, secret) > 0) or
+       (PosExChar(#10, secret) > 0) then
+      EGraph.RaiseU('The secret has a line feed');
+    if auth = 'bearer' then
+      secret := 'Authorization: Bearer ' + secret
+    else if auth = 'basic' then
+      secret := 'Authorization: Basic ' + BinToBase64(secret)
+    else
+      secret := TrimU(aRun.Param('authHeader')) + ': ' + secret;
+    if call.Headers <> '' then
+      call.Headers := call.Headers + #13#10;
+    call.Headers := call.Headers + secret;
+  end;
   if not IdemPChar(pointer(call.Url), 'HTTP://') and
      not IdemPChar(pointer(call.Url), 'HTTPS://') then
     EGraph.RaiseUtf8('[%] is not an http or https URL', [call.Url]);
@@ -322,6 +403,248 @@ procedure TComposeNode.Execute(aRun: TNodeRun);
 begin
   if not DocGet(aRun.Params, 'value', aRun.Output) then
     RawUtf8ToVariant('', aRun.Output);
+end;
+
+
+{ TSwitchNode }
+
+constructor TSwitchNode.Create;
+begin
+  inherited Create('switch', 'Switch', 'Follows the first case which matches',
+    'Logic', 'view-list-symbolic', 'purple');
+  AddInput('in', 'Value');
+  AddOutput('case1', 'Case 1');
+  AddOutput('case2', 'Case 2');
+  AddOutput('case3', 'Case 3');
+  AddOutput('case4', 'Case 4');
+  AddOutput('default', 'Otherwise');
+  AddField('value', 'Value', nfText, '{{in}}');
+  AddField('case1', 'Case 1');
+  AddField('case2', 'Case 2');
+  AddField('case3', 'Case 3');
+  AddField('case4', 'Case 4');
+end;
+
+procedure TSwitchNode.Execute(aRun: TNodeRun);
+var
+  value, name: RawUtf8;
+  i: integer;
+begin
+  value := aRun.Param('value');
+  aRun.Route := 'default';
+  for i := 1 to 4 do
+  begin
+    FormatUtf8('case%', [i], name);
+    if (aRun.Param(name) <> '') and
+       (aRun.Param(name) = value) then
+    begin
+      aRun.Route := name;
+      break;
+    end;
+  end;
+  aRun.Input('in', aRun.Output);
+end;
+
+
+{ TWaitNode }
+
+constructor TWaitNode.Create;
+begin
+  inherited Create('wait', 'Wait', 'Gives its input after some seconds',
+    'Logic', 'document-open-recent-symbolic', 'slate');
+  AddInput('in', 'Value');
+  AddOutput('out', 'Later');
+  AddField('seconds', 'Seconds', nfNumber, '5');
+end;
+
+procedure TWaitNode.Execute(aRun: TNodeRun);
+var
+  left: Int64;
+  err: integer;
+begin
+  left := Round(GetExtended(pointer(TrimU(aRun.Param('seconds'))), err) * 1000);
+  if (err <> 0) or
+     (left < 0) or
+     (left > 24 * 3600 * 1000) then
+    EGraph.RaiseUtf8('[%] is not a number of seconds, up to one day',
+      [aRun.Param('seconds')]);
+  while left > 0 do
+  begin
+    if (aRun.Cancel <> nil) and
+       aRun.Cancel.Cancelled then
+      EGraph.RaiseU('cancelled');
+    SleepHiRes(20);
+    dec(left, 20);
+  end;
+  aRun.Input('in', aRun.Output);
+end;
+
+
+{ TMergeNode }
+
+constructor TMergeNode.Create;
+begin
+  inherited Create('merge', 'Merge', 'One value from several links', 'Logic',
+    'view-paged-symbolic', 'teal');
+  AddInput('in', 'Values', 'json', {many=}true);
+  AddOutput('out', 'Result');
+  AddField('mode', 'Mode', nfChoice, 'list', 'list,object,concat,first');
+end;
+
+procedure TMergeNode.Execute(aRun: TNodeRun);
+var
+  mode: RawUtf8;
+  given: variant;
+  list, item: PDocVariantData;
+  i, j: PtrInt;
+begin
+  mode := aRun.Param('mode');
+  if not aRun.Input('in', given) then
+    given := _ArrFast([]);
+  list := _Safe(given);
+  if mode = 'first' then
+  begin
+    if list^.Count > 0 then
+      aRun.Output := list^.Values[0]
+    else
+      SetVariantNull(aRun.Output);
+  end
+  else if mode = 'object' then
+  begin
+    // the members of each object: the last one wins
+    aRun.Output := _ObjFast([]);
+    for i := 0 to list^.Count - 1 do
+    begin
+      if not _SafeObject(list^.Values[i], item) then
+        EGraph.RaiseUtf8('Value % is not an object', [i + 1]);
+      for j := 0 to item^.Count - 1 do
+        TDocVariantData(aRun.Output).AddOrUpdateValue(item^.Names[j],
+          item^.Values[j]);
+    end;
+  end
+  else if mode = 'concat' then
+  begin
+    // the items of each array, one after the other
+    aRun.Output := _ArrFast([]);
+    for i := 0 to list^.Count - 1 do
+      if _SafeArray(list^.Values[i], item) then
+        for j := 0 to item^.Count - 1 do
+          TDocVariantData(aRun.Output).AddItem(item^.Values[j])
+      else
+        TDocVariantData(aRun.Output).AddItem(list^.Values[i]);
+  end
+  else
+    aRun.Output := given;
+end;
+
+/// what the templates of an item may read
+function ItemScope(aRun: TNodeRun; const aItem: variant; aIndex: PtrInt): variant;
+begin
+  result := DetachedCopy(aRun.Inputs);
+  if not _Safe(result)^.IsObject then
+    result := _ObjFast([]);
+  TDocVariantData(result).AddOrUpdateValue('item', aItem);
+  TDocVariantData(result).AddOrUpdateValue('index', aIndex);
+  TDocVariantData(result).AddOrUpdateValue('$run', aRun.RunInput);
+end;
+
+function ItemsOf(aRun: TNodeRun): PDocVariantData;
+var
+  v: variant;
+begin
+  if not DocGet(aRun.Params, 'items', v) or
+     not _SafeArray(v, result) then
+    EGraph.RaiseU('The items should be an array');
+  // the array lives in the parameters of the run
+  result := _Safe(_Safe(aRun.Params)^.Values[
+    _Safe(aRun.Params)^.GetValueIndex('items')]);
+end;
+
+
+{ TMapNode }
+
+constructor TMapNode.Create;
+begin
+  inherited Create('map', 'Map', 'Builds a value for each item of a list',
+    'Logic', 'view-continuous-symbolic', 'teal');
+  AddInput('in', 'List');
+  AddOutput('out', 'Results');
+  AddField('items', 'Items', nfJson, '{{in}}');
+  AddField('each', 'For each item', nfRaw, '{{item}}');
+end;
+
+procedure TMapNode.Execute(aRun: TNodeRun);
+var
+  items: PDocVariantData;
+  each: variant;
+  i: PtrInt;
+begin
+  items := ItemsOf(aRun);
+  DocGet(aRun.Params, 'each', each);
+  aRun.Output := _ArrFast([]);
+  for i := 0 to items^.Count - 1 do
+    TDocVariantData(aRun.Output).AddItem(
+      ExpandField(nfJson, each, ItemScope(aRun, items^.Values[i], i)));
+end;
+
+
+{ TFilterNode }
+
+constructor TFilterNode.Create;
+begin
+  inherited Create('filter', 'Filter', 'Keeps the items which match', 'Logic',
+    'edit-find-symbolic', 'teal');
+  AddInput('in', 'List');
+  AddOutput('out', 'Kept');
+  AddField('items', 'Items', nfJson, '{{in}}');
+  AddField('value', 'Value of an item', nfRaw, '{{item}}');
+  AddField('operator', 'Operator', nfChoice, 'is not empty', OPERATORS);
+  AddField('operand', 'Compared to', nfRaw);
+end;
+
+procedure TFilterNode.Execute(aRun: TNodeRun);
+var
+  items: PDocVariantData;
+  value, operand, scope: variant;
+  op: RawUtf8;
+  i: PtrInt;
+begin
+  items := ItemsOf(aRun);
+  DocGet(aRun.Params, 'value', value);
+  if not DocGet(aRun.Params, 'operand', operand) then
+    RawUtf8ToVariant('', operand);
+  op := aRun.Param('operator');
+  aRun.Output := _ArrFast([]);
+  for i := 0 to items^.Count - 1 do
+  begin
+    scope := ItemScope(aRun, items^.Values[i], i);
+    if ConditionMatch(ValueText(ExpandField(nfText, value, scope)), op,
+         ValueText(ExpandField(nfText, operand, scope))) then
+      TDocVariantData(aRun.Output).AddItem(items^.Values[i]);
+  end;
+end;
+
+
+{ TStopNode }
+
+constructor TStopNode.Create;
+begin
+  inherited Create('stop', 'Stop', 'Ends its branch, or fails the run',
+    'Logic', 'process-stop-symbolic', 'red');
+  AddInput('in', 'Value');
+  AddOutput('out', 'Never');
+  AddField('mode', 'Mode', nfChoice, 'end the branch',
+    'end the branch,fail the run');
+  AddField('message', 'Message');
+end;
+
+procedure TStopNode.Execute(aRun: TNodeRun);
+begin
+  if aRun.Param('mode') = 'fail the run' then
+    EGraph.RaiseUtf8('%', [aRun.Param('message')]);
+  // no link starts from this output: what follows is skipped
+  aRun.Route := 'none';
+  aRun.Input('in', aRun.Output);
 end;
 
 

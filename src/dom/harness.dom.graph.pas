@@ -48,6 +48,8 @@ type
   // member, or a whole field, made of one template receives the value itself
   // - nfUrl encodes the values written after its first question mark
   // - nfHeaders refuses a value with a line feed
+  // - nfRaw is given as written: its node replaces its templates itself
+  // - nfSecret is the name of a secret, which the node asks when it runs
   TNodeFieldKind = (
     nfText,
     nfMultiline,
@@ -56,7 +58,9 @@ type
     nfChoice,
     nfJson,
     nfUrl,
-    nfHeaders);
+    nfHeaders,
+    nfRaw,
+    nfSecret);
 
   /// one input or output of a kind of node
   TNodePort = record
@@ -64,6 +68,8 @@ type
     Caption: RawUtf8;
     /// free text shown to the user, e.g. 'json' or 'files'
     DataType: RawUtf8;
+    /// an input which always receives an array, one item per link
+    Many: boolean;
   end;
   TNodePortDynArray = array of TNodePort;
 
@@ -76,6 +82,8 @@ type
     Default: RawUtf8;
     /// for nfChoice
     Choices: TRawUtf8DynArray;
+    /// a graph is not valid if this parameter is void
+    Required: boolean;
   end;
   TNodeFieldDynArray = array of TNodeField;
 
@@ -89,11 +97,21 @@ type
     /// symbolic icon name, and accent color name
     Icon: RawUtf8;
     Accent: RawUtf8;
+    /// to be changed when the same inputs give another result: the nodes
+    // of this kind are then executed again
+    Version: integer;
     Inputs: TNodePortDynArray;
     Outputs: TNodePortDynArray;
     Fields: TNodeFieldDynArray;
   end;
   TNodeKindInfoDynArray = array of TNodeKindInfo;
+
+  /// where the secrets are read, e.g. the environment variables
+  // - a graph, its journal and its events only know the name of a secret
+  ISecretStore = interface
+    ['{2D7A4C90-11B3-4E6F-8A52-7C9E0F1B3D64}']
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+  end;
 
   /// what a node receives, and should fill
   // - a node fails if its Execute raises an exception
@@ -125,10 +143,15 @@ type
     Priced: boolean;
     /// optional TOrmAgentSession identifier
     Session: TID;
+    /// where the secrets are - may be nil
+    Secrets: ISecretStore;
     /// a parameter as text
     function Param(const aName: RawUtf8): RawUtf8;
     function ParamInt(const aName: RawUtf8; aDefault: Int64 = 0): Int64;
     function ParamBool(const aName: RawUtf8): boolean;
+    /// the secret named by a nfSecret parameter - '' if this parameter is void
+    // - raise EGraph if this secret is unknown
+    function Secret(const aName: RawUtf8): SpiUtf8;
     /// the value of an input port - returns false if it received nothing
     function Input(const aPort: RawUtf8; out aValue: variant): boolean;
   end;
@@ -146,7 +169,8 @@ type
   protected
     fInfo: TNodeKindInfo;
     procedure AddInput(const aName, aCaption: RawUtf8;
-      const aDataType: RawUtf8 = 'json');
+      const aDataType: RawUtf8 = 'json'; aMany: boolean = false);
+    procedure Required(const aFields: array of RawUtf8);
     procedure AddOutput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json');
     procedure AddField(const aName, aCaption: RawUtf8;
@@ -185,6 +209,8 @@ type
     Params: variant;
     /// where an editor draws it: never read by the execution
     Layout: variant;
+    /// how it is executed, whatever its kind: see the SETTING_ constants
+    Settings: variant;
   end;
   TGraphNodeDynArray = array of TGraphNode;
 
@@ -324,6 +350,27 @@ type
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
   end;
 
+const
+  /// the output which every node has: it receives {"message":..} when the
+  // node failed and its "onError" setting is "continue"
+  ERROR_PORT = 'error';
+  /// TGraphNode.Settings: how many times a failed node is executed again
+  SETTING_RETRIES = 'retries';
+  /// TGraphNode.Settings: seconds before the first retry
+  SETTING_RETRY_DELAY = 'retryDelay';
+  /// TGraphNode.Settings: by how much the delay is multiplied at each retry
+  SETTING_RETRY_BACKOFF = 'retryBackoff';
+  /// TGraphNode.Settings: "stop" by default, or "continue" to follow the
+  // error output instead of failing
+  SETTING_ON_ERROR = 'onError';
+  /// TGraphNode.Settings: true to give its first input as its output
+  SETTING_DISABLED = 'disabled';
+  /// TGraphNode.Settings: a value to be its output, instead of executing it
+  SETTING_PIN = 'pin';
+
+/// a setting of a node as text - '' if not set
+function NodeSetting(const aNode: TGraphNode; const aName: RawUtf8): RawUtf8;
+
 /// what is wrong in a graph - returns nil if it can be executed
 function ValidateGraph(aGraph: TGraphDef;
   aRegistry: TNodeRegistry): TRawUtf8DynArray;
@@ -372,7 +419,7 @@ implementation
 const
   FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
     'text', 'multiline', 'number', 'boolean', 'choice', 'json', 'url',
-    'headers');
+    'headers', 'raw', 'secret');
   RUN_TXT: array[TGraphRunState] of RawUtf8 = (
     'running', 'completed', 'failed', 'stopped');
 
@@ -604,6 +651,9 @@ begin
       txt := ExpandText(txt, aScope, emUrl);
     nfHeaders:
       txt := ExpandText(txt, aScope, emHeaders);
+    nfRaw,
+    nfSecret:
+      ;
   else
     txt := ExpandText(txt, aScope, emText);
   end;
@@ -635,6 +685,19 @@ begin
     result := aDefault;
 end;
 
+function TNodeRun.Secret(const aName: RawUtf8): SpiUtf8;
+var
+  name: RawUtf8;
+begin
+  result := '';
+  name := TrimU(Param(aName));
+  if name = '' then
+    exit;
+  if (Secrets = nil) or
+     not Secrets.Get(name, result) then
+    EGraph.RaiseUtf8('The secret [%] is unknown', [name]);
+end;
+
 function TNodeRun.ParamBool(const aName: RawUtf8): boolean;
 var
   txt: RawUtf8;
@@ -663,9 +726,21 @@ begin
   fInfo.Category := aCategory;
   fInfo.Icon := aIcon;
   fInfo.Accent := aAccent;
+  fInfo.Version := 1;
 end;
 
-procedure TNodeKind.AddInput(const aName, aCaption, aDataType: RawUtf8);
+procedure TNodeKind.Required(const aFields: array of RawUtf8);
+var
+  i, f: PtrInt;
+begin
+  for i := 0 to high(aFields) do
+    for f := 0 to high(fInfo.Fields) do
+      if fInfo.Fields[f].Name = aFields[i] then
+        fInfo.Fields[f].Required := true;
+end;
+
+procedure TNodeKind.AddInput(const aName, aCaption, aDataType: RawUtf8;
+  aMany: boolean);
 var
   n: PtrInt;
 begin
@@ -674,6 +749,7 @@ begin
   fInfo.Inputs[n].Name := aName;
   fInfo.Inputs[n].Caption := aCaption;
   fInfo.Inputs[n].DataType := aDataType;
+  fInfo.Inputs[n].Many := aMany;
 end;
 
 procedure TNodeKind.AddOutput(const aName, aCaption, aDataType: RawUtf8);
@@ -707,6 +783,9 @@ begin
 end;
 
 
+function HasPort(const aPorts: TNodePortDynArray; const aName: RawUtf8): boolean;
+  forward;
+
 { TNodeRegistry }
 
 procedure TNodeRegistry.Register(const aKind: INodeKind);
@@ -715,6 +794,9 @@ var
   n: PtrInt;
 begin
   id := aKind.Info.Id;
+  if HasPort(aKind.Info.Outputs, ERROR_PORT) then
+    EGraph.RaiseUtf8('%.Register: [%] is the output of every node', [self,
+      ERROR_PORT]);
   if (id = '') or
      (FindRawUtf8(fIds, id) >= 0) then
     EGraph.RaiseUtf8('%.Register: [%] is empty or already known', [self, id]);
@@ -755,7 +837,8 @@ begin
     TDocVariantData(result).AddItem(_ObjFast([
       'name', aPorts[i].Name,
       'caption', aPorts[i].Caption,
-      'type', aPorts[i].DataType]));
+      'type', aPorts[i].DataType,
+      'many', aPorts[i].Many]));
 end;
 
 function ToVariant(const aInfo: TNodeKindInfo): variant;
@@ -774,7 +857,8 @@ begin
       'caption', aInfo.Fields[i].Caption,
       'kind', FIELD_TXT[aInfo.Fields[i].Kind],
       'default', aInfo.Fields[i].Default,
-      'choices', choices]));
+      'choices', choices,
+      'required', aInfo.Fields[i].Required]));
     VarClear(choices);
   end;
   result := _ObjFast([
@@ -835,6 +919,9 @@ begin
          not _Safe(Nodes[i].Params)^.IsObject then
         Nodes[i].Params := _ObjFast([]);
       DocGet(list^.Values[i], 'layout', Nodes[i].Layout);
+      if not DocGet(list^.Values[i], 'settings', Nodes[i].Settings) or
+         not _Safe(Nodes[i].Settings)^.IsObject then
+        Nodes[i].Settings := _ObjFast([]);
     end;
   end;
   if doc^.GetAsArray('links', list) then
@@ -869,6 +956,8 @@ begin
       TDocVariantData(item).AddValue('params', Nodes[i].Params);
     if not VarIsEmptyOrNull(Nodes[i].Layout) then
       TDocVariantData(item).AddValue('layout', Nodes[i].Layout);
+    if _Safe(Nodes[i].Settings)^.Count > 0 then
+      TDocVariantData(item).AddValue('settings', Nodes[i].Settings);
     TDocVariantData(n).AddItem(item);
     VarClear(item);
   end;
@@ -903,6 +992,7 @@ begin
   SetLength(Nodes, result + 1);
   Nodes[result].Id := aId;
   Nodes[result].Kind := aKind;
+  Nodes[result].Settings := _ObjFast([]);
   if aParams = '' then
     Nodes[result].Params := _ObjFast([])
   else
@@ -968,6 +1058,16 @@ begin
     aOrder := nil;
 end;
 
+function NodeSetting(const aNode: TGraphNode; const aName: RawUtf8): RawUtf8;
+var
+  v: variant;
+begin
+  if DocGet(aNode.Settings, aName, v) then
+    result := ValueText(v)
+  else
+    result := '';
+end;
+
 function ValidId(const aId: RawUtf8): boolean;
 var
   i: PtrInt;
@@ -1002,9 +1102,10 @@ var
   paths: TRawUtf8DynArray;
   kind: INodeKind;
   name, head: RawUtf8;
-  i, j, k, s, t, o: PtrInt;
+  i, j, k, s, t, o, f: PtrInt;
   p: PUtf8Char;
   d: PDocVariantData;
+  value: variant;
 
   procedure Error(const aFormat: RawUtf8; const aArgs: array of const);
   begin
@@ -1025,8 +1126,19 @@ begin
     name := aGraph.Nodes[i].Id;
     if not ValidId(name) then
       Error('Node % has an invalid identifier [%]', [i + 1, name])
-    else if aGraph.IndexOf(name) <> i then
-      Error('Several nodes are named [%]', [name]);
+    else
+      // a template finds a node whatever its case
+      for j := 0 to i - 1 do
+        if IdemPropNameU(aGraph.Nodes[j].Id, name) then
+        begin
+          Error('Several nodes are named [%]', [name]);
+          break;
+        end;
+    head := NodeSetting(aGraph.Nodes[i], SETTING_ON_ERROR);
+    if (head <> '') and
+       (head <> 'stop') and
+       (head <> 'continue') then
+      Error('Node [%] has an unknown onError [%]', [name, head]);
     kind := aRegistry.Find(aGraph.Nodes[i].Kind);
     if kind = nil then
       Error('Node [%] has an unknown kind [%]', [name, aGraph.Nodes[i].Kind])
@@ -1043,6 +1155,12 @@ begin
       t := aGraph.IndexOf(Target);
       if s < 0 then
         Error('A link starts from the unknown node [%]', [Source])
+      else if SourcePort = ERROR_PORT then
+      begin
+        if NodeSetting(aGraph.Nodes[s], SETTING_ON_ERROR) <> 'continue' then
+          Error('Node [%] has an error link, but does not continue on error',
+            [Source]);
+      end
       else if known[s] and
               not HasPort(infos[s].Outputs, SourcePort) then
         Error('Node [%] has no output [%]', [Source, SourcePort]);
@@ -1078,7 +1196,18 @@ begin
     d := _Safe(aGraph.Nodes[i].Params);
     for j := 0 to d^.Count - 1 do
     begin
-      if not VarIsStr(d^.Values[j]) then
+      f := high(infos[i].Fields);
+      while (f >= 0) and
+            (infos[i].Fields[f].Name <> d^.Names[j]) do
+        dec(f);
+      if f < 0 then
+      begin
+        Error('Node [%] has an unknown parameter [%]',
+          [aGraph.Nodes[i].Id, d^.Names[j]]);
+        continue;
+      end;
+      if not VarIsStr(d^.Values[j]) or
+         (infos[i].Fields[f].Kind in [nfRaw, nfSecret]) then
         continue;
       paths := TemplatePaths(ValueText(d^.Values[j]));
       for k := 0 to high(paths) do
@@ -1107,6 +1236,17 @@ begin
             [aGraph.Nodes[i].Id, head]);
       end;
     end;
+    for f := 0 to high(infos[i].Fields) do
+      if infos[i].Fields[f].Required then
+      begin
+        if DocGet(aGraph.Nodes[i].Params, infos[i].Fields[f].Name, value) then
+          head := ValueText(value)
+        else
+          head := infos[i].Fields[f].Default;
+        if TrimU(head) = '' then
+          Error('Node [%] needs a value for [%]', [aGraph.Nodes[i].Id,
+            infos[i].Fields[f].Caption]);
+      end;
   end;
 end;
 

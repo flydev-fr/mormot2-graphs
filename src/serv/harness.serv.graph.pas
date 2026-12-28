@@ -58,6 +58,10 @@ type
     // the nodes which changed, failed or were not reached are executed
     function Start(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
+    /// as Start, but only for a node and the nodes it needs
+    // - the other nodes stay pending, and the run completes without them
+    function StartUpTo(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64; const aNode: RawUtf8): Int64;
     /// no new node is started - running ones are not interrupted
     procedure Stop(aRun: Int64);
     /// the events of a run of this process after a sequence number, as an
@@ -108,6 +112,8 @@ type
     function Remove(const aName: RawUtf8): boolean;
     function Start(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
+    function StartUpTo(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64; const aNode: RawUtf8): Int64;
     procedure Stop(aRun: Int64);
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
@@ -157,6 +163,7 @@ type
     Service: TGraphService;
     Run: Int64;
     Name: RawUtf8;
+    Target: RawUtf8;
     Graph: TGraphDef;
     Input: variant;
     Cancel: ICancelToken;
@@ -320,9 +327,10 @@ begin
         rec.Free;
       end;
       PushState('running', '');
-      results := Service.fRunner.Execute(Graph, flow, Input, Node, self);
+      results := Service.fRunner.Execute(Graph, flow, Input, Node, self,
+        Target);
       usd := flow.SpentUsd;
-      if GraphSucceeded(results) then
+      if GraphSucceeded(results, Target <> '') then
         state := grCompleted
       else
       begin
@@ -596,6 +604,12 @@ end;
 
 function TGraphService.Start(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
+begin
+  result := StartUpTo(aName, aInput, aRun, '');
+end;
+
+function TGraphService.StartUpTo(const aName: RawUtf8; const aInput: variant;
+  aRun: Int64; const aNode: RawUtf8): Int64;
 var
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
@@ -622,6 +636,10 @@ begin
     errors := ValidateGraph(job.Graph, fRegistry);
     if errors <> nil then
       EGraph.RaiseUtf8('Invalid graph: %', [RawUtf8ArrayToCsv(errors, '; ')]);
+    if (aNode <> '') and
+       (job.Graph.IndexOf(aNode) < 0) then
+      EGraph.RaiseUtf8('Unknown node [%]', [aNode]);
+    job.Target := aNode;
     fLock.Lock;
     try
       if aRun <> 0 then
