@@ -101,6 +101,7 @@ type
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
     function Active: TInt64DynArray;
     function SecretNames: TRawUtf8DynArray;
+    function CanStoreSecrets: boolean;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     function RemoveSecret(const aName: RawUtf8): boolean;
   end;
@@ -374,6 +375,16 @@ function TGraphProxy.Active: TInt64DynArray;
 begin
   try
     result := fRemote.Active;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CanStoreSecrets: boolean;
+begin
+  try
+    result := fRemote.CanStoreSecrets;
   except
     on E: Exception do
       Fail(E);

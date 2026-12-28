@@ -218,11 +218,12 @@ a second while it runs: after a crash, the last nodes are known by their journal
 again only if they had not ended. `Prune` also forgets the runs of the graphs which were removed.
 
 Checked: the tests on Windows and on Linux (WSL) with Free Pascal; `graphd` started on both,
-listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C.
+listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C; a graph
+saved, run and followed on `graphd` under Linux by an editor on Windows, and a secret stored
+there, whose value is not found in the database files.
 
 Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
-its webhooks on another address than `127.0.0.1` or behind a proxy, a run through `graphd` on
-Linux, an `agent` node with a real model, Delphi for the units of the graphs.
+its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
 graph can not reach this machine nor its private networks, `hrLocal` for only those, `hrAll`,

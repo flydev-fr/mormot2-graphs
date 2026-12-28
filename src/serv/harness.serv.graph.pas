@@ -89,6 +89,8 @@ type
     function Active: TInt64DynArray;
     /// the names of the stored secrets - their values are never given
     function SecretNames: TRawUtf8DynArray;
+    /// false when this service has no key to store secrets with
+    function CanStoreSecrets: boolean;
     /// store or replace a secret - raise EGraph if this process stores none
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     function RemoveSecret(const aName: RawUtf8): boolean;
@@ -150,6 +152,8 @@ type
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
     function Active: TInt64DynArray;
     function SecretNames: TRawUtf8DynArray;
+    /// false when this service has no key to store secrets with
+    function CanStoreSecrets: boolean;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     function RemoveSecret(const aName: RawUtf8): boolean;
     /// no new node of a run starts once it has cost this amount - 0 for none
@@ -781,6 +785,11 @@ procedure TGraphService.UseVault(aVault: TStoredSecrets);
 begin
   fRunner.Secrets := aVault;
   fVault := aVault;
+end;
+
+function TGraphService.CanStoreSecrets: boolean;
+begin
+  result := fVault <> nil;
 end;
 
 function TGraphService.SecretNames: TRawUtf8DynArray;

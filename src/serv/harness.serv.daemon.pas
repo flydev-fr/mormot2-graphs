@@ -303,6 +303,9 @@ begin
   fRegistry.Free;
   fStage.Free;
   fRunner.Free;
+  // the stored secrets are read from the database
+  fSecrets := nil;
+  fOwn := nil;
   fDatabase.Free;
   inherited Destroy;
 end;

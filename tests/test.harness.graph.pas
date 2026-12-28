@@ -2066,6 +2066,7 @@ begin
     name := Executable.ProgramFilePath + 'graphd.test.json';
     FileFromString('{"Database":"","Port":18922,"User":"me",' +
       '"PasswordEnv":"EDITOR_PW","WebhookPort":18923,"MaxRuns":2,' +
+      '"SecretsKeyEnv":"EDITOR_PW",' +
       '"Reach":"selection","Allowed":["127.0.0.1:18923"]}', name);
     LoadDaemonConfig(config, name);
     DeleteFile(name);
@@ -2741,6 +2742,7 @@ begin
       Check(impl.WaitFor(id, 10000));
       CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed');
       impl.MaxRuns := 0;
+      Check(not svc.CanStoreSecrets, 'no key was given');
       // a setting which does not exist is not ignored without a word
       g.Nodes := nil;
       g.Links := nil;
