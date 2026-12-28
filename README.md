@@ -212,9 +212,17 @@ reads and writes stored files only, and runs no command. `MaxUsd` is checked bef
 starts, so nodes running together may exceed it. A node which sent or wrote something just before
 the process ended is executed again: `email.send` may then send twice.
 
-Not checked: `email.send` with a real mail server, `graphd` and its webhooks on another address
-than `127.0.0.1` or behind a proxy, `graphd` on Linux,
-an `agent` node with a real model, Delphi and Linux for the units of the graphs.
+A daily schedule which was missed by more than ten minutes waits for the next day, and the time
+of a schedule is the local time of the machine. The state of a run is stored at most five times
+a second while it runs: after a crash, the last nodes are known by their journal, and executed
+again only if they had not ended. `Prune` also forgets the runs of the graphs which were removed.
+
+Checked: the tests on Windows and on Linux (WSL) with Free Pascal; `graphd` started on both,
+listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C.
+
+Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
+its webhooks on another address than `127.0.0.1` or behind a proxy, a run through `graphd` on
+Linux, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
 graph can not reach this machine nor its private networks, `hrLocal` for only those, `hrAll`,
