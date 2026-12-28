@@ -362,6 +362,23 @@ type
     Body: RawUtf8;
   end;
 
+  /// a mail to be sent
+  TMailMessage = record
+    /// one or several addresses, separated by commas
+    Recipients: RawUtf8;
+    Subject: RawUtf8;
+    Text: RawUtf8;
+    /// the text is HTML
+    Html: boolean;
+  end;
+
+  /// port to a mail server
+  // - raise an exception if the mail was not accepted
+  IMailPort = interface
+    ['{5F0B8E32-7D41-4A96-B3C8-1E6D2A9F4B70}']
+    procedure Send(const aMail: TMailMessage);
+  end;
+
   /// port to the network
   // - raise an exception if the server could not be reached
   IHttpPort = interface

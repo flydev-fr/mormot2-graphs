@@ -163,6 +163,50 @@ function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
 /// the path of a trigger.webhook node, without its first and last slashes
 function WebhookPath(const aParams: variant): RawUtf8;
 
+type
+  /// email.send
+  TEmailNode = class(TNodeKind)
+  protected
+    fMail: IMailPort;
+  public
+    constructor Create(const aMail: IMailPort); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// file.read: the text of a file of the folder given to the graphs
+  TFileReadNode = class(TNodeKind)
+  protected
+    fRoot: TFileName;
+  public
+    constructor Create(const aRoot: TFileName); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// file.write: write or append a text to a file of this folder
+  TFileWriteNode = class(TNodeKind)
+  protected
+    fRoot: TFileName;
+  public
+    constructor Create(const aRoot: TFileName); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+const
+  /// file.read refuses a larger file
+  FILE_NODE_MAX = 4 shl 20;
+
+/// the file of a path written in a node - raise EGraph if it could be out of
+// aRoot: no drive, no leading slash, no ".."
+// - a link which is already in aRoot is followed: this folder should only
+// have what the graphs may read and write
+function GraphFileName(const aRoot: TFileName; const aPath: RawUtf8): TFileName;
+
+/// register the kinds which need a port or a folder
+// - aMail may be nil, and aFilesRoot may be '': their kinds are then not
+// available
+procedure RegisterPortNodes(aRegistry: TNodeRegistry; const aMail: IMailPort;
+  const aFilesRoot: TFileName);
+
 /// compare two texts as the condition node does
 // - raise EGraph on unknown operator
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -394,6 +438,171 @@ end;
 procedure TWebhookTriggerNode.Execute(aRun: TNodeRun);
 begin
   GiveRunInput(aRun);
+end;
+
+
+procedure RegisterPortNodes(aRegistry: TNodeRegistry; const aMail: IMailPort;
+  const aFilesRoot: TFileName);
+begin
+  if aMail <> nil then
+    aRegistry.Register(TEmailNode.Create(aMail));
+  if aFilesRoot <> '' then
+  begin
+    aRegistry.Register(TFileReadNode.Create(aFilesRoot));
+    aRegistry.Register(TFileWriteNode.Create(aFilesRoot));
+  end;
+end;
+
+function GraphFileName(const aRoot: TFileName; const aPath: RawUtf8): TFileName;
+var
+  path, part, clean: RawUtf8;
+  p: PUtf8Char;
+begin
+  path := StringReplaceChars(TrimU(aPath), '\', '/');
+  if (path = '') or
+     (path[1] = '/') or
+     (PosExChar(':', path) > 0) or
+     (PosExChar(#0, path) > 0) then
+    EGraph.RaiseUtf8('[%] is not a path inside the folder of the graphs',
+      [aPath]);
+  clean := '';
+  p := pointer(path);
+  while p <> nil do
+  begin
+    GetNextItem(p, '/', part);
+    if (part = '') or
+       (part = '.') or
+       (part = '..') then
+      EGraph.RaiseUtf8('[%] is not a path inside the folder of the graphs',
+        [aPath]);
+    if clean <> '' then
+      clean := clean + PathDelim;
+    clean := clean + part;
+  end;
+  result := IncludeTrailingPathDelimiter(aRoot) + Utf8ToString(clean);
+end;
+
+
+{ TEmailNode }
+
+constructor TEmailNode.Create(const aMail: IMailPort);
+begin
+  inherited Create('email.send', 'Send a mail', 'Sends a mail', 'Network',
+    'mail-send-symbolic', 'orange');
+  fMail := aMail;
+  AddInput('in', 'Value');
+  AddOutput('out', 'Sent');
+  AddField('to', 'To');
+  AddField('subject', 'Subject');
+  AddField('body', 'Text', nfMultiline, '{{in}}');
+  AddField('html', 'The text is HTML', nfBoolean, 'false');
+  Required(['to', 'subject']);
+end;
+
+procedure TEmailNode.Execute(aRun: TNodeRun);
+var
+  mail: TMailMessage;
+  one: RawUtf8;
+  p: PUtf8Char;
+begin
+  mail.Recipients := TrimU(aRun.Param('to'));
+  mail.Subject := TrimU(aRun.Param('subject'));
+  mail.Text := aRun.Param('body');
+  mail.Html := aRun.ParamBool('html');
+  // a value can not add a recipient, nor a header
+  if (PosExChar(#13, mail.Recipients + mail.Subject) > 0) or
+     (PosExChar(#10, mail.Recipients + mail.Subject) > 0) then
+    EGraph.RaiseU('A line feed in the recipients or in the subject');
+  p := pointer(mail.Recipients);
+  if p = nil then
+    EGraph.RaiseU('No recipient');
+  while p <> nil do
+  begin
+    GetNextItemTrimed(p, ',', one);
+    if (PosExChar('@', one) < 2) or
+       (PosExChar(' ', one) > 0) or
+       (PosExChar('<', one) > 0) then
+      EGraph.RaiseUtf8('[%] is not a mail address', [one]);
+  end;
+  fMail.Send(mail);
+  aRun.Output := _ObjFast([
+    'to', mail.Recipients,
+    'subject', mail.Subject,
+    'sent', true]);
+end;
+
+
+{ TFileReadNode }
+
+constructor TFileReadNode.Create(const aRoot: TFileName);
+begin
+  inherited Create('file.read', 'Read a file',
+    'The text of a file of the folder of the graphs', 'Files',
+    'document-open-symbolic', 'slate');
+  fRoot := aRoot;
+  AddInput('in', 'Value');
+  AddOutput('out', 'File');
+  AddField('path', 'Path');
+  Required(['path']);
+end;
+
+procedure TFileReadNode.Execute(aRun: TNodeRun);
+var
+  name: TFileName;
+  text: RawByteString;
+begin
+  name := GraphFileName(fRoot, aRun.Param('path'));
+  if not FileExists(name) then
+    EGraph.RaiseUtf8('There is no file [%]', [aRun.Param('path')]);
+  if FileSize(name) > FILE_NODE_MAX then
+    EGraph.RaiseUtf8('[%] is larger than % bytes', [aRun.Param('path'),
+      FILE_NODE_MAX]);
+  text := StringFromFile(name);
+  if not IsValidUtf8(text) then
+    EGraph.RaiseUtf8('[%] is not a UTF-8 text', [aRun.Param('path')]);
+  aRun.Output := _ObjFast([
+    'path', aRun.Param('path'),
+    'text', RawUtf8(text),
+    'bytes', length(text)]);
+end;
+
+
+{ TFileWriteNode }
+
+constructor TFileWriteNode.Create(const aRoot: TFileName);
+begin
+  inherited Create('file.write', 'Write a file',
+    'Writes a text into the folder of the graphs', 'Files',
+    'document-save-symbolic', 'slate');
+  fRoot := aRoot;
+  AddInput('in', 'Value');
+  AddOutput('out', 'File');
+  AddField('path', 'Path');
+  AddField('content', 'Text', nfMultiline, '{{in}}');
+  AddField('mode', 'Mode', nfChoice, 'replace', 'replace,append');
+  Required(['path']);
+end;
+
+procedure TFileWriteNode.Execute(aRun: TNodeRun);
+var
+  name: TFileName;
+  text: RawUtf8;
+  ok: boolean;
+begin
+  name := GraphFileName(fRoot, aRun.Param('path'));
+  text := aRun.Param('content');
+  if not ForceDirectories(ExtractFilePath(name)) then
+    EGraph.RaiseUtf8('The folder of [%] could not be made',
+      [aRun.Param('path')]);
+  if aRun.Param('mode') = 'append' then
+    ok := AppendToFile(text, name)
+  else
+    ok := FileFromString(text, name);
+  if not ok then
+    EGraph.RaiseUtf8('[%] could not be written', [aRun.Param('path')]);
+  aRun.Output := _ObjFast([
+    'path', aRun.Param('path'),
+    'bytes', length(text)]);
 end;
 
 

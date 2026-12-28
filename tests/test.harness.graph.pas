@@ -32,6 +32,7 @@ uses
   harness.app.graph,
   harness.app.nodes,
   harness.app.subgraph,
+  harness.infra.mail,
   harness.serv.triggers,
   harness.infra.store.orm,
   harness.serv.graph,
@@ -60,6 +61,12 @@ type
     Status: integer;
     Body: RawUtf8;
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+  TFakeMail = class(TInterfacedObject, IMailPort)
+  public
+    Sent: array of TMailMessage;
+    procedure Send(const aMail: TMailMessage);
   end;
 
   TFakeSecrets = class(TInterfacedObject, ISecretStore)
@@ -92,6 +99,7 @@ type
     procedure NodeSettings;
     procedure LogicNodes;
     procedure SubGraphs;
+    procedure PortNodes;
     procedure Requests;
     procedure Network;
     procedure Agents;
@@ -145,6 +153,12 @@ begin
   aRun.Output := _ObjFast(['text', txt]);
 end;
 
+
+procedure TFakeMail.Send(const aMail: TMailMessage);
+begin
+  SetLength(Sent, length(Sent) + 1);
+  Sent[high(Sent)] := aMail;
+end;
 
 function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
 begin
@@ -839,6 +853,104 @@ begin
     end;
   finally
     Close;
+  end;
+end;
+
+procedure TTestGraph.PortNodes;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  mail: TFakeMail;
+  root: TFileName;
+begin
+  root := Executable.ProgramFilePath + 'graphfiles';
+  DirectoryDelete(root, FILES_ALL, true);
+  DirectoryDelete(root + PathDelim + 'sub', FILES_ALL, true);
+  // no mail server unless one is named
+  if GetEnvironmentVariable(SMTP_ENV_HOST) = '' then
+    Check(SmtpFromEnvironment(nil) = nil);
+  // only what is inside the folder
+  Check(PosEx('graphfiles', StringToUtf8(GraphFileName(root, 'a.txt'))) > 0);
+  try
+    GraphFileName(root, '../a.txt');
+    Check(false, 'parent');
+  except
+    on EGraph do
+      ;
+  end;
+  try
+    GraphFileName(root, 'sub/../../a.txt');
+    Check(false, 'parent');
+  except
+    on EGraph do
+      ;
+  end;
+  try
+    GraphFileName(root, 'c:\windows\a.txt');
+    Check(false, 'drive');
+  except
+    on EGraph do
+      ;
+  end;
+  try
+    GraphFileName(root, '/etc/passwd');
+    Check(false, 'root');
+  except
+    on EGraph do
+      ;
+  end;
+  Open;
+  try
+    mail := TFakeMail.Create;
+    RegisterPortNodes(fRegistry, mail, root);
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual',
+        '{"payload":"{\"who\":\"ada@example.org\",\"evil\":\"a@b.c\\r\\nBcc: x@y.z\"}"}');
+      g.AddNode('w', 'file.write', '{"path":"sub/note.txt","content":"hello {{in.who}}"}');
+      g.AddNode('more', 'file.write',
+        '{"path":"sub\\note.txt","content":" again","mode":"append"}');
+      g.AddNode('rd', 'file.read', '{"path":"sub/note.txt"}');
+      g.AddNode('out', 'file.write', '{"path":"../out.txt","content":"x"}');
+      g.AddNode('m', 'email.send',
+        '{"to":"{{$t.who}}, bob@example.org","subject":"Note","body":"{{in.text}}"}');
+      g.AddNode('bad', 'email.send', '{"to":"{{in.evil}}","subject":"x"}');
+      g.AddNode('none', 'email.send', '{"to":"nobody","subject":"x"}');
+      g.AddLink('t', 'out', 'w', 'in');
+      g.AddLink('w', 'out', 'more', 'in');
+      g.AddLink('more', 'out', 'rd', 'in');
+      g.AddLink('rd', 'out', 'm', 'in');
+      g.AddLink('t', 'out', 'out', 'in');
+      g.AddLink('t', 'out', 'bad', 'in');
+      g.AddLink('t', 'out', 'none', 'in');
+      CheckEqual(RawUtf8ArrayToCsv(ValidateGraph(g, fRegistry)), '');
+      r := Run(g, 'ports', '');
+      CheckEqual(_Safe(Find(r, 'rd').Output)^.U['text'],
+        'hello ada@example.org again');
+      CheckEqual(_Safe(Find(r, 'rd').Output)^.I['bytes'], 27);
+      Check(Find(r, 'out').State = gnFailed, 'out of the folder');
+      Check(not FileExists(Executable.ProgramFilePath + 'out.txt'));
+      // one mail, with what was read
+      CheckEqual(length(mail.Sent), 1);
+      if length(mail.Sent) = 1 then
+      begin
+        CheckEqual(mail.Sent[0].Recipients, 'ada@example.org, bob@example.org');
+        CheckEqual(mail.Sent[0].Text, 'hello ada@example.org again');
+      end;
+      Check(Find(r, 'bad').State = gnFailed, 'a line feed adds a recipient');
+      Check(Find(r, 'none').State = gnFailed, 'not an address');
+      // nothing changed: nothing is sent nor written again
+      r := Run(g, 'ports', '');
+      CheckEqual(length(mail.Sent), 1);
+      CheckEqual(RawUtf8(StringFromFile(root + PathDelim + 'sub' + PathDelim +
+        'note.txt')), 'hello ada@example.org again');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+    DirectoryDelete(root + PathDelim + 'sub', FILES_ALL, true);
+    DirectoryDelete(root, FILES_ALL, true);
   end;
 end;
 
