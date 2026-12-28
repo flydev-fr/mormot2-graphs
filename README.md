@@ -174,7 +174,8 @@ process: one thread per run, `MaxRuns` of them at once, the others waiting for t
 `TGraphTriggers` in `harness.serv.triggers` starts the active graphs. A schedule which was missed,
 or whose previous run is not finished, is not caught up. Webhooks listen on `127.0.0.1` unless
 another address is given, answer 202 with the identifier of the run, check the secret of their
-node in the `X-Webhook-Secret` header, and give the same run to a request sent again with the same
+node in the `X-Webhook-Secret` header - or, when the node says `signature`, the HMAC-SHA256 of
+the body under this secret in `X-Hub-Signature-256`, as GitHub sends it - and give the same run to a request sent again with the same
 `Idempotency-Key`. Only POST is accepted, a request which has an `Origin` header is refused, so
 that a web page can not start a graph, and 429 is answered when `MaxActive` runs are not
 finished. Out of this machine, a webhook without a secret is refused.

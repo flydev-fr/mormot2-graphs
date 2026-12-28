@@ -161,6 +161,12 @@ type
 function TriggerFires(aRun: TNodeRun): boolean;
 
 const
+  /// how a trigger.webhook node checks its caller: its secret in the
+  // X-Webhook-Secret header, or the HMAC-SHA256 of the body under this secret
+  // in X-Hub-Signature-256, as sha256= followed by hexadecimal digits
+  WEBHOOK_HEADER = 'the secret';
+  WEBHOOK_SIGNATURE = 'signature';
+
   /// a daily time which was missed by more than this is not caught up
   SCHEDULE_LATE = 10 / 1440;
 
@@ -444,6 +450,8 @@ begin
   AddOutput('out', 'Request');
   AddField('path', 'Path');
   AddField('secret', 'Secret name', nfSecret);
+  AddField('check', 'The caller sends', nfChoice, WEBHOOK_HEADER,
+    WEBHOOK_HEADER + ',' + WEBHOOK_SIGNATURE);
   Required(['path']);
 end;
 

@@ -32,6 +32,7 @@ uses
   mormot.core.datetime,
   mormot.core.data,
   mormot.core.variants,
+  mormot.crypt.core,
   mormot.net.http,
   mormot.net.server,
   harness.dom.graph,
@@ -307,6 +308,7 @@ function TGraphTriggers.OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
 var
   url, query, graph, path, json, expected, given: RawUtf8;
   secret: SpiUtf8;
+  digest: TSha256Digest;
   def: TGraphDef;
   graphs: TOrmGraphObjArray;
   body, input: variant;
@@ -395,10 +397,23 @@ begin
           exit;
         // only its line of the headers
         given := '';
-        FindNameValue(Ctxt.InHeaders, 'X-WEBHOOK-SECRET:', given);
-        given := TrimU(given);
-        if not SameSecret(given, secret) then
-          exit;
+        if IdemPropNameU(TrimU(_Safe(def.Nodes[node].Params)^.U['check']),
+             WEBHOOK_SIGNATURE) then
+        begin
+          // of the bytes which were received, before anything reads them
+          FindNameValue(Ctxt.InHeaders, 'X-HUB-SIGNATURE-256:', given);
+          HmacSha256(secret, Ctxt.InContent, digest);
+          if not SameSecret(LowerCaseU(TrimU(given)),
+               'sha256=' + Sha256DigestToString(digest)) then
+            exit;
+        end
+        else
+        begin
+          FindNameValue(Ctxt.InHeaders, 'X-WEBHOOK-SECRET:', given);
+          given := TrimU(given);
+          if not SameSecret(given, secret) then
+            exit;
+        end;
       end;
       body := _Json(Ctxt.InContent, JSON_FAST_FLOAT);
       if not _Safe(body)^.IsObject and

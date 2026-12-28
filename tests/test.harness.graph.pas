@@ -15,6 +15,7 @@ uses
   mormot.core.data,
   mormot.core.json,
   mormot.core.variants,
+  mormot.crypt.core,
   mormot.core.test,
   mormot.orm.core,
   mormot.ai.llm.types,
@@ -1531,6 +1532,7 @@ var
   list, run: variant;
   t0: TDateTime;
   id: Int64;
+  digest: TSha256Digest;
 
   function Node(const aId: RawUtf8): PDocVariantData;
   var
@@ -1640,6 +1642,26 @@ begin
     CheckEqual(_Safe(Node('order')^.Value['output'])^.U['text'],
       'order 7 source=shop');
     CheckEqual(Node('tick')^.U['state'], 'skipped');
+    // a sender which signs what it sends, as GitHub does
+    g.Nodes[2].Params := _JsonFast(
+      '{"path":"orders","secret":"TOKEN_X","check":"signature"}');
+    svc.Save('signed', g.ToVariant);
+    svc.Activate('signed', true);
+    call.Url := 'http://127.0.0.1:18918/hook/signed/orders';
+    call.Headers := 'X-Webhook-Secret: s3cr3t';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'the secret itself is not a signature');
+    HmacSha256('s3cr3t', call.Body, digest);
+    call.Headers := 'X-Hub-Signature-256: sha256=' + Sha256DigestToString(digest);
+    call.Body := '{"id":8}';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403, 'another body than the one which was signed');
+    call.Body := '{"id":7}';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202, 'signed');
+    Check(impl.WaitFor(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'], 10000));
+    svc.Activate('signed', false);
+    call.Url := 'http://127.0.0.1:18918/hook/timed/orders?source=shop';
     // the same request sent again starts nothing
     call.Headers := 'X-Webhook-Secret: s3cr3t'#13#10'Idempotency-Key: k1';
     http.Call(call, reply);
