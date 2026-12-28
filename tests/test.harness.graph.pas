@@ -2757,6 +2757,27 @@ begin
       Check(impl.WaitFor(id, 10000));
       seen := svc.Run(id);
       CheckEqual(_Safe(_Safe(seen)^.Value['nodes'])^.Count, 3, 'e2 is kept');
+      // many nodes with large outputs: the state of the run is not written
+      // again in full for each of them
+      g.Nodes := nil;
+      g.Links := nil;
+      g.AddNode('t', 'trigger.manual');
+      for i := 1 to 300 do
+      begin
+        g.AddNode(FormatUtf8('n%', [i]), 'test.echo',
+          FormatUtf8('{"text":"% %"}', [i, RawUtf8OfChar('x', 20000)]));
+        g.AddLink('t', 'out', FormatUtf8('n%', [i]), 'in');
+      end;
+      svc.Save('wide', g.ToVariant);
+      t := GetTickCount64;
+      other := svc.Start('wide', input, 0);
+      Check(impl.WaitFor(other, 60000));
+      t := GetTickCount64 - t;
+      seen := svc.Run(other);
+      CheckEqual(_Safe(seen)^.U['state'], 'completed');
+      CheckEqual(_Safe(_Safe(seen)^.Value['nodes'])^.Count, 301);
+      Check(t < 4000, FormatUtf8('% ms for 300 nodes', [t]));
+      svc.Remove('wide');
       // the runs of a graph which was removed are forgotten too
       Check(svc.Remove('partial'));
       CheckEqual(_Safe(svc.Runs('partial', 10))^.Count, 1);

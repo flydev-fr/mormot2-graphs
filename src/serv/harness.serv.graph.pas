@@ -182,6 +182,8 @@ function GraphFlowName(const aGraph: RawUtf8; aRun: Int64): RawUtf8;
 implementation
 
 const
+  /// the state of the nodes of a run is stored at most this often
+  PERSIST_MS = 200;
   /// finished runs kept in memory for Events()
   KEPT_JOBS = 20;
   AGENT_TXT: array[TAgentEventKind] of RawUtf8 = (
@@ -239,6 +241,9 @@ type
     Ended: boolean;
     /// its thread was waited for: twice is an error on POSIX
     Joined: boolean;
+    /// when the state of its nodes was last stored, and if it changed since
+    Stored: Int64;
+    Unstored: boolean;
     /// its final state was queued
     Closed: boolean;
     /// how many callers use it out of the lock of the service
@@ -315,6 +320,8 @@ var
 begin
   Saving.Lock;
   try
+    Stored := GetTickCount64;
+    Unstored := false;
     rec := TOrmGraphRun.Create;
     try
       if not Service.fDatabase.Graphs.LoadRun(Run, rec) then
@@ -408,8 +415,13 @@ begin
   v := ToVariant(aNode);
   TDocVariantData(v).AddValue('kind', 'node');
   Push(v);
-  // the state of a run is read from the database, not from its events
-  Persist;
+  // the state of a run is read from the database, not from its events:
+  // stored again in full, so not for each node of a wide graph - the last
+  // nodes are stored with the final state, or when the run waits
+  if GetTickCount64 - Stored >= PERSIST_MS then
+    Persist
+  else
+    Unstored := true;
 end;
 
 function TGraphJob.Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
@@ -437,6 +449,8 @@ begin
   if aTimeoutSeconds > 0 then
     stop := GetTickCount64 + Int64(aTimeoutSeconds) * 1000;
   done := false;
+  // what was done before the question is seen while it waits
+  Persist;
   Park(true);
   try
     repeat
@@ -1238,6 +1252,27 @@ var
   i: PtrInt;
 begin
   SetVariantNull(result);
+  // what its last nodes did may not be stored yet
+  fLock.Lock;
+  try
+    job := TGraphJob(FindJob(aRun));
+    if (job <> nil) and
+       job.Unstored and
+       not job.Finished then
+      inc(job.Pins)
+    else
+      job := nil;
+  finally
+    fLock.UnLock;
+  end;
+  if job <> nil then
+    try
+      job.Persist;
+    finally
+      fLock.Lock;
+      dec(job.Pins);
+      fLock.UnLock;
+    end;
   rec := TOrmGraphRun.Create;
   try
     if not fDatabase.Graphs.LoadRun(aRun, rec) then
