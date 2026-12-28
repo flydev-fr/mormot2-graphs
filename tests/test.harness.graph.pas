@@ -35,6 +35,7 @@ uses
   harness.infra.mail,
   harness.serv.triggers,
   harness.serv.remote,
+  harness.serv.daemon,
   harness.infra.store.orm,
   harness.serv.graph,
   test.harness.agent;
@@ -110,6 +111,7 @@ type
     procedure Triggers;
     procedure Humans;
     procedure Remote;
+    procedure Daemon;
   end;
 
 implementation
@@ -164,9 +166,13 @@ end;
 
 function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
 begin
-  result := aName = 'TOKEN_X';
-  if result then
-    aValue := 's3cr3t';
+  result := true;
+  if aName = 'TOKEN_X' then
+    aValue := 's3cr3t'
+  else if aName = 'EDITOR_PW' then
+    aValue := 'a long enough password'
+  else
+    result := false;
 end;
 
 
@@ -1907,6 +1913,132 @@ begin
     g.Free;
     local := nil;
     Close;
+  end;
+end;
+
+procedure TTestGraph.Daemon;
+var
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  client: TGraphClient;
+  svc: IGraphService;
+  secrets: ISecretStore;
+  port: THttpPort;
+  http: IHttpPort;
+  call: THttpCall;
+  reply: THttpReply;
+  g: TGraphDef;
+  run, catalog: variant;
+  kinds: RawUtf8;
+  id: Int64;
+  i: integer;
+  name: TFileName;
+begin
+  secrets := TFakeSecrets.Create;
+  d := nil;
+  client := nil;
+  config := TGraphDaemonConfig.Create;
+  g := TGraphDef.Create;
+  try
+    // a configuration file, with what it does not say
+    name := Executable.ProgramFilePath + 'graphd.test.json';
+    FileFromString('{"Database":"","Port":18922,"User":"me",' +
+      '"PasswordEnv":"EDITOR_PW","WebhookPort":18923,"MaxRuns":2,' +
+      '"Reach":"selection","Allowed":["127.0.0.1:18923"]}', name);
+    LoadDaemonConfig(config, name);
+    DeleteFile(name);
+    CheckEqual(config.Listen, '127.0.0.1');
+    CheckEqual(config.WebhookListen, '127.0.0.1');
+    CheckEqual(config.Port, 18922);
+    CheckEqual(length(config.Allowed), 1);
+    // editors without a password are refused before anything starts
+    config.PasswordEnv := 'NOT_SET_ANYWHERE';
+    try
+      TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets).Free;
+      Check(false, 'no password');
+    except
+      on EGraphDaemon do
+        ;
+    end;
+    config.PasswordEnv := 'EDITOR_PW';
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
+    // no model, no folder, no mail server: their kinds are not there
+    catalog := d.Service.Catalog;
+    kinds := ' ';
+    for i := 0 to _Safe(catalog)^.Count - 1 do
+      kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
+    Check(PosEx(' http.request ', kinds) > 0);
+    Check(PosEx(' graph.run ', kinds) > 0);
+    Check(PosEx(' approval ', kinds) > 0);
+    Check(PosEx(' agent ', kinds) = 0);
+    Check(PosEx(' file.write ', kinds) = 0);
+    if GetEnvironmentVariable(SMTP_ENV_HOST) = '' then
+      Check(PosEx(' email.send ', kinds) = 0);
+    Check(PosEx('http.request, ', d.Describe) > 0, d.Describe);
+    // an editor draws a graph which calls its own webhook
+    client := TGraphClient.Create('127.0.0.1', 18922, 'me',
+      'a long enough password');
+    svc := client.Service;
+    g.AddNode('hook', 'trigger.webhook', '{"path":"in","secret":"TOKEN_X"}');
+    g.AddNode('e', 'compose', '{"value":"{\"got\":\"{{in.body.n}}\"}"}');
+    g.AddLink('hook', 'out', 'e', 'in');
+    svc.Save('target', g.ToVariant);
+    svc.Activate('target', true);
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('call', 'http.request',
+      '{"method":"POST","url":"http://127.0.0.1:18923/hook/target/in",' +
+      '"auth":"header","authHeader":"X-Webhook-Secret","secret":"TOKEN_X",' +
+      '"body":"{\"n\":7}"}');
+    g.AddLink('t', 'out', 'call', 'in');
+    CheckEqual(RawUtf8ArrayToCsv(svc.Validate(g.ToVariant)), '');
+    svc.Save('caller', g.ToVariant);
+    id := svc.Start('caller', run, 0);
+    for i := 1 to 200 do
+    begin
+      run := svc.Run(id);
+      if _Safe(run)^.U['state'] <> 'running' then
+        break;
+      SleepHiRes(25);
+    end;
+    CheckEqual(_Safe(run)^.U['state'], 'completed', VariantSaveJson(run));
+    // the webhook started the other graph, with what was sent
+    id := 0;
+    for i := 1 to 200 do
+    begin
+      run := svc.Runs('target', 10);
+      if _Safe(run)^.Count = 1 then
+      begin
+        id := _Safe(_Safe(run)^.Values[0])^.I['id'];
+        run := svc.Run(id);
+        if _Safe(run)^.U['state'] <> 'running' then
+          break;
+      end;
+      SleepHiRes(25);
+    end;
+    Check(id <> 0);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    Check(PosEx('"got":7', VariantSaveJson(run)) > 0, VariantSaveJson(run));
+    // the secret is nowhere in what an editor can read
+    Check(PosEx('s3cr3t', VariantSaveJson(svc.Run(id))) = 0);
+    Check(PosEx('s3cr3t', VariantSaveJson(svc.Events(id, 0))) = 0);
+    // a server which is not allowed is not called
+    port := THttpPort.Create(5000);
+    http := port;
+    port.Reach := hrAll;
+    call.Method := 'POST';
+    call.Url := 'http://127.0.0.1:18923/hook/target/in';
+    call.Headers := 'X-Webhook-Secret: wrong';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403);
+    d.Idle;
+  finally
+    svc := nil;
+    client.Free;
+    d.Free;
+    g.Free;
+    config.Free;
   end;
 end;
 

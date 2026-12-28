@@ -107,6 +107,8 @@ type
     procedure SetConcurrency(aValue: integer);
     function GetAttempts: integer;
     procedure SetAttempts(aValue: integer);
+    function GetSecrets: ISecretStore;
+    procedure SetSecrets(const aValue: ISecretStore);
   public
     /// aDatabase and aRegistry are not owned
     constructor Create(aDatabase: THarnessDatabase;
@@ -141,6 +143,9 @@ type
     // - the previous executions of the same run are included
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
+    /// where the nodes find their secrets - the environment by default
+    property Secrets: ISecretStore
+      read GetSecrets write SetSecrets;
     /// how many runs are executed at once, the others waiting - 0 for all
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -586,10 +591,9 @@ begin
     dec(Service.fExecuting);
     Service.fLock.UnLock;
   end;
-  // the run can be started again as soon as its last event is read
-  Finished := true;
-  PushState(ToText(state), error, {final=}true);
   // a failure may start another graph, but not the failure of this one
+  // - before this run is finished: it is then never waited for by the one
+  // which starts the other
   handler := _Safe(Graph.Settings)^.U[GRAPH_ON_FAILURE];
   if (state = grFailed) and
      (handler <> '') and
@@ -602,6 +606,9 @@ begin
     except
       // an unknown or invalid graph handles nothing
     end;
+  // the run can be started again as soon as its last event is read
+  Finished := true;
+  PushState(ToText(state), error, {final=}true);
 end;
 
 
@@ -649,6 +656,16 @@ end;
 procedure TGraphService.SetConcurrency(aValue: integer);
 begin
   fRunner.Concurrency := aValue;
+end;
+
+function TGraphService.GetSecrets: ISecretStore;
+begin
+  result := fRunner.Secrets;
+end;
+
+procedure TGraphService.SetSecrets(const aValue: ISecretStore);
+begin
+  fRunner.Secrets := aValue;
 end;
 
 function TGraphService.GetAttempts: integer;

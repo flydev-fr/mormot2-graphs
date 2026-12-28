@@ -1,0 +1,318 @@
+/// a process which stores, executes and publishes the graphs
+// - part of the harness2-pascal project
+unit harness.serv.daemon;
+
+{
+  *****************************************************************************
+
+    TGraphDaemon is what runs on a server: the database, the kinds of nodes,
+    the runs, the schedules, the webhooks, and IGraphService for the editors.
+
+    Nothing listens out of this machine unless its configuration says so, and
+    no password nor key is in the configuration: only the names of the
+    environment variables which have them.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  classes,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.rtti,
+  mormot.core.json,
+  mormot.core.variants,
+  mormot.ai.llm.types,
+  mormot.ai.llm,
+  harness.dom.graph,
+  harness.app.session,
+  harness.app.stage,
+  harness.app.graph,
+  harness.app.nodes,
+  harness.app.subgraph,
+  harness.infra.http,
+  harness.infra.mail,
+  harness.infra.store.orm,
+  harness.serv.host,
+  harness.serv.graph,
+  harness.serv.triggers,
+  harness.serv.remote;
+
+type
+  /// exception raised when a daemon can not start
+  EGraphDaemon = class(ESynException);
+
+  /// the settings of a TGraphDaemon, as a JSON file
+  TGraphDaemonConfig = class(TSynPersistent)
+  protected
+    fDatabase, fFiles, fListen, fUser, fPasswordEnv: RawUtf8;
+    fWebhookListen, fReach: RawUtf8;
+    fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
+    fMaxUsd: double;
+    fAllowed: TRawUtf8DynArray;
+    fProvider: TProviderConfig;
+  public
+    constructor Create; override;
+    destructor Destroy; override;
+  published
+    /// the file of the database - relative to the configuration file
+    property Database: RawUtf8
+      read fDatabase write fDatabase;
+    /// the only folder which file.read and file.write may use - none by
+    // default, and these kinds of nodes are then not available
+    property Files: RawUtf8
+      read fFiles write fFiles;
+    /// the address the editors connect to: "127.0.0.1" by default, "0.0.0.0"
+    // for every address of this machine, or one of them
+    property Listen: RawUtf8
+      read fListen write fListen;
+    /// the port the editors connect to - 0 by default: no editor
+    property Port: integer
+      read fPort write fPort;
+    /// the only user of the editors
+    property User: RawUtf8
+      read fUser write fUser;
+    /// name of the environment variable which has its password
+    property PasswordEnv: RawUtf8
+      read fPasswordEnv write fPasswordEnv;
+    /// the address of the webhooks: as Listen
+    property WebhookListen: RawUtf8
+      read fWebhookListen write fWebhookListen;
+    /// the port of the webhooks - 0 by default: no webhook
+    property WebhookPort: integer
+      read fWebhookPort write fWebhookPort;
+    /// how many runs are executed at once - 4 by default
+    property MaxRuns: integer
+      read fMaxRuns write fMaxRuns;
+    /// how many runs of each graph are kept - 0 by default: all of them
+    property KeepRuns: integer
+      read fKeepRuns write fKeepRuns;
+    /// the budget of a run which has none - 0 by default: no limit
+    property MaxUsd: double
+      read fMaxUsd write fMaxUsd;
+    /// which servers http.request may call: "public" by default, "local",
+    // "all" or "selection"
+    property Reach: RawUtf8
+      read fReach write fReach;
+    /// the servers which may always be called: host, host:port or *.domain
+    property Allowed: TRawUtf8DynArray
+      read fAllowed write fAllowed;
+    /// how to reach the models - the agent nodes are not available if it has
+    // no BaseUrl nor ApiKeyEnv
+    property Provider: TProviderConfig
+      read fProvider;
+  end;
+
+  /// everything a server of graphs needs, started and stopped together
+  TGraphDaemon = class
+  protected
+    fDatabase: THarnessDatabase;
+    fRegistry: TNodeRegistry;
+    fRunner: TAgentRunner;
+    fStage: TAgentStage;
+    fSecrets: ISecretStore;
+    fImpl: TGraphService;
+    fService: IGraphService;
+    fTriggers: TGraphTriggers;
+    fServer: TGraphServer;
+    fKeepRuns: integer;
+    fLastPrune: Int64;
+  public
+    /// aRoot is the folder the file names of aConfig are relative to
+    // - aSecrets is the environment variables by default
+    constructor Create(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
+      const aSecrets: ISecretStore = nil); reintroduce;
+    destructor Destroy; override;
+    /// to be called from time to time: forget the old runs
+    procedure Idle;
+    /// what was started, for a log
+    function Describe: RawUtf8;
+    property Service: IGraphService
+      read fService;
+    property Registry: TNodeRegistry
+      read fRegistry;
+    property Triggers: TGraphTriggers
+      read fTriggers;
+  end;
+
+/// read a configuration file - raise EGraphDaemon if it is not one
+procedure LoadDaemonConfig(aConfig: TGraphDaemonConfig; const aFile: TFileName);
+
+
+implementation
+
+procedure LoadDaemonConfig(aConfig: TGraphDaemonConfig; const aFile: TFileName);
+var
+  json: RawUtf8;
+  valid: boolean;
+begin
+  json := StringFromFile(aFile);
+  if json = '' then
+    EGraphDaemon.RaiseUtf8('% is not found, or is void', [aFile]);
+  valid := false;
+  JsonToObject(aConfig, pointer(json), valid, nil, JSONPARSER_TOLERANTOPTIONS);
+  if not valid then
+    EGraphDaemon.RaiseUtf8('% is not a JSON configuration', [aFile]);
+end;
+
+function Located(const aRoot: TFileName; const aName: RawUtf8): TFileName;
+begin
+  result := NormalizeFileName(Utf8ToString(aName));
+  if (result <> '') and
+     (ExtractFileDrive(result) = '') and
+     (result[1] <> PathDelim) then
+    result := IncludeTrailingPathDelimiter(aRoot) + result;
+end;
+
+
+{ TGraphDaemonConfig }
+
+constructor TGraphDaemonConfig.Create;
+begin
+  inherited Create;
+  fProvider := TProviderConfig.Create;
+  fDatabase := 'graphs.db';
+  fListen := GRAPH_LOCAL;
+  fWebhookListen := WEBHOOK_LOCAL;
+  fReach := 'public';
+  fMaxRuns := 4;
+end;
+
+destructor TGraphDaemonConfig.Destroy;
+begin
+  fProvider.Free;
+  inherited Destroy;
+end;
+
+
+{ TGraphDaemon }
+
+constructor TGraphDaemon.Create(aConfig: TGraphDaemonConfig;
+  const aRoot: TFileName; const aSecrets: ISecretStore);
+var
+  http: THttpPort;
+  port: IHttpPort;
+  files: TFileName;
+  password: SpiUtf8;
+begin
+  inherited Create;
+  fSecrets := aSecrets;
+  if fSecrets = nil then
+    fSecrets := TEnvSecrets.Create;
+  // what may fail is checked before anything is started
+  password := '';
+  if aConfig.Port <> 0 then
+    if (aConfig.User = '') or
+       (aConfig.PasswordEnv = '') or
+       not fSecrets.Get(aConfig.PasswordEnv, password) then
+      EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
+        'which names an environment variable', [self]);
+  http := THttpPort.Create;
+  port := http;
+  if aConfig.Reach = 'all' then
+    http.Reach := hrAll
+  else if aConfig.Reach = 'local' then
+    http.Reach := hrLocal
+  else if aConfig.Reach = 'selection' then
+    http.Reach := hrSelection
+  else if (aConfig.Reach = '') or
+          (aConfig.Reach = 'public') then
+    http.Reach := hrPublic
+  else
+    EGraphDaemon.RaiseUtf8('%: unknown Reach [%]', [self, aConfig.Reach]);
+  http.Allowed := aConfig.Allowed;
+  if aConfig.Database = '' then
+    fDatabase := THarnessDatabase.Create('')
+  else
+    fDatabase := THarnessDatabase.Create(Located(aRoot, aConfig.Database));
+  fRegistry := TNodeRegistry.Create;
+  if (aConfig.Provider.BaseUrl <> '') or
+     (aConfig.Provider.ApiKeyEnv <> '') then
+  begin
+    fRunner := TAgentRunner.Create(NewLlmClient(aConfig.Provider));
+    fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
+  end;
+  RegisterBaseNodes(fRegistry, port, fStage);
+  files := '';
+  if aConfig.Files <> '' then
+  begin
+    files := Located(aRoot, aConfig.Files);
+    if not ForceDirectories(files) then
+      EGraphDaemon.RaiseUtf8('%: the folder % can not be made', [self, files]);
+  end;
+  RegisterPortNodes(fRegistry, SmtpFromEnvironment(fSecrets), files);
+  fRegistry.Register(TSubGraphNode.Create(fDatabase.Graphs, fDatabase.Flows,
+    fRegistry));
+  fImpl := TGraphService.Create(fDatabase, fRegistry);
+  fService := fImpl;
+  fImpl.Secrets := fSecrets;
+  fImpl.MaxRuns := aConfig.MaxRuns;
+  fImpl.MaxUsd := aConfig.MaxUsd;
+  if fRunner <> nil then
+    fRunner.OnEvent := fImpl.AgentEvent;
+  fKeepRuns := aConfig.KeepRuns;
+  fTriggers := TGraphTriggers.Create(fService, fDatabase.Graphs, fSecrets);
+  fTriggers.StartSchedules;
+  if aConfig.WebhookPort <> 0 then
+    fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
+  if aConfig.Port <> 0 then
+    fServer := TGraphServer.Create(fImpl, aConfig.User, password, aConfig.Port,
+      aConfig.Listen);
+end;
+
+destructor TGraphDaemon.Destroy;
+begin
+  // nothing new comes in, then the runs end
+  fServer.Free;
+  fTriggers.Free;
+  if fRunner <> nil then
+    fRunner.OnEvent := nil;
+  fImpl := nil;
+  fService := nil;
+  fRegistry.Free;
+  fStage.Free;
+  fRunner.Free;
+  fDatabase.Free;
+  inherited Destroy;
+end;
+
+procedure TGraphDaemon.Idle;
+var
+  now: Int64;
+begin
+  if fKeepRuns <= 0 then
+    exit;
+  now := GetTickCount64;
+  if (fLastPrune <> 0) and
+     (now - fLastPrune < 60000) then
+    exit;
+  fLastPrune := now;
+  try
+    fService.Prune(fKeepRuns);
+  except
+    // tried again later
+  end;
+end;
+
+function TGraphDaemon.Describe: RawUtf8;
+var
+  kinds: TRawUtf8DynArray;
+  i: PtrInt;
+  catalog: variant;
+begin
+  kinds := nil;
+  catalog := fService.Catalog;
+  for i := 0 to _Safe(catalog)^.Count - 1 do
+    AddRawUtf8(kinds, _Safe(_Safe(catalog)^.Values[i])^.U['id']);
+  result := FormatUtf8('% graphs, % kinds of nodes: %',
+    [length(fService.Names), length(kinds), RawUtf8ArrayToCsv(kinds, ', ')]);
+end;
+
+end.

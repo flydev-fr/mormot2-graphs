@@ -35,6 +35,8 @@ type
       DelayMs: integer;
     end;
     fRequests: array of TLlmChatRequest;
+    // several agents may ask at once
+    fSafe: TLightLock;
     function NewStep: PtrInt;
   public
     /// answer some text
@@ -189,17 +191,26 @@ function TScriptedClient.ChatComplete(
   const aRequest: TLlmChatRequest): TLlmChatResponse;
 var
   n: PtrInt;
+  delay: integer;
+  error: RawUtf8;
 begin
-  n := length(fRequests);
-  SetLength(fRequests, n + 1);
-  fRequests[n] := aRequest;
-  if n > high(fSteps) then
-    ELlmClient.RaiseUtf8('unexpected request #%', [n]);
-  if fSteps[n].DelayMs > 0 then
-    SleepHiRes(fSteps[n].DelayMs);
-  if fSteps[n].Error <> '' then
-    ELlmClient.RaiseUtf8('%', [fSteps[n].Error]);
-  result := fSteps[n].Response;
+  fSafe.Lock;
+  try
+    n := length(fRequests);
+    SetLength(fRequests, n + 1);
+    fRequests[n] := aRequest;
+    if n > high(fSteps) then
+      ELlmClient.RaiseUtf8('unexpected request #%', [n]);
+    delay := fSteps[n].DelayMs;
+    error := fSteps[n].Error;
+    result := fSteps[n].Response;
+  finally
+    fSafe.UnLock;
+  end;
+  if delay > 0 then
+    SleepHiRes(delay);
+  if error <> '' then
+    ELlmClient.RaiseUtf8('%', [error]);
 end;
 
 procedure TScriptedClient.ChatStream(const aRequest: TLlmChatRequest;

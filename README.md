@@ -157,14 +157,40 @@ another address is given, answer 202 with the identifier of the run, check the s
 node in the `X-Webhook-Secret` header, and give the same run to a request sent again with the same
 `Idempotency-Key`.
 
-Not done: a server which publishes `IGraphService`, with its authentication; stored and
+`graphd` is the server: `graphd graphd.json` stores the graphs, executes them, starts them from
+their schedules and webhooks, and publishes `IGraphService` to the editors. `TGraphServer` and
+`TGraphClient` in `harness.serv.remote` are both ends, so that an editor uses the same interface
+for this process or for a server.
+
+```json
+{
+  "Database": "graphs.db",
+  "Files": "files",
+  "Listen": "127.0.0.1", "Port": 8765,
+  "User": "me", "PasswordEnv": "GRAPHD_PASSWORD",
+  "WebhookListen": "127.0.0.1", "WebhookPort": 8766,
+  "MaxRuns": 4, "KeepRuns": 50, "MaxUsd": 2,
+  "Reach": "public", "Allowed": ["localhost:11434"],
+  "Provider": { "Kind": "anthropic", "ApiKeyEnv": "ANTHROPIC_API_KEY" }
+}
+```
+
+Both addresses are `127.0.0.1` unless the file says `0.0.0.0`, or one address of the machine.
+The editors have one user, whose password of at least 12 characters is in an environment
+variable; the users every mORMot server has by default are removed. Requests are signed, not
+encrypted, and the password of a mail server or the secret of a webhook travel as the nodes send
+them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
+of the process: there is one user, and no isolation between the graphs.
+
+Not done: several users and their rights, TLS in the server itself, stored and
 encrypted credentials, and OAuth2; a wait or an approval which survives the end of the process;
 the nodes of a called graph in the events of its caller; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before
 the process ended is executed again: `email.send` may then send twice.
 
-Not checked: `email.send` with a real mail server, a webhook on another address than `127.0.0.1`,
+Not checked: `email.send` with a real mail server, `graphd` and its webhooks on another address
+than `127.0.0.1` or behind a proxy, `graphd` on Linux,
 an `agent` node with a real model, Delphi and Linux for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
