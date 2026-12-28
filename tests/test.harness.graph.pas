@@ -34,6 +34,7 @@ uses
   harness.app.subgraph,
   harness.infra.mail,
   harness.serv.triggers,
+  harness.serv.remote,
   harness.infra.store.orm,
   harness.serv.graph,
   test.harness.agent;
@@ -108,6 +109,7 @@ type
     procedure Service;
     procedure Triggers;
     procedure Humans;
+    procedure Remote;
   end;
 
 implementation
@@ -1798,6 +1800,112 @@ begin
   finally
     g.Free;
     svc := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Remote;
+var
+  impl: TGraphService;
+  local, svc: IGraphService;
+  server: TGraphServer;
+  client: TGraphClient;
+  port: THttpPort;
+  http: IHttpPort;
+  call: THttpCall;
+  reply: THttpReply;
+  g: TGraphDef;
+  run, events: variant;
+  id: Int64;
+  i: integer;
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  local := impl;
+  server := nil;
+  client := nil;
+  g := Diamond;
+  try
+    // a server needs a real password
+    try
+      TGraphServer.Create(impl, 'me', 'short', 18920).Free;
+      Check(false, 'short password');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    server := TGraphServer.Create(impl, 'me', 'a long enough password', 18920);
+    // the wrong password, and the users every mORMot server has
+    try
+      TGraphClient.Create('127.0.0.1', 18920, 'me', 'another password').Free;
+      Check(false, 'wrong password');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    try
+      TGraphClient.Create('127.0.0.1', 18920, 'Admin', 'synopse').Free;
+      Check(false, 'default user');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    // nothing is answered without a session
+    port := THttpPort.Create(5000);
+    http := port;
+    port.Reach := hrAll;
+    call.Method := 'GET';
+    call.Url := 'http://127.0.0.1:18920/harness/GraphService/Names';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 403);
+    Check(PosEx('diamond', reply.Body) = 0);
+    // the same service, from elsewhere
+    client := TGraphClient.Create('127.0.0.1', 18920, 'me',
+      'a long enough password');
+    svc := client.Service;
+    CheckEqual(_Safe(svc.Catalog)^.Count, _Safe(local.Catalog)^.Count);
+    svc.Save('diamond', g.ToVariant);
+    CheckEqual(RawUtf8ArrayToCsv(local.Names), 'diamond');
+    CheckEqual(RawUtf8ArrayToCsv(svc.Names), 'diamond');
+    CheckEqual(length(svc.Validate(g.ToVariant)), 0);
+    run := svc.Load('diamond');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 5);
+    CheckEqual(_Safe(_Safe(run)^.Value['links'])^.Count, 5, 'links by variable');
+    Check(VarIsNull(svc.Load('nothing')));
+    id := svc.Start('diamond', _Json('{"go":"yes","lat":48.8566137}',
+      JSON_FAST_FLOAT), 0);
+    Check(id > 0);
+    for i := 1 to 200 do
+    begin
+      run := svc.Run(id);
+      if _Safe(run)^.U['state'] <> 'running' then
+        break;
+      SleepHiRes(25);
+    end;
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(_Safe(run)^.Value['nodes'])^.Count, 5);
+    // a number is still a number at the other end
+    CheckEqual(VariantSaveJson(_Safe(_Safe(run)^.Value['input'])^.Value['lat']),
+      '48.8566137');
+    events := svc.Events(id, 0);
+    Check(_Safe(events)^.Count >= 6);
+    CheckEqual(_Safe(svc.Events(id, _Safe(events)^.Count))^.Count, 0);
+    CheckEqual(_Safe(svc.List)^.Count, 1);
+    CheckEqual(_Safe(svc.Runs('diamond', 10))^.Count, 1);
+    // an error of the service is an error for the caller
+    try
+      svc.Start('nothing', run, 0);
+      Check(false, 'unknown graph');
+    except
+      on E: EGraph do
+        CheckEqual(StringToUtf8(E.Message), 'Unknown graph [nothing]');
+    end;
+  finally
+    svc := nil;
+    client.Free;
+    server.Free;
+    g.Free;
+    local := nil;
     Close;
   end;
 end;
