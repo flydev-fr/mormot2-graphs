@@ -41,6 +41,7 @@ type
     fTimeoutMs: integer;
     fReach: THttpReach;
     fAllowed: TRawUtf8DynArray;
+    fMaxBody: integer;
   public
     constructor Create(aTimeoutMs: integer = 30000); reintroduce;
     /// raise EHttpPort if this URL may not be called
@@ -54,6 +55,10 @@ type
     // - 'host', 'host:port', or '*.domain' for any of its sub-domains
     property Allowed: TRawUtf8DynArray
       read fAllowed write fAllowed;
+    /// a larger answer is an error - 8 MB by default, 0 for no limit
+    // - it is still read: this keeps it out of the journal, not of the memory
+    property MaxBody: integer
+      read fMaxBody write fMaxBody;
   end;
 
 /// true for this machine, private networks, link-local and reserved addresses
@@ -64,6 +69,9 @@ function IsLocalAddress(const aIP: RawUtf8): boolean;
 /// check a server against 'host', 'host:port' or '*.domain' patterns
 function HostAllowed(const aHost, aPort: RawUtf8;
   const aAllowed: TRawUtf8DynArray): boolean;
+
+/// an URL without what follows its question mark, which may be a key
+function UrlWithoutQuery(const aUrl: RawUtf8): RawUtf8;
 
 function ToText(aReach: THttpReach): RawUtf8; overload;
 
@@ -96,6 +104,17 @@ begin
   result := false;
 end;
 
+function UrlWithoutQuery(const aUrl: RawUtf8): RawUtf8;
+var
+  i: PtrInt;
+begin
+  i := PosExChar('?', aUrl);
+  if i = 0 then
+    result := aUrl
+  else
+    result := copy(aUrl, 1, i - 1) + '?...';
+end;
+
 function IsLocalAddress(const aIP: RawUtf8): boolean;
 var
   ip: RawUtf8;
@@ -103,6 +122,9 @@ var
 begin
   result := true;
   ip := LowerCaseU(TrimU(aIP));
+  if (ip <> '') and
+     (ip[1] = '[') then
+    ip := copy(ip, 2, length(ip) - 2);
   if ip = '' then
     exit;
   if NetIsIP4(pointer(ip), @b) then
@@ -135,10 +157,13 @@ begin
   end;
   if PosExChar(':', ip) = 0 then
     exit; // not an address
-  if (ip = '::') or
-     (ip = '::1') or
-     (PosEx('::ffff:', ip) = 1) or // IPv4 seen as IPv6
-     (ip[1] = 'f') then // fc00::/7 private, fe80::/10 link-local, ff00::/8
+  if (PosEx('::', ip) = 1) or // unspecified, loopback, IPv4 seen as IPv6
+     (ip[1] = 'f') or // fc00::/7 private, fe80::/10 link-local, ff00::/8
+     // an IPv4 address carried by IPv6 may be a local one: none is trusted
+     (PosEx('64:ff9b:', ip) = 1) or // NAT64
+     (PosEx('2002:', ip) = 1) or // 6to4
+     (PosEx('2001:0:', ip) = 1) or // Teredo
+     (PosEx('2001::', ip) = 1) then
     exit;
   result := false;
 end;
@@ -175,6 +200,7 @@ constructor THttpPort.Create(aTimeoutMs: integer);
 begin
   inherited Create;
   fTimeoutMs := aTimeoutMs;
+  fMaxBody := 8 shl 20;
 end;
 
 procedure THttpPort.Check(const aUrl: RawUtf8);
@@ -240,12 +266,36 @@ begin
   try
     client.Options^.CreateTimeoutMS := fTimeoutMs;
     client.Options^.RedirectMax := 0;
-    aReply.Status := client.Request(aCall.Url, aCall.Method, headers,
-      aCall.Body, mime, {keepalive=}0);
-    aReply.Headers := client.Headers;
-    aReply.Body := client.Body;
+    try
+      aReply.Status := client.Request(aCall.Url, aCall.Method, headers,
+        aCall.Body, mime, {keepalive=}0);
+    except
+      on E: Exception do
+        // its message may have the whole URL
+        EHttpPort.RaiseUtf8('% % failed: %', [aCall.Method,
+          UrlWithoutQuery(aCall.Url), E.ClassType]);
+    end;
     if aReply.Status = 0 then
-      EHttpPort.RaiseUtf8('% % failed', [aCall.Method, aCall.Url]);
+      EHttpPort.RaiseUtf8('% % failed', [aCall.Method,
+        UrlWithoutQuery(aCall.Url)]);
+    if (fMaxBody > 0) and
+       (length(client.Body) > fMaxBody) then
+      EHttpPort.RaiseUtf8('% % answered % bytes, which is too large', [
+        aCall.Method, UrlWithoutQuery(aCall.Url), length(client.Body)]);
+    // a cookie is a credential: it is not for a journal
+    aReply.Headers := '';
+    p := pointer(client.Headers);
+    while p <> nil do
+    begin
+      line := GetNextLine(p, p);
+      if (line <> '') and
+         not IdemPChar(pointer(line), 'SET-COOKIE:') then
+        if aReply.Headers = '' then
+          aReply.Headers := line
+        else
+          aReply.Headers := aReply.Headers + #13#10 + line;
+    end;
+    aReply.Body := client.Body;
   finally
     client.Free;
   end;

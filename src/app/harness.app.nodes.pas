@@ -426,6 +426,7 @@ var
   body: variant;
   short, auth: RawUtf8;
   secret: SpiUtf8;
+  i: PtrInt;
 begin
   call.Method := UpperCaseU(TrimU(aRun.Param('method')));
   call.Url := TrimU(aRun.Param('url'));
@@ -464,6 +465,10 @@ begin
   begin
     short := reply.Body;
     Utf8TruncateToLength(short, 300);
+    // what follows the question mark may be a key
+    i := PosExChar('?', call.Url);
+    if i > 0 then
+      call.Url := copy(call.Url, 1, i - 1) + '?...';
     EGraph.RaiseUtf8('% % returned %: %', [call.Method, call.Url,
       reply.Status, short]);
   end;

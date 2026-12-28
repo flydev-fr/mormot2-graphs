@@ -744,6 +744,13 @@ begin
       Check(Find(r, 'st').State = gnFailed);
       CheckEqual(Find(r, 'st').Error, 'not today');
       Check(Find(r, 'never').State = gnBlocked);
+      // an error does not show what is after the question mark
+      fHttp.Status := 503;
+      g.Nodes[11].Params := _JsonFast('{"url":"http://example.test/x?key=abc"}');
+      r := Run(g, 'logic', '');
+      Check(Find(r, 'h').State = gnFailed);
+      Check(PosEx('abc', Find(r, 'h').Error) = 0, Find(r, 'h').Error);
+      Check(PosEx('example.test/x', Find(r, 'h').Error) > 0);
     finally
       g.Free;
     end;
@@ -991,6 +998,7 @@ begin
     [Ctxt.Method, Ctxt.Url, QuotedStrJson(Ctxt.InContent),
      TrimU(RawUtf8(FindNameValue(pointer(Ctxt.InHeaders), 'X-TRACE: ')))]);
   Ctxt.OutContentType := 'application/json';
+  Ctxt.OutCustomHeaders := 'Set-Cookie: sid=1'#13#10'X-Kept: yes';
   result := 200;
 end;
 
@@ -1034,6 +1042,12 @@ begin
   Check(IsLocalAddress('fd00::1'));
   Check(IsLocalAddress('::ffff:127.0.0.1'));
   Check(not IsLocalAddress('2606:4700::1111'));
+  Check(not IsLocalAddress('2001:4860:4860::8888'));
+  Check(IsLocalAddress('64:ff9b::7f00:1'), 'an IPv4 address behind NAT64');
+  Check(IsLocalAddress('2002:7f00:1::'), 'an IPv4 address behind 6to4');
+  Check(IsLocalAddress('2001:0:4136:e378:8000:63bf:3fff:fdd2'), 'Teredo');
+  Check(IsLocalAddress('::7f00:1'), 'an IPv4 compatible address');
+  Check(IsLocalAddress('[::1]'));
   Check(IsLocalAddress('localhost'), 'a name is never seen as public');
   Check(IsLocalAddress(''));
   Check(HostAllowed('api.Example.org', '443',
@@ -1096,6 +1110,13 @@ begin
     CheckEqual(d^.U['body'], 'hello');
     CheckEqual(d^.U['trace'], 'abc');
     Check(PosEx('application/json', reply.Headers) > 0, reply.Headers);
+    // a cookie is not for a journal
+    Check(PosEx('X-Kept', reply.Headers) > 0, reply.Headers);
+    Check(PosEx('sid=1', reply.Headers) = 0, reply.Headers);
+    // an answer which is too large is not kept
+    port.MaxBody := 10;
+    Refused('too large');
+    port.MaxBody := 8 shl 20;
     call.Method := 'GET';
     call.Url := 'http://127.0.0.1:18917/missing';
     call.Headers := '';
@@ -1107,13 +1128,18 @@ begin
   end;
   // nobody listens there
   port.Reach := hrAll;
-  call.Url := 'http://127.0.0.1:18918/';
+  call.Url := 'http://127.0.0.1:18919/path?token=abc';
   try
     http.Call(call, reply);
     Check(false, 'refused');
   except
     on E: Exception do
+    begin
       Check(not E.InheritsFrom(EGraph));
+      // what is after the question mark may be a key
+      Check(PosEx('abc', StringToUtf8(E.Message)) = 0, StringToUtf8(E.Message));
+      Check(PosEx('18919/path', StringToUtf8(E.Message)) > 0);
+    end;
   end;
 end;
 
