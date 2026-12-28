@@ -162,6 +162,9 @@ type
     ['{7B5C0A11-2F64-4E7B-9C1D-0E5A6B7C8D91}']
     function Info: TNodeKindInfo;
     procedure Execute(aRun: TNodeRun);
+    /// what its result depends on, beside its parameters and inputs
+    // - a node is executed again when this text changes
+    function Stamp(const aParams: variant): RawUtf8;
   end;
 
   /// base class of the kinds of nodes
@@ -182,6 +185,8 @@ type
     // INodeKind methods
     function Info: TNodeKindInfo;
     procedure Execute(aRun: TNodeRun); virtual; abstract;
+    /// '' by default
+    function Stamp(const aParams: variant): RawUtf8; virtual;
   end;
 
   /// the known kinds of nodes
@@ -363,6 +368,12 @@ const
   /// TGraphNode.Settings: "stop" by default, or "continue" to follow the
   // error output instead of failing
   SETTING_ON_ERROR = 'onError';
+  /// TGraphNode.Settings: "never" to execute the node at each execution of
+  // its run, even if nothing changed
+  SETTING_CACHE = 'cache';
+  /// TGraphNode.Settings: its result is kept during a period of this many
+  // seconds, counted from 1970 and not from its execution
+  SETTING_CACHE_SECONDS = 'cacheSeconds';
   /// TGraphNode.Settings: true to give its first input as its output
   SETTING_DISABLED = 'disabled';
   /// TGraphNode.Settings: a value to be its output, instead of executing it
@@ -775,6 +786,11 @@ begin
   fInfo.Fields[n].Kind := aKind;
   fInfo.Fields[n].Default := aDefault;
   CsvToRawUtf8DynArray(pointer(aChoices), fInfo.Fields[n].Choices);
+end;
+
+function TNodeKind.Stamp(const aParams: variant): RawUtf8;
+begin
+  result := '';
 end;
 
 function TNodeKind.Info: TNodeKindInfo;

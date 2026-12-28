@@ -1,0 +1,234 @@
+/// a node which executes another stored graph
+// - part of the harness2-pascal project
+unit harness.app.subgraph;
+
+{
+  *****************************************************************************
+
+    graph.run executes a stored graph as one node of another graph, once, or
+    once for each item of a list: this is how a graph loops.
+
+    Each execution has its own journal, named after the journal and the node
+    which called it, so it is resumed as any other graph. A change in the
+    called graph, or in a graph it calls, executes the node again.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  variants,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.buffers,
+  mormot.core.data,
+  mormot.core.variants,
+  mormot.orm.core,
+  harness.dom.agent,
+  harness.dom.flow,
+  harness.dom.graph,
+  harness.app.flow,
+  harness.app.graph;
+
+const
+  /// how many graphs may call each other, a graph calling itself included
+  SUBGRAPH_MAX_DEPTH = 8;
+
+type
+  /// graph.run
+  // - its output is the output of the last node of the called graph, or an
+  // object with one member per last node if there are several, and an array
+  // of these when it is executed for each item
+  TSubGraphNode = class(TNodeKind)
+  protected
+    fGraphs: IGraphRepository;
+    fFlows: IFlowRepository;
+    fRegistry: TNodeRegistry;
+    function Definition(const aName: RawUtf8): RawUtf8;
+    function DeepStamp(const aName: RawUtf8; aDepth: integer): RawUtf8;
+    function RunOne(aRun: TNodeRun; aDef: TGraphDef;
+      const aGraph, aFlow: RawUtf8; const aInput: variant): variant;
+  public
+    /// aRegistry is not owned, and is the one this kind is registered to
+    constructor Create(const aGraphs: IGraphRepository;
+      const aFlows: IFlowRepository; aRegistry: TNodeRegistry); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+    function Stamp(const aParams: variant): RawUtf8; override;
+  end;
+
+
+implementation
+
+constructor TSubGraphNode.Create(const aGraphs: IGraphRepository;
+  const aFlows: IFlowRepository; aRegistry: TNodeRegistry);
+begin
+  inherited Create('graph.run', 'Run a graph',
+    'Executes another graph, once or for each item', 'Logic',
+    'media-playlist-repeat-symbolic', 'purple');
+  fGraphs := aGraphs;
+  fFlows := aFlows;
+  fRegistry := aRegistry;
+  AddInput('in', 'Input');
+  AddOutput('out', 'Result');
+  AddField('graph', 'Graph');
+  AddField('input', 'Input', nfJson, '{{in}}');
+  AddField('mode', 'Mode', nfChoice, 'once', 'once,for each item');
+  Required(['graph']);
+end;
+
+function TSubGraphNode.Definition(const aName: RawUtf8): RawUtf8;
+begin
+  if not fGraphs.LoadGraph(aName, result) then
+    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+end;
+
+function TSubGraphNode.DeepStamp(const aName: RawUtf8;
+  aDepth: integer): RawUtf8;
+var
+  json: RawUtf8;
+  def: TGraphDef;
+  i: PtrInt;
+begin
+  result := '';
+  if (aDepth > SUBGRAPH_MAX_DEPTH) or
+     not fGraphs.LoadGraph(aName, json) then
+    exit;
+  result := json;
+  def := TGraphDef.Create;
+  try
+    try
+      def.FromJson(json);
+    except
+      exit;
+    end;
+    // what this graph calls is a part of what it does
+    for i := 0 to high(def.Nodes) do
+      if def.Nodes[i].Kind = fInfo.Id then
+        result := result + DeepStamp(TrimU(
+          _Safe(def.Nodes[i].Params)^.U['graph']), aDepth + 1);
+  finally
+    def.Free;
+  end;
+end;
+
+function TSubGraphNode.Stamp(const aParams: variant): RawUtf8;
+begin
+  result := DeepStamp(TrimU(_Safe(aParams)^.U['graph']), 1);
+  result := CardinalToHexLower(crc32c(0, pointer(result), length(result)));
+end;
+
+function TSubGraphNode.RunOne(aRun: TNodeRun; aDef: TGraphDef;
+  const aGraph, aFlow: RawUtf8; const aInput: variant): variant;
+var
+  runner: TGraphRunner;
+  flow: TFlow;
+  results: TGraphNodeResultDynArray;
+  last: TIntegerDynArray;
+  i, l: PtrInt;
+  final: boolean;
+begin
+  runner := TGraphRunner.Create(fRegistry);
+  flow := TFlow.Create(fFlows, aFlow, aRun.Cancel);
+  try
+    runner.Secrets := aRun.Secrets;
+    results := runner.Execute(aDef, flow, aInput);
+    for i := 0 to high(results) do
+      if not results[i].Resumed then
+      begin
+        aRun.Usd := aRun.Usd + results[i].Usd;
+        if not results[i].Priced then
+          aRun.Priced := false;
+      end;
+    for i := 0 to high(results) do
+      if results[i].State = gnFailed then
+        EGraph.RaiseUtf8('[%] failed at [%]: %', [aGraph, results[i].Id,
+          results[i].Error]);
+    for i := 0 to high(results) do
+      if results[i].State <> gnCompleted then
+        if results[i].State <> gnSkipped then
+          EGraph.RaiseUtf8('[%] did not execute [%]: %', [aGraph,
+            results[i].Id, results[i].Error]);
+    // what it gives is what its last nodes gave
+    last := nil;
+    for i := 0 to high(aDef.Nodes) do
+    begin
+      final := results[i].State = gnCompleted;
+      for l := 0 to high(aDef.Links) do
+        if aDef.Links[l].Source = aDef.Nodes[i].Id then
+          final := false;
+      if final then
+        AddInteger(last, i);
+    end;
+    if length(last) = 1 then
+      result := results[last[0]].Output
+    else
+    begin
+      result := _ObjFast([]);
+      for i := 0 to high(last) do
+        TDocVariantData(result).AddValue(results[last[i]].Id,
+          results[last[i]].Output);
+    end;
+  finally
+    flow.Free;
+    runner.Free;
+  end;
+end;
+
+procedure TSubGraphNode.Execute(aRun: TNodeRun);
+var
+  name, base: RawUtf8;
+  def: TGraphDef;
+  errors: TRawUtf8DynArray;
+  input: variant;
+  items: PDocVariantData;
+  i, depth: PtrInt;
+begin
+  name := TrimU(aRun.Param('graph'));
+  if not (aRun.Host is TFlowContext) then
+    EGraph.RaiseUtf8('% needs the journal of its run', [self]);
+  FormatUtf8('%/%', [TFlowContext(aRun.Host).Flow.Name, aRun.NodeId], base);
+  // each graph inside a graph adds its node to the name of the journal
+  depth := 0;
+  for i := 1 to length(base) do
+    if base[i] = '/' then
+      inc(depth);
+  if depth > SUBGRAPH_MAX_DEPTH * 2 + 2 then
+    EGraph.RaiseUtf8('[%] is called from too many graphs: does it call ' +
+      'itself?', [name]);
+  def := TGraphDef.Create;
+  try
+    def.FromJson(Definition(name));
+    errors := ValidateGraph(def, fRegistry);
+    if errors <> nil then
+      EGraph.RaiseUtf8('[%] is not valid: %', [name,
+        RawUtf8ArrayToCsv(errors, '; ')]);
+    if not DocGet(aRun.Params, 'input', input) then
+      SetVariantNull(input);
+    if aRun.Param('mode') = 'for each item' then
+    begin
+      if not _SafeArray(input, items) then
+        EGraph.RaiseU('The input should be an array, to run for each item');
+      aRun.Output := _ArrFast([]);
+      for i := 0 to items^.Count - 1 do
+      begin
+        if (aRun.Cancel <> nil) and
+           aRun.Cancel.Cancelled then
+          EGraph.RaiseU('cancelled');
+        TDocVariantData(aRun.Output).AddItem(RunOne(aRun, def, name,
+          FormatUtf8('%/%', [base, i]), items^.Values[i]));
+      end;
+    end
+    else
+      aRun.Output := RunOne(aRun, def, name, base, input);
+  finally
+    def.Free;
+  end;
+end;
+
+end.

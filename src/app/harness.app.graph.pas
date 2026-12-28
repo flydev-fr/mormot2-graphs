@@ -424,7 +424,7 @@ var
   objs: array of TNodeStep;
   flowResults: TFlowResultDynArray;
   outputs: variant;
-  given, blocker, pinned, onError: RawUtf8;
+  given, blocker, pinned, onError, fresh: RawUtf8;
   changed: boolean;
   decided: integer;
   needed: array of boolean;
@@ -679,6 +679,18 @@ begin
                       SETTING_DISABLED), 'true') then
               objs[n].Mode := nsDisabled;
             VarClear(pin);
+            // a result which is not to be kept, or not for long
+            fresh := '';
+            if NodeSetting(aGraph.Nodes[node], SETTING_CACHE) = 'never' then
+              fresh := Int64ToUtf8(UnixMSTimeUtc) + '.' +
+                Int64ToUtf8(Random32)
+            else
+            begin
+              err := GetInteger(pointer(NodeSetting(aGraph.Nodes[node],
+                SETTING_CACHE_SECONDS)));
+              if err > 0 then
+                fresh := Int64ToUtf8(UnixTimeUtc div err);
+            end;
             onError := NodeSetting(aGraph.Nodes[node], SETTING_ON_ERROR);
             objs[n].OnErrorContinue := onError = 'continue';
             objs[n].Attempts := fAttempts;
@@ -721,7 +733,8 @@ begin
                 VariantSaveJson(objs[n].Params),
                 VariantSaveJson(objs[n].Inputs), given,
                 Int32ToUtf8(objs[n].Kind.Info.Version),
-                Int32ToUtf8(ord(objs[n].Mode)), pinned, onError]),
+                Int32ToUtf8(ord(objs[n].Mode)), pinned, onError,
+                objs[n].Kind.Stamp(objs[n].Params), fresh]),
               objs[n].Run, objs[n].Attempts);
             inc(n);
           end;

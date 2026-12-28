@@ -31,6 +31,7 @@ uses
   harness.app.stage,
   harness.app.graph,
   harness.app.nodes,
+  harness.app.subgraph,
   harness.infra.store.orm,
   harness.serv.graph,
   test.harness.agent;
@@ -89,6 +90,7 @@ type
     procedure Injection;
     procedure NodeSettings;
     procedure LogicNodes;
+    procedure SubGraphs;
     procedure Requests;
     procedure Network;
     procedure Agents;
@@ -742,6 +744,91 @@ begin
       Check(Find(r, 'never').State = gnBlocked);
     finally
       g.Free;
+    end;
+  finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.SubGraphs;
+var
+  child, g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  n: integer;
+  before: RawUtf8;
+begin
+  Open;
+  try
+    fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+    child := TGraphDef.Create;
+    g := TGraphDef.Create;
+    try
+      child.AddNode('start', 'trigger.manual');
+      child.AddNode('say', 'test.echo', '{"text":"hello {{in.name}}"}');
+      child.AddLink('start', 'out', 'say', 'in');
+      fDb.Graphs.SaveGraph('greet', child.ToJson);
+      g.AddNode('t', 'trigger.manual',
+        '{"payload":"{\"people\":[{\"name\":\"Ada\"},{\"name\":\"Bob\"}]}"}');
+      g.AddNode('one', 'graph.run',
+        '{"graph":"greet","input":"{\"name\":\"{{in.people.0.name}}\"}"}');
+      g.AddNode('all', 'graph.run',
+        '{"graph":"greet","input":"{{in.people}}","mode":"for each item"}');
+      g.AddLink('t', 'out', 'one', 'in');
+      g.AddLink('t', 'out', 'all', 'in');
+      CheckEqual(RawUtf8ArrayToCsv(ValidateGraph(g, fRegistry)), '');
+      r := Run(g, 'graph/parent/1', '');
+      Check(GraphSucceeded(r));
+      CheckEqual(_Safe(Find(r, 'one').Output)^.U['text'], 'hello Ada');
+      CheckEqual(VariantSaveJson(Find(r, 'all').Output),
+        '[{"text":"hello Ada"},{"text":"hello Bob"}]');
+      CheckEqual(fEcho.Count, 3);
+      // nothing changed: nothing is executed
+      r := Run(g, 'graph/parent/1', '');
+      Check(Find(r, 'all').Resumed);
+      CheckEqual(fEcho.Count, 3);
+      // the called graph changed: its callers are executed again
+      child.Nodes[1].Params := _JsonFast('{"text":"bye {{in.name}}"}');
+      before := fRegistry.Find('graph.run').Stamp(_JsonFast('{"graph":"greet"}'));
+      fDb.Graphs.SaveGraph('greet', child.ToJson);
+      CheckNotEqual(fRegistry.Find('graph.run').Stamp(_JsonFast('{"graph":"greet"}')), before, child.ToJson);
+      r := Run(g, 'graph/parent/1', '');
+      Check(not Find(r, 'all').Resumed);
+      CheckEqual(_Safe(Find(r, 'one').Output)^.U['text'], 'bye Ada');
+      CheckEqual(fEcho.Count, 6);
+      // a failure in the called graph is a failure of the node
+      fEcho.FailText := 'bye Cy';
+      g.Nodes[0].Params := _JsonFast(
+        '{"payload":"{\"people\":[{\"name\":\"Ada\"},{\"name\":\"Bob\"},{\"name\":\"Cy\"},{\"name\":\"Di\"}]}"}');
+      n := fEcho.Count;
+      r := Run(g, 'graph/parent/1', '');
+      Check(Find(r, 'all').State = gnFailed);
+      Check(PosEx('[greet] failed at [say]', Find(r, 'all').Error) > 0);
+      CheckEqual(fEcho.Count, n + 1, 'Ada and Bob are kept, Cy fails, Di is not tried');
+      fEcho.FailText := '';
+      r := Run(g, 'graph/parent/1', '');
+      CheckEqual(_Safe(Find(r, 'all').Output)^.Count, 4);
+      CheckEqual(fEcho.Count, n + 3, 'Cy and Di');
+      // a graph which calls itself ends
+      g.Nodes[1].Params := _JsonFast('{"graph":"loop"}');
+      fDb.Graphs.SaveGraph('loop', g.ToJson);
+      r := Run(g, 'graph/loop/1', '');
+      Check(Find(r, 'one').State = gnFailed);
+      Check(PosEx('too many graphs', Find(r, 'one').Error) > 0);
+      // an unknown graph
+      g.Nodes[1].Params := _JsonFast('{"graph":"nothing"}');
+      r := Run(g, 'graph/parent/2', '');
+      Check(PosEx('Unknown graph [nothing]', Find(r, 'one').Error) > 0);
+      // a result which is never kept
+      g.Nodes[2].Settings := _JsonFast('{"cache":"never"}');
+      r := Run(g, 'graph/parent/3', '');
+      n := fEcho.Count;
+      r := Run(g, 'graph/parent/3', '');
+      Check(not Find(r, 'all').Resumed);
+      Check(Find(r, 't').Resumed);
+      CheckEqual(fEcho.Count, n, 'its own nodes are kept by their journal');
+    finally
+      g.Free;
+      child.Free;
     end;
   finally
     Close;
