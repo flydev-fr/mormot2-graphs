@@ -233,6 +233,8 @@ type
   public
     Nodes: TGraphNodeDynArray;
     Links: TGraphLinkDynArray;
+    /// what holds for the whole graph: see the GRAPH_ constants
+    Settings: variant;
     /// raise EGraph if this is not the JSON of a graph
     // - only the structure is checked: see ValidateGraph()
     procedure FromJson(const aJson: RawUtf8);
@@ -371,6 +373,11 @@ const
   /// the output which every node has: it receives {"message":..} when the
   // node failed and its "onError" setting is "continue"
   ERROR_PORT = 'error';
+  /// TGraphDef.Settings: the graph to start when a run of this one fails
+  // - it receives {"failed":{"graph":..,"run":..,"error":..}}
+  GRAPH_ON_FAILURE = 'onFailure';
+  /// TGraphDef.Settings: no new node starts once a run has cost this amount
+  GRAPH_MAX_USD = 'maxUsd';
   /// TGraphNode.Settings: how many times a failed node is executed again
   SETTING_RETRIES = 'retries';
   /// TGraphNode.Settings: seconds before the first retry
@@ -933,6 +940,9 @@ begin
   Links := nil;
   if not _SafeObject(aValue, doc) then
     EGraph.RaiseU('A graph should be a JSON object');
+  if not DocGet(aValue, 'settings', Settings) or
+     not _Safe(Settings)^.IsObject then
+    Settings := _ObjFast([]);
   if doc^.GetAsArray('nodes', list) then
   begin
     SetLength(Nodes, list^.Count);
@@ -999,6 +1009,8 @@ begin
   result := _ObjFast([
     'nodes', n,
     'links', l]);
+  if _Safe(Settings)^.Count > 0 then
+    TDocVariantData(result).AddValue('settings', Settings);
 end;
 
 function TGraphDef.ToJson: RawUtf8;

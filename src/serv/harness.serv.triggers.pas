@@ -42,6 +42,10 @@ const
   WEBHOOK_LOCAL = '127.0.0.1';
   /// every address of this machine
   WEBHOOK_ALL = '0.0.0.0';
+  /// how many keys of requests are remembered, until the process ends
+  KEPT_KEYS = 500;
+  /// the header which says that a request was already sent
+  WEBHOOK_KEY_HEADER = 'Idempotency-Key';
   /// the header which carries the secret of a webhook
   WEBHOOK_SECRET_HEADER = 'X-Webhook-Secret';
 
@@ -61,6 +65,8 @@ type
     fSecrets: ISecretStore;
     fLock: TOSLock;
     fSlots: array of TTriggerSlot;
+    fKeys: TRawUtf8DynArray;
+    fKeyRuns: TInt64DynArray;
     fThread: TThread;
     fServer: THttpServer;
     fFired: integer;
@@ -328,8 +334,10 @@ begin
         if (fSecrets = nil) or
            not fSecrets.Get(expected, secret) then
           exit;
-        given := TrimU(RawUtf8(FindNameValue(pointer(Ctxt.InHeaders),
-          'X-WEBHOOK-SECRET: ')));
+        // only its line of the headers
+        given := '';
+        FindNameValue(Ctxt.InHeaders, 'X-WEBHOOK-SECRET:', given);
+        given := TrimU(given);
         if not SameSecret(given, secret) then
           exit;
       end;
@@ -343,8 +351,45 @@ begin
         'path', path,
         'query', query,
         'body', body]);
+      // a caller which sends the same key again gets the same run
+      given := '';
+      FindNameValue(Ctxt.InHeaders, 'IDEMPOTENCY-KEY:', given);
+      given := TrimU(given);
+      if given <> '' then
+      begin
+        given := graph + '/' + given;
+        fLock.Lock;
+        try
+          i := FindRawUtf8(fKeys, given);
+          if i >= 0 then
+          begin
+            Ctxt.OutContent := FormatUtf8('{"run":%,"duplicate":true}',
+              [fKeyRuns[i]]);
+            Ctxt.OutContentType := JSON_CONTENT_TYPE;
+            result := HTTP_SUCCESS;
+            exit;
+          end;
+        finally
+          fLock.UnLock;
+        end;
+      end;
       run := fService.Start(graph, input, 0);
       LockedInc32(@fFired);
+      if given <> '' then
+      begin
+        fLock.Lock;
+        try
+          if length(fKeys) >= KEPT_KEYS then
+          begin
+            DeleteRawUtf8(fKeys, 0);
+            DeleteInt64(fKeyRuns, 0);
+          end;
+          AddRawUtf8(fKeys, given);
+          AddInt64(fKeyRuns, run);
+        finally
+          fLock.UnLock;
+        end;
+      end;
       Ctxt.OutContent := FormatUtf8('{"run":%}', [run]);
       Ctxt.OutContentType := JSON_CONTENT_TYPE;
       result := HTTP_ACCEPTED;

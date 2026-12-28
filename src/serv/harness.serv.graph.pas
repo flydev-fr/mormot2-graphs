@@ -70,6 +70,10 @@ type
     // - the other nodes stay pending, and the run completes without them
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8): Int64;
+    /// answer an approval node which is waiting
+    // - raise EGraph if this node of this run asked nothing
+    procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
+      const aNote: RawUtf8);
     /// no new node is started - running ones are not interrupted
     procedure Stop(aRun: Int64);
     /// the events of a run of this process after a sequence number, as an
@@ -94,6 +98,8 @@ type
     fLock: TOSLock;
     fJobs: array of TObject;
     fMaxUsd: double;
+    fMaxRuns, fExecuting: integer;
+    fClosing: boolean;
     fOnWake: TOnGraphWake;
     function FindJob(aRun: Int64): TObject;
     procedure Trim;
@@ -125,6 +131,8 @@ type
       aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8): Int64;
+    procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
+      const aNote: RawUtf8);
     procedure Stop(aRun: Int64);
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
@@ -133,6 +141,9 @@ type
     // - the previous executions of the same run are included
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
+    /// how many runs are executed at once, the others waiting - 0 for all
+    property MaxRuns: integer
+      read fMaxRuns write fMaxRuns;
     property Concurrency: integer
       read GetConcurrency write SetConcurrency;
     property Attempts: integer
@@ -161,6 +172,20 @@ end;
 
 type
   TGraphJob = class;
+
+  /// approval: waits for the answer of a user, then follows its "approved"
+  // or its "rejected" output
+  // - registered by TGraphService, and only executed by its runs
+  TApprovalNode = class(TNodeKind)
+  public
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  TGraphAsk = record
+    Node, Message, Note: RawUtf8;
+    Decided, Approved: boolean;
+  end;
 
   TGraphThread = class(TThread)
   protected
@@ -192,6 +217,8 @@ type
     Closed: boolean;
     /// how many callers use it out of the lock of the service
     Pins: integer;
+    /// the approvals which wait for an answer
+    Asks: array of TGraphAsk;
     constructor Create;
     destructor Destroy; override;
     procedure Persist;
@@ -200,8 +227,44 @@ type
     procedure PushState(const aState, aError: RawUtf8; aFinal: boolean = false;
       aUnlessClosed: boolean = false);
     procedure Node(const aNode: TGraphNodeResult);
+    function Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
+      out aNote: RawUtf8): boolean;
+    function Queue: boolean;
     procedure Execute;
   end;
+
+constructor TApprovalNode.Create;
+begin
+  inherited Create('approval', 'Approval', 'Waits for the answer of a user',
+    'Logic', 'emblem-ok-symbolic', 'yellow');
+  AddInput('in', 'Value');
+  AddOutput('approved', 'Approved');
+  AddOutput('rejected', 'Rejected');
+  AddField('message', 'Question', nfMultiline, 'Continue?');
+  AddField('timeout', 'Give up after (seconds)', nfNumber, '0');
+end;
+
+procedure TApprovalNode.Execute(aRun: TNodeRun);
+var
+  owner: TObject;
+  id, note: RawUtf8;
+  input: variant;
+begin
+  if not CurrentGraphNode(owner, id) or
+     not (owner is TGraphJob) then
+    EGraph.RaiseUtf8('% needs a run which someone follows', [self]);
+  if TGraphJob(owner).Ask(id, aRun.Param('message'), aRun.ParamInt('timeout'),
+       note) then
+    aRun.Route := 'approved'
+  else
+    aRun.Route := 'rejected';
+  if not aRun.Input('in', input) then
+    SetVariantNull(input);
+  aRun.Output := _ObjFast([
+    'approved', aRun.Route = 'approved',
+    'note', note,
+    'value', input]);
+end;
 
 procedure TGraphThread.Execute;
 begin
@@ -309,6 +372,105 @@ begin
   Persist;
 end;
 
+function TGraphJob.Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
+  out aNote: RawUtf8): boolean;
+var
+  i, n: PtrInt;
+  stop: Int64;
+  done: boolean;
+begin
+  result := false;
+  Lock.Lock;
+  try
+    n := length(Asks);
+    SetLength(Asks, n + 1);
+    Asks[n].Node := aNode;
+    Asks[n].Message := aMessage;
+  finally
+    Lock.UnLock;
+  end;
+  Push(_ObjFast([
+    'kind', 'approval',
+    'id', aNode,
+    'message', aMessage]));
+  stop := 0;
+  if aTimeoutSeconds > 0 then
+    stop := GetTickCount64 + Int64(aTimeoutSeconds) * 1000;
+  done := false;
+  try
+    repeat
+      SleepHiRes(50);
+      Lock.Lock;
+      try
+        for i := 0 to high(Asks) do
+          if (Asks[i].Node = aNode) and
+             Asks[i].Decided then
+          begin
+            done := true;
+            result := Asks[i].Approved;
+            aNote := Asks[i].Note;
+          end;
+      finally
+        Lock.UnLock;
+      end;
+      if done then
+        break;
+      if Cancel.Cancelled then
+        EGraph.RaiseU('cancelled');
+      if (stop <> 0) and
+         (GetTickCount64 > stop) then
+        EGraph.RaiseUtf8('No answer in % seconds', [aTimeoutSeconds]);
+    until false;
+  finally
+    Lock.Lock;
+    try
+      n := 0;
+      for i := 0 to high(Asks) do
+        if Asks[i].Node <> aNode then
+        begin
+          if n <> i then
+            Asks[n] := Asks[i];
+          inc(n);
+        end;
+      SetLength(Asks, n);
+    finally
+      Lock.UnLock;
+    end;
+  end;
+  Push(_ObjFast([
+    'kind', 'approval',
+    'id', aNode,
+    'decided', true,
+    'approved', result]));
+end;
+
+function TGraphJob.Queue: boolean;
+var
+  told: boolean;
+begin
+  // false if it was stopped before its turn
+  result := true;
+  told := false;
+  repeat
+    Service.fLock.Lock;
+    try
+      if (Service.fMaxRuns <= 0) or
+         (Service.fExecuting < Service.fMaxRuns) then
+      begin
+        inc(Service.fExecuting);
+        exit;
+      end;
+    finally
+      Service.fLock.UnLock;
+    end;
+    if not told then
+      PushState('queued', '');
+    told := true;
+    SleepHiRes(50);
+  until Cancel.Cancelled;
+  result := false;
+end;
+
 procedure TGraphJob.Execute;
 var
   flow: TFlow;
@@ -316,17 +478,26 @@ var
   results: TGraphNodeResultDynArray;
   state: TGraphRunState;
   error: RawUtf8;
-  usd: double;
+  usd, limit: double;
   i: PtrInt;
+  queued: boolean;
+  handler: RawUtf8;
 begin
   state := grFailed;
   error := '';
   usd := 0;
+  queued := Queue;
+  if not queued then
+    state := grStopped
+  else
   try
     flow := TFlow.Create(Service.fDatabase.Flows, GraphFlowName(Name, Run),
       Cancel);
     try
       flow.MaxUsd := Service.fMaxUsd;
+      limit := GetExtended(pointer(_Safe(Graph.Settings)^.U[GRAPH_MAX_USD]));
+      if limit > 0 then
+        flow.MaxUsd := limit;
       rec := TOrmGraphRun.Create;
       try
         if Service.fDatabase.Graphs.LoadRun(Run, rec) then
@@ -409,9 +580,28 @@ begin
       if error = '' then
         FormatUtf8('state not stored: %', [E.Message], error);
   end;
+  if queued then
+  begin
+    Service.fLock.Lock;
+    dec(Service.fExecuting);
+    Service.fLock.UnLock;
+  end;
   // the run can be started again as soon as its last event is read
   Finished := true;
   PushState(ToText(state), error, {final=}true);
+  // a failure may start another graph, but not the failure of this one
+  handler := _Safe(Graph.Settings)^.U[GRAPH_ON_FAILURE];
+  if (state = grFailed) and
+     (handler <> '') and
+     (_Safe(Input)^.GetValueIndex('failed') < 0) then
+    try
+      Service.Start(handler, _ObjFast(['failed', _ObjFast([
+        'graph', Name,
+        'run', Run,
+        'error', error])]), 0);
+    except
+      // an unknown or invalid graph handles nothing
+    end;
 end;
 
 
@@ -425,6 +615,8 @@ begin
   fDatabase := aDatabase;
   fRegistry := aRegistry;
   fRunner := TGraphRunner.Create(aRegistry);
+  if aRegistry.Find('approval') = nil then
+    aRegistry.Register(TApprovalNode.Create);
   // a run left as running belongs to a process which ended
   fDatabase.Graphs.CloseRuns;
 end;
@@ -434,6 +626,7 @@ var
   i: PtrInt;
 begin
   fOnWake := nil;
+  fClosing := true;
   for i := 0 to high(fJobs) do
     TGraphJob(fJobs[i]).Cancel.Cancel;
   // no run is freed while another one is still executed
@@ -682,6 +875,8 @@ var
   json, name: RawUtf8;
   errors: TRawUtf8DynArray;
 begin
+  if fClosing then
+    EGraph.RaiseUtf8('% is closing', [self]);
   job := TGraphJob.Create;
   rec := TOrmGraphRun.Create;
   try
@@ -750,6 +945,41 @@ begin
     rec.Free;
     job.Free;
   end;
+end;
+
+procedure TGraphService.Decide(aRun: Int64; const aNode: RawUtf8;
+  aApproved: boolean; const aNote: RawUtf8);
+var
+  job: TGraphJob;
+  i: PtrInt;
+  found: boolean;
+begin
+  found := false;
+  fLock.Lock;
+  try
+    job := TGraphJob(FindJob(aRun));
+    if job <> nil then
+    begin
+      job.Lock.Lock;
+      try
+        for i := 0 to high(job.Asks) do
+          if (job.Asks[i].Node = aNode) and
+             not job.Asks[i].Decided then
+          begin
+            job.Asks[i].Approved := aApproved;
+            job.Asks[i].Note := aNote;
+            job.Asks[i].Decided := true;
+            found := true;
+          end;
+      finally
+        job.Lock.UnLock;
+      end;
+    end;
+  finally
+    fLock.UnLock;
+  end;
+  if not found then
+    EGraph.RaiseUtf8('Node [%] of run % asked nothing', [aNode, aRun]);
 end;
 
 procedure TGraphService.Stop(aRun: Int64);
@@ -843,6 +1073,7 @@ var
   rec: TOrmGraphRun;
   nodes: PDocVariantData;
   list, item: variant;
+  job: TGraphJob;
   i: PtrInt;
 begin
   SetVariantNull(result);
@@ -870,6 +1101,29 @@ begin
       VarClear(item);
     end;
     TDocVariantData(result).AddValue('nodes', list);
+    // what waits for an answer, if the run is executed by this process
+    VarClear(list);
+    TDocVariantData(list).InitFast(dvArray);
+    fLock.Lock;
+    try
+      job := TGraphJob(FindJob(aRun));
+      if job <> nil then
+      begin
+        job.Lock.Lock;
+        try
+          for i := 0 to high(job.Asks) do
+            if not job.Asks[i].Decided then
+              TDocVariantData(list).AddItem(_ObjFast([
+                'id', job.Asks[i].Node,
+                'message', job.Asks[i].Message]));
+        finally
+          job.Lock.UnLock;
+        end;
+      end;
+    finally
+      fLock.UnLock;
+    end;
+    TDocVariantData(result).AddValue('approvals', list);
   finally
     rec.Free;
   end;

@@ -99,6 +99,7 @@ type
     procedure Storage;
     procedure Service;
     procedure Triggers;
+    procedure Humans;
   end;
 
 implementation
@@ -1486,6 +1487,16 @@ begin
     CheckEqual(_Safe(Node('order')^.Value['output'])^.U['text'],
       'order 7 source=shop');
     CheckEqual(Node('tick')^.U['state'], 'skipped');
+    // the same request sent again starts nothing
+    call.Headers := 'X-Webhook-Secret: s3cr3t'#13#10'Idempotency-Key: k1';
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 202);
+    id := _Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'];
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 200);
+    CheckEqual(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.I['run'], id);
+    Check(_Safe(_Json(reply.Body, JSON_FAST_FLOAT))^.B['duplicate']);
+    Check(impl.WaitFor(id, 10000));
     // the wrong secret, the wrong path, the wrong graph
     call.Headers := 'X-Webhook-Secret: s3cr3T';
     http.Call(call, reply);
@@ -1515,14 +1526,165 @@ begin
     CheckEqual(reply.Status, 404);
     CheckEqual(triggers.Tick(t0 + 3), 0);
     // old runs are forgotten, with their journal
-    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 4);
-    CheckEqual(svc.Prune(1), 3);
+    CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 5);
+    CheckEqual(svc.Prune(1), 4);
     CheckEqual(_Safe(svc.Runs('timed', 100))^.Count, 1);
     Check(VarIsNull(svc.Run(1)));
     CheckEqual(svc.Prune(1), 0);
   finally
     g.Free;
     triggers.Free;
+    svc := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.Humans;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  run, events, input: variant;
+  id, other: Int64;
+  i: PtrInt;
+  queued: boolean;
+
+  function Node(const aId: RawUtf8): PDocVariantData;
+  var
+    nodes: PDocVariantData;
+    n: PtrInt;
+  begin
+    nodes := _Safe(_Safe(run)^.Value['nodes']);
+    for n := 0 to nodes^.Count - 1 do
+    begin
+      result := _Safe(nodes^.Values[n]);
+      if result^.U['id'] = aId then
+        exit;
+    end;
+    result := @DocVariantDataFake;
+  end;
+
+  function Asked(aRun: Int64): boolean;
+  var
+    n: integer;
+  begin
+    for n := 1 to 100 do
+    begin
+      run := svc.Run(aRun);
+      result := _Safe(_Safe(run)^.Value['approvals'])^.Count = 1;
+      if result then
+        exit;
+      SleepHiRes(50);
+    end;
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    // a run waits for an answer
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"to\":\"Ada\"}"}');
+    g.AddNode('ask', 'approval', '{"message":"Send to {{in.to}}?"}');
+    g.AddNode('yes', 'test.echo', '{"text":"sent to {{in.value.to}}"}');
+    g.AddNode('no', 'test.echo', '{"text":"kept: {{in.note}}"}');
+    g.AddLink('t', 'out', 'ask', 'in');
+    g.AddLink('ask', 'approved', 'yes', 'in');
+    g.AddLink('ask', 'rejected', 'no', 'in');
+    svc.Save('ask', g.ToVariant);
+    id := svc.Start('ask', input, 0);
+    Check(Asked(id));
+    CheckEqual(_Safe(_Safe(_Safe(run)^.Value['approvals'])^.Values[0])^.
+      U['message'], 'Send to Ada?');
+    CheckEqual(_Safe(run)^.U['state'], 'running');
+    try
+      svc.Decide(id, 't', true, '');
+      Check(false, 'asked nothing');
+    except
+      on EGraph do
+        ;
+    end;
+    svc.Decide(id, 'ask', false, 'not now');
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed');
+    CheckEqual(_Safe(Node('no')^.Value['output'])^.U['text'], 'kept: not now');
+    CheckEqual(Node('yes')^.U['state'], 'skipped');
+    CheckEqual(_Safe(_Safe(run)^.Value['approvals'])^.Count, 0);
+    // an answer is kept: the same run does not ask again
+    svc.Start('', input, id);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed');
+    // another run, another answer
+    other := svc.Start('ask', input, 0);
+    Check(Asked(other));
+    svc.Decide(other, 'ask', true, '');
+    Check(impl.WaitFor(other, 10000));
+    run := svc.Run(other);
+    CheckEqual(_Safe(Node('yes')^.Value['output'])^.U['text'], 'sent to Ada');
+    // a run which waits can be stopped
+    g.Nodes[0].Params := _JsonFast('{"payload":"{\"to\":\"Bob\"}"}');
+    svc.Save('ask', g.ToVariant);
+    other := svc.Start('ask', input, 0);
+    Check(Asked(other));
+    svc.Stop(other);
+    Check(impl.WaitFor(other, 10000));
+    CheckEqual(_Safe(svc.Run(other))^.U['state'], 'stopped');
+    // an answer which does not come
+    g.Nodes[1].Params := _JsonFast('{"message":"?","timeout":1}');
+    svc.Save('ask', g.ToVariant);
+    other := svc.Start('ask', input, 0);
+    Check(impl.WaitFor(other, 10000));
+    run := svc.Run(other);
+    CheckEqual(_Safe(run)^.U['state'], 'failed');
+    Check(PosEx('No answer in 1 seconds', Node('ask')^.U['error']) > 0);
+    // one run at a time: the other one waits for its turn
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"x"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    svc.Save('slow', g.ToVariant);
+    impl.MaxRuns := 1;
+    fEcho.DelayMs := 300;
+    id := svc.Start('slow', input, 0);
+    other := svc.Start('slow', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    Check(impl.WaitFor(other, 10000));
+    fEcho.DelayMs := 0;
+    impl.MaxRuns := 0;
+    queued := false;
+    events := svc.Events(other, 0);
+    for i := 0 to _Safe(events)^.Count - 1 do
+      if _Safe(_Safe(events)^.Values[i])^.U['state'] = 'queued' then
+        queued := true;
+    Check(queued);
+    CheckEqual(_Safe(svc.Run(other))^.U['state'], 'completed');
+    // a failure starts the graph which handles it, once
+    g.Nodes[1].Params := _JsonFast('{"text":"{{in.failed.graph}}: {{in.failed.error}}"}');
+    g.Settings := _JsonFast('{"onFailure":"handler"}');
+    svc.Save('handler', g.ToVariant);
+    g.Nodes[1].Params := _JsonFast('{"text":"boom"}');
+    svc.Save('bad', g.ToVariant);
+    CheckEqual(_Safe(_Safe(svc.Load('bad'))^.Value['settings'])^.U['onFailure'],
+      'handler');
+    fEcho.FailText := 'boom';
+    id := svc.Start('bad', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'failed');
+    for i := 1 to 100 do
+      if _Safe(svc.Runs('handler', 10))^.Count = 0 then
+        SleepHiRes(50);
+    CheckEqual(_Safe(svc.Runs('handler', 10))^.Count, 1);
+    other := _Safe(_Safe(svc.Runs('handler', 10))^.Values[0])^.I['id'];
+    Check(impl.WaitFor(other, 10000));
+    run := svc.Run(other);
+    CheckEqual(_Safe(Node('e')^.Value['output'])^.U['text'],
+      'bad: e: boom is not accepted');
+    fEcho.FailText := '';
+  finally
+    g.Free;
     svc := nil;
     Close;
   end;
@@ -1548,12 +1710,13 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 13);
+    CheckEqual(_Safe(catalog)^.Count, 14);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
     CheckEqual(kinds, 'trigger.manual http.request condition compose switch ' +
-      'merge map filter wait stop trigger.schedule trigger.webhook test.echo ');
+      'merge map filter wait stop trigger.schedule trigger.webhook test.echo ' +
+      'approval ');
     e := _Safe(_Safe(catalog)^.Values[2]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');
