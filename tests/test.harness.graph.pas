@@ -1295,6 +1295,12 @@ begin
     port.Reach := hrPublic;
     http.Call(call, reply);
     CheckEqual(reply.Status, 200, 'a selected server is always allowed');
+    // both at once, as a program does while its runs call servers
+    port.Limit(hrSelection, TRawUtf8DynArray.Create('*.example.org'));
+    Refused('not one of the allowed servers');
+    port.Limit(hrPublic, TRawUtf8DynArray.Create('127.0.0.1:18917'));
+    http.Call(call, reply);
+    CheckEqual(reply.Status, 200, 'limited again');
     port.Allowed := nil;
     port.Reach := hrLocal;
     call.Url := 'http://8.8.8.8/';

@@ -259,6 +259,8 @@ The key of the stored secrets is changed while the server is stopped: `graphd co
 
 A stored secret is written again without its value to send it to fewer servers: its value stays the stored one. More servers, or any server, need the value again, so that who may write a secret can not have a stored one sent to a server of its own.
 
+`THttpPort.Limit` changes which servers may be reached while runs call them: a program lets its user choose it.
+
 Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself;
 the events of an agent inside a called graph. An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before

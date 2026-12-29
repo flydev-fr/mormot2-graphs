@@ -42,10 +42,13 @@ type
     fReach: THttpReach;
     fAllowed: TRawUtf8DynArray;
     fMaxBody: integer;
+    fSafe: TLightLock;
   public
     constructor Create(aTimeoutMs: integer = 30000); reintroduce;
     /// raise EHttpPort if this URL may not be called
     procedure Check(const aUrl: RawUtf8);
+    /// change Reach and Allowed while calls are made by other threads
+    procedure Limit(aReach: THttpReach; const aAllowed: TRawUtf8DynArray);
     // IHttpPort methods
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
     /// which servers may be called, besides the Allowed ones
@@ -177,30 +180,46 @@ var
   addr: TNetAddr;
   ip: RawUtf8;
   local: boolean;
+  reach: THttpReach;
+  allowed: TRawUtf8DynArray;
 begin
+  // as they are now: Limit() may change them at any time
+  fSafe.Lock;
+  reach := fReach;
+  allowed := fAllowed;
+  fSafe.UnLock;
   if (not IdemPChar(pointer(aUrl), 'HTTP://') and
       not IdemPChar(pointer(aUrl), 'HTTPS://')) or
      not uri.From(aUrl) or
      (uri.Server = '') then
     EHttpPort.RaiseUtf8('[%] is not a valid URL', [aUrl]);
-  if HostAllowed(uri.Server, uri.Port, fAllowed) or
-     (fReach = hrAll) then
+  if HostAllowed(uri.Server, uri.Port, allowed) or
+     (reach = hrAll) then
     exit;
-  if fReach = hrSelection then
+  if reach = hrSelection then
     EHttpPort.RaiseUtf8('% is not one of the allowed servers', [uri.Server]);
   // a name is checked from the address it leads to
   if addr.SetFrom(uri.Server, uri.Port, nlTcp) <> nrOk then
     EHttpPort.RaiseUtf8('% is unknown', [uri.Server]);
   ip := addr.IP;
   local := IsLocalAddress(ip);
-  if (fReach = hrPublic) and
+  if (reach = hrPublic) and
      local then
     EHttpPort.RaiseUtf8('% is a local address (%), which is not allowed',
       [uri.Server, ip])
-  else if (fReach = hrLocal) and
+  else if (reach = hrLocal) and
           not local then
     EHttpPort.RaiseUtf8('% is not a local address (%): only those are allowed',
       [uri.Server, ip]);
+end;
+
+procedure THttpPort.Limit(aReach: THttpReach;
+  const aAllowed: TRawUtf8DynArray);
+begin
+  fSafe.Lock;
+  fReach := aReach;
+  fAllowed := aAllowed;
+  fSafe.UnLock;
 end;
 
 procedure THttpPort.Call(const aCall: THttpCall; out aReply: THttpReply);
