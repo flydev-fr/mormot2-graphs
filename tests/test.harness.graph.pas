@@ -3858,6 +3858,30 @@ begin
       Check(PosEx('"name":"sum"', last) > 0, last);
       Check(PosEx('"description":"Adds two numbers"', last) > 0);
       Check(PosEx('"required":["a","b"]', last) > 0, last);
+      // what an editor asks to offer the names of the tools
+      CheckEqual(VariantSaveJson(svc.FieldChoices('mcp.call', 'tool',
+        _ObjFast(['url', url]))), '[{"value":"sum","text":"Adds two numbers"}]');
+      try
+        svc.FieldChoices('mcp.call', 'url', _ObjFast(['url', url]));
+        Check(false, 'another field');
+      except
+        on EGraph do
+          ;
+      end;
+      try
+        svc.FieldChoices('compose', 'value', _ObjFast(['url', url]));
+        Check(false, 'another kind');
+      except
+        on EGraph do
+          ;
+      end;
+      try
+        svc.FieldChoices('mcp.call', 'tool', _ObjFast(['url', '']));
+        Check(false, 'no address');
+      except
+        on EGraph do
+          ;
+      end;
       CheckEqual(Call(FormatUtf8('{"url":"%","tool":"sum",' +
         '"arguments":"{\"a\":40,\"b\":2}"}', [url])), 'completed', last);
       Check(PosEx('"text":"40 + 2 = 42"', last) > 0, last);
@@ -3962,6 +3986,16 @@ begin
     CheckEqual(Call('{"url":"https://mcp.example.org/mcp","credential":"tools",' +
       '"tool":"search"}'), 'failed');
     Check(PosEx('The MCP server answered: Unknown tool: search', last) > 0, last);
+    before := length(http.Calls);
+    try
+      svc.FieldChoices('mcp.call', 'tool', _ObjFast([
+        'url', 'https://mcp.example.org/mcp', 'credential', 'other']));
+      Check(false, 'kept for another server');
+    except
+      on E: EGraph do
+        Check(PosEx('may not be sent', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(length(http.Calls), before, 'nothing was sent');
     // a credential kept for another server is not sent to this one
     CheckEqual(Call('{"url":"https://mcp.example.org/mcp","credential":"other",' +
       '"tool":"search"}'), 'failed');

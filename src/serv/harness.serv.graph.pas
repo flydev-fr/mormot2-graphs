@@ -106,6 +106,11 @@ type
     // array of {"node":"..","askedAt":"..","error":"..","ready":true}
     // - ready is false until the first answer, which starts nothing
     function TriggerStates(const aGraph: RawUtf8): variant;
+    /// what a nfLookup field of a kind of node may be, as an array of
+    // {"value":"..","text":".."} - aParams is how the node is written now
+    // - raise EGraph if this kind has nothing to offer, or could not ask
+    function FieldChoices(const aKind, aField: RawUtf8;
+      const aParams: variant): variant;
     /// the servers a stored secret is kept for - '' for any
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
@@ -216,6 +221,8 @@ type
     procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
       const aHosts: RawUtf8);
     function TriggerStates(const aGraph: RawUtf8): variant;
+    function FieldChoices(const aKind, aField: RawUtf8;
+      const aParams: variant): variant;
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
     function Credentials: variant;
@@ -1001,6 +1008,24 @@ begin
     result := ask(aGraph)
   else
     TDocVariantData(result).InitFast(dvArray);
+end;
+
+function TGraphService.FieldChoices(const aKind, aField: RawUtf8;
+  const aParams: variant): variant;
+var
+  kind: INodeKind;
+  choices: IFieldChoices;
+  store: ICredentialStore;
+begin
+  kind := fRegistry.Find(aKind);
+  if (kind = nil) or
+     not Supports(kind, IFieldChoices, choices) then
+    EGraph.RaiseUtf8('The kind [%] has nothing to offer for [%]',
+      [aKind, aField]);
+  store := nil;
+  if fVault <> nil then
+    store := fVault;
+  result := choices.Choices(aField, aParams, store);
 end;
 
 function TGraphService.SecretHosts(const aName: RawUtf8): RawUtf8;

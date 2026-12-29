@@ -106,6 +106,8 @@ type
     procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
       const aHosts: RawUtf8);
     function TriggerStates(const aGraph: RawUtf8): variant;
+    function FieldChoices(const aKind, aField: RawUtf8;
+      const aParams: variant): variant;
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function Credentials: variant;
     procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
@@ -436,6 +438,17 @@ function TGraphProxy.TriggerStates(const aGraph: RawUtf8): variant;
 begin
   try
     result := fRemote.TriggerStates(aGraph);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.FieldChoices(const aKind, aField: RawUtf8;
+  const aParams: variant): variant;
+begin
+  try
+    result := fRemote.FieldChoices(aKind, aField, aParams);
   except
     on E: Exception do
       Fail(E);

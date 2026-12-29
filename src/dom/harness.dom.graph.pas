@@ -51,6 +51,8 @@ type
   // - nfRaw is given as written: its node replaces its templates itself
   // - nfSecret is the name of a secret, which the node asks when it runs
   // - nfCredential is the name of a credential, asked in the same way
+  // - nfLookup is a text whose usual values can be asked to its kind of node,
+  // when it is a IFieldChoices
   TNodeFieldKind = (
     nfText,
     nfMultiline,
@@ -62,7 +64,8 @@ type
     nfHeaders,
     nfRaw,
     nfSecret,
-    nfCredential);
+    nfCredential,
+    nfLookup);
 
   /// one input or output of a kind of node
   TNodePort = record
@@ -214,6 +217,16 @@ type
     procedure Execute(aRun: TNodeRun); virtual; abstract;
     /// '' by default
     function Stamp(const aParams: variant): RawUtf8; virtual;
+  end;
+
+  /// a kind of node which can say what a nfLookup field may be
+  IFieldChoices = interface
+    ['{9A4D1C63-0E27-4B5F-8C1A-3F6B2D7E9051}']
+    /// an array of {"value":"..","text":".."}, from the parameters of a node
+    // as they are written
+    // - raise an exception if it can not be known
+    function Choices(const aField: RawUtf8; const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
   end;
 
   /// a kind of trigger which asks a server what is there
@@ -553,7 +566,7 @@ implementation
 const
   FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
     'text', 'multiline', 'number', 'boolean', 'choice', 'json', 'url',
-    'headers', 'raw', 'secret', 'credential');
+    'headers', 'raw', 'secret', 'credential', 'lookup');
   RUN_TXT: array[TGraphRunState] of RawUtf8 = (
     'running', 'completed', 'failed', 'stopped');
 

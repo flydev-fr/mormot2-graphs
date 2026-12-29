@@ -129,7 +129,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `http.request` | calls a server, with a bearer, basic or header authentication from a secret, or OAuth2 |
 | `gmail` | sends, searches or reads the mails of a Google account, with an `oauth2` credential kept for `gmail.googleapis.com`; scopes `gmail.send` to send, `gmail.readonly` to search and read |
 | `trigger.gmail` | starts its graph once for each new mail of a search, asked every so many minutes; the mails which are there the first time, and those which come while the process is not running, start nothing |
-| `mcp.call` | calls a tool of a Model Context Protocol server over HTTP, or lists its tools, with or without a credential; it speaks the revision of 2026-07-28 (no handshake) and the one of 2025-06-18 (handshake, session), and finds out which |
+| `mcp.call` | calls a tool of a Model Context Protocol server over HTTP, or lists its tools, with or without a credential; it speaks the revision of 2026-07-28 (no handshake) and the one of 2025-06-18 (handshake, session), and finds out which. An editor asks `FieldChoices` for the names of the tools of a server |
 | `agent` | a model working on a prompt, with stored files |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |

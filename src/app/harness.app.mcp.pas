@@ -89,15 +89,21 @@ type
   // is the text blocks of the answer, and fails if the tool says it failed
   // - "list" gives {"count":2,"tools":[{"name":"..","description":"..",
   // "inputSchema":{..}}]}
-  TMcpNode = class(TNodeKind)
+  TMcpNode = class(TNodeKind, IFieldChoices)
   protected
     fHttp: IHttpPort;
     fTokens: THttpRequestNode;
+    function AuthLine(const aStore: ICredentialStore; const aName, aUrl: RawUtf8;
+      out aKind: RawUtf8; out aFields: variant; out aAccess: SpiUtf8): SpiUtf8;
   public
     /// aTokens is not owned: it asks and keeps the tokens of the credentials
     constructor Create(const aHttp: IHttpPort;
       aTokens: THttpRequestNode); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
+    // IFieldChoices methods
+    /// the tools of the server, for the "tool" field
+    function Choices(const aField: RawUtf8; const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
   end;
 
 
@@ -409,16 +415,122 @@ begin
   AddField('url', 'Address of the server', nfUrl);
   AddField('credential', 'Credential', nfCredential);
   AddField('operation', 'Operation', nfChoice, 'call', 'call,list');
-  AddField('tool', 'Call: name of the tool');
+  AddField('tool', 'Call: name of the tool', nfLookup);
   AddField('arguments', 'Call: arguments', nfJson, '{}');
   AddField('protocol', 'Revision of the protocol', nfChoice, 'auto',
     'auto,' + MCP_MODERN + ',' + MCP_LEGACY);
   Required(['url']);
 end;
 
+function TMcpNode.AuthLine(const aStore: ICredentialStore;
+  const aName, aUrl: RawUtf8; out aKind: RawUtf8; out aFields: variant;
+  out aAccess: SpiUtf8): SpiUtf8;
+var
+  json: SpiUtf8;
+  hosts, header: RawUtf8;
+  i: PtrInt;
+begin
+  result := '';
+  aKind := '';
+  aAccess := '';
+  if aName = '' then
+    exit;
+  if (aStore = nil) or
+     not aStore.GetCredential(aName, json, hosts) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+  try
+    KeptFor('credential', aName, hosts, aUrl);
+    aFields := _Json(json, JSON_FAST);
+  finally
+    FillZero(json);
+  end;
+  aKind := _Safe(aFields)^.U['kind'];
+  if aKind = 'bearer' then
+    result := 'Authorization: Bearer ' + _Safe(aFields)^.U['token']
+  else if aKind = 'basic' then
+    result := 'Authorization: Basic ' + BinToBase64(
+      _Safe(aFields)^.U['user'] + ':' + _Safe(aFields)^.U['password'])
+  else if aKind = 'header' then
+  begin
+    header := _Safe(aFields)^.U['header'];
+    for i := 1 to length(header) do
+      if not (header[i] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
+        EGraph.RaiseUtf8('[%] is not the name of a header', [header]);
+    result := header + ': ' + _Safe(aFields)^.U['value'];
+  end
+  else if aKind = 'oauth2' then
+  begin
+    aAccess := fTokens.CredentialToken(aStore, aName, aFields, '');
+    result := 'Authorization: Bearer ' + aAccess;
+  end
+  else
+    EGraph.RaiseUtf8('The credential [%] has an unknown kind', [aName]);
+  if (PosExChar(#13, result) > 0) or
+     (PosExChar(#10, result) > 0) then
+    EGraph.RaiseU('The credential has a line feed');
+end;
+
+function TMcpNode.Choices(const aField: RawUtf8; const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+var
+  url, name, kind, protocol: RawUtf8;
+  line, access: SpiUtf8;
+  fields, list: variant;
+  tools, item: PDocVariantData;
+  attempt, i: PtrInt;
+  client: TMcpClient;
+begin
+  TDocVariant.NewFast(result, dvArray);
+  if aField <> 'tool' then
+    EGraph.RaiseUtf8('The MCP node has nothing to offer for [%]', [aField]);
+  url := TrimU(_Safe(aParams)^.U['url']);
+  if not IdemPChar(pointer(url), 'HTTP://') and
+     not IdemPChar(pointer(url), 'HTTPS://') then
+    EGraph.RaiseU('Write the address of the server first');
+  if PosEx('{{', url) > 0 then
+    EGraph.RaiseU('The address of the server is only known when the graph runs');
+  protocol := TrimU(_Safe(aParams)^.U['protocol']);
+  if (protocol <> MCP_MODERN) and
+     (protocol <> MCP_LEGACY) then
+    protocol := '';
+  name := TrimU(_Safe(aParams)^.U['credential']);
+  line := AuthLine(aCredentials, name, url, kind, fields, access);
+  for attempt := 1 to 2 do
+  begin
+    client := TMcpClient.Create(fHttp, url, line, protocol);
+    try
+      try
+        client.Open;
+        list := client.Tools;
+        client.Close;
+        break;
+      except
+        on EMcpRefused do
+        begin
+          if (attempt = 2) or
+             (kind <> 'oauth2') then
+            raise;
+          access := fTokens.CredentialToken(aCredentials, name, fields, access);
+          line := 'Authorization: Bearer ' + access;
+        end;
+      end;
+    finally
+      client.Free;
+    end;
+  end;
+  tools := _Safe(list);
+  for i := 0 to tools^.Count - 1 do
+  begin
+    item := _Safe(tools^.Values[i]);
+    _Safe(result)^.AddItem(_ObjFast([
+      'value', item^.U['name'],
+      'text', item^.U['description']]));
+  end;
+end;
+
 procedure TMcpNode.Execute(aRun: TNodeRun);
 var
-  url, name, kind, tool, protocol, text, header: RawUtf8;
+  url, name, kind, tool, protocol, text: RawUtf8;
   line, access: SpiUtf8;
   fields, arguments, answer, list, one: variant;
   content, tools, item: PDocVariantData;
@@ -451,36 +563,8 @@ begin
       EGraph.RaiseU('The arguments of a tool are a JSON object');
   end;
   // who calls: a credential which may be sent to this server, or nobody
-  line := '';
-  access := '';
-  kind := '';
-  if aRun.Credential('credential', url, name, fields) then
-  begin
-    kind := _Safe(fields)^.U['kind'];
-    if kind = 'bearer' then
-      line := 'Authorization: Bearer ' + _Safe(fields)^.U['token']
-    else if kind = 'basic' then
-      line := 'Authorization: Basic ' + BinToBase64(
-        _Safe(fields)^.U['user'] + ':' + _Safe(fields)^.U['password'])
-    else if kind = 'header' then
-    begin
-      header := _Safe(fields)^.U['header'];
-      for i := 1 to length(header) do
-        if not (header[i] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
-          EGraph.RaiseUtf8('[%] is not the name of a header', [header]);
-      line := header + ': ' + _Safe(fields)^.U['value'];
-    end
-    else if kind = 'oauth2' then
-    begin
-      access := fTokens.CredentialToken(aRun.Credentials, name, fields, '');
-      line := 'Authorization: Bearer ' + access;
-    end
-    else
-      EGraph.RaiseUtf8('The credential [%] has an unknown kind', [name]);
-    if (PosExChar(#13, line) > 0) or
-       (PosExChar(#10, line) > 0) then
-      EGraph.RaiseU('The credential has a line feed');
-  end;
+  name := TrimU(aRun.Param('credential'));
+  line := AuthLine(aRun.Credentials, name, url, kind, fields, access);
   for attempt := 1 to 2 do
   begin
     client := TMcpClient.Create(fHttp, url, line, protocol);
