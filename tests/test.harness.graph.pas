@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure CredentialEdit;
     procedure PruneSessions;
     procedure ApprovalInCalledGraph;
     procedure SharedBudget;
@@ -5389,6 +5390,100 @@ begin
     stage.Free;
     runner.Free;
     FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.CredentialEdit;
+var
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  json: SpiUtf8;
+  hosts: RawUtf8;
+
+  function Stored(const aName, aMember: RawUtf8): RawUtf8;
+  begin
+    result := '';
+    if vault.GetCredential(aName, json, hosts) then
+      result := _Safe(_Json(json, JSON_FAST))^.U[aMember];
+  end;
+
+  procedure Refused(const aFields, aHosts: RawUtf8);
+  begin
+    try
+      vault.PutCredential('mail', aFields, aHosts);
+      Check(false, aFields);
+    except
+      on EGraph do
+        ;
+    end;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me",' +
+      '"clientSecret":"cs-1","refreshToken":"rt-1","scope":"read"}',
+      'api.example.org');
+    // what is not secret is changed, what is secret is kept
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me-2",' +
+      '"scope":"read","authUrl":"https://auth.example.org/ask"}',
+      'api.example.org');
+    CheckEqual(Stored('mail', 'clientId'), 'me-2');
+    CheckEqual(Stored('mail', 'authUrl'), 'https://auth.example.org/ask');
+    CheckEqual(Stored('mail', 'clientSecret'), 'cs-1');
+    CheckEqual(Stored('mail', 'refreshToken'), 'rt-1');
+    // an empty secret is one which is not given
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me-2",' +
+      '"clientSecret":"","refreshToken":"","scope":"read"}', 'api.example.org');
+    CheckEqual(Stored('mail', 'clientSecret'), 'cs-1');
+    CheckEqual(Stored('mail', 'refreshToken'), 'rt-1');
+    // a secret which is given replaces the stored one
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me-2",' +
+      '"clientSecret":"cs-2","scope":"read"}', 'api.example.org');
+    CheckEqual(Stored('mail', 'clientSecret'), 'cs-2');
+    CheckEqual(Stored('mail', 'refreshToken'), 'rt-1');
+    // another scope needs another consent: the client is kept, not its token
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me-2",' +
+      '"scope":"read write"}', 'api.example.org');
+    CheckEqual(Stored('mail', 'scope'), 'read write');
+    CheckEqual(Stored('mail', 'clientSecret'), 'cs-2');
+    CheckEqual(Stored('mail', 'refreshToken'), '');
+    Check(not _Safe(_Safe(vault.Credentials)^.Values[0])^.B['renewable']);
+    // a kept secret never follows to other servers
+    Refused('{"kind":"oauth2","tokenUrl":"https://evil.example.net/token",' +
+      '"clientId":"me-2","scope":"read write"}', 'api.example.org');
+    Refused('{"kind":"oauth2","tokenUrl":"https://auth.example.org/token",' +
+      '"clientId":"me-2","scope":"read write"}', 'api.example.org,evil.example.net');
+    Refused('{"kind":"oauth2","tokenUrl":"https://auth.example.org/token",' +
+      '"clientId":"me-2","scope":"read write"}', '');
+    CheckEqual(Stored('mail', 'tokenUrl'), 'https://auth.example.org/token');
+    CheckEqual(hosts, 'api.example.org', 'nothing was written');
+    // with its secrets given again, anything changes
+    vault.PutCredential('mail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://other.example.org/token","clientId":"me-3",' +
+      '"clientSecret":"cs-3","refreshToken":"rt-3"}', 'other.example.org');
+    CheckEqual(Stored('mail', 'clientSecret'), 'cs-3');
+    CheckEqual(hosts, 'other.example.org');
+    // another kind keeps nothing
+    Refused('{"kind":"bearer"}', 'other.example.org');
+    vault.PutCredential('mail', '{"kind":"bearer","token":"tok-1"}',
+      'other.example.org');
+    CheckEqual(Stored('mail', 'clientSecret'), '');
+    // a bearer token is kept when only its note of servers is the same
+    vault.PutCredential('mail', '{"kind":"bearer"}', 'other.example.org');
+    CheckEqual(Stored('mail', 'token'), 'tok-1');
+    Refused('{"kind":"bearer"}', 'elsewhere.example.org');
+    keep := nil;
+  finally
+    FillZero(json);
     FreeAndNil(fDb);
   end;
 end;

@@ -179,6 +179,7 @@ of `graphd` names the environment variable which has it. `SetSecret`, `RemoveSec
 is not stored is still asked to the environment. A lost master key loses the stored secrets.
 
 A credential is what a node needs to be known by a server, stored whole and named in the graph:
+A credential which is written again under its name and its kind keeps what is secret in it where the new object does not give it, so that it can be edited without typing its secrets again: only as long as its servers and its `tokenUrl` stay what they were - or whoever may write a credential could have a stored secret sent to a server of its own - and it is then refused with "give its secrets again". Another `scope` keeps the secret of the client and drops the refresh token: the consent is to be given again. To take a secret away, remove the credential.
 `SetCredential` of `IGraphService` takes a JSON object with its `kind` - `bearer` with `token`,
 `basic` with `user` and `password`, `header` with `header` and `value`, or `oauth2` with
 `tokenUrl`, `clientId` and if needed `clientSecret`, `refreshToken` and `scope` - and the servers

@@ -663,7 +663,11 @@ end;
 procedure TStoredSecrets.PutCredential(const aName: RawUtf8;
   const aFields: SpiUtf8; const aHosts: RawUtf8);
 var
-  fields: variant;
+  fields, given, before: variant;
+  new, old: PDocVariantData;
+  json, merged: SpiUtf8;
+  hosts: RawUtf8;
+  i, kept: PtrInt;
 begin
   if fMaster = '' then
     EGraph.RaiseU('No credential can be stored: this process has no key ' +
@@ -671,9 +675,55 @@ begin
   if not IsSecretName(aName) then
     EGraph.RaiseU('The name of a credential has letters, digits, _ . and - ' +
       'only');
-  fields := CredentialFields(aFields);
-  Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields),
-    SecretServers(aHosts));
+  // read and written as one, as a renewal is
+  fSafe.Lock;
+  try
+    given := _Json(aFields, JSON_FAST);
+    new := _Safe(given);
+    kept := 0;
+    if new^.IsObject and
+       GetCredential(aName, json, hosts) then
+    begin
+      before := _Json(json, JSON_FAST);
+      old := _Safe(before);
+      if old^.U['kind'] = new^.U['kind'] then
+        for i := 0 to old^.Count - 1 do
+          if (FindPropName(CREDENTIAL_PUBLIC, old^.Names[i]) < 0) and
+             (new^.U[old^.Names[i]] = '') and
+             (VariantToUtf8(old^.Values[i]) <> '') then
+          begin
+            // a secret which is not given again is the one which was stored,
+            // as long as it goes where it went: or whoever may write a
+            // credential could have it sent to a server of its own
+            if (SecretServers(aHosts) <> hosts) or
+               (new^.U['tokenUrl'] <> old^.U['tokenUrl']) then
+              EGraph.RaiseUtf8('The servers of [%] change: give its secrets ' +
+                'again', [aName]);
+            // a consent was given for a scope: another one asks for it again
+            if (old^.Names[i] = 'refreshToken') and
+               (new^.U['scope'] <> old^.U['scope']) then
+              continue;
+            new^.AddOrUpdateValue(old^.Names[i], old^.Values[i]);
+            inc(kept);
+          end;
+    end;
+    if kept = 0 then
+      fields := CredentialFields(aFields)
+    else
+    begin
+      merged := VariantSaveJson(given);
+      try
+        fields := CredentialFields(merged);
+      finally
+        FillZero(merged);
+      end;
+    end;
+    Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields),
+      SecretServers(aHosts));
+  finally
+    fSafe.UnLock;
+    FillZero(json);
+  end;
 end;
 
 function TStoredSecrets.RenewCredential(const aName, aMember: RawUtf8;
