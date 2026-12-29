@@ -43,6 +43,7 @@ uses
   harness.infra.mail,
   harness.serv.host,
   harness.infra.native,
+  harness.infra.sound,
   harness.serv.triggers,
   harness.serv.remote,
   harness.serv.daemon,
@@ -152,6 +153,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure Sound;
     procedure Rekey;
     procedure Roles;
     procedure CredentialEdit;
@@ -5784,6 +5786,75 @@ begin
     FillZero(value);
     FillZero(json);
     FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Sound;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  root: TFileName;
+  wav: RawByteString;
+  n: cardinal;
+
+  procedure Add32(aValue: cardinal);
+  begin
+    Append(wav, @aValue, 4);
+  end;
+
+begin
+  // one second of silence: 8000 Hz, 8 bits, one channel
+  wav := 'RIFF';
+  Add32(36 + 8000);
+  Append(wav, 'WAVEfmt ');
+  Add32(16);
+  Add32($00010001);
+  Add32(8000);
+  Add32(8000);
+  Add32($00080001);
+  Append(wav, 'data');
+  Add32(8000);
+  n := length(wav);
+  SetLength(wav, n + 8000);
+  FillCharFast(PByteArray(wav)[n], 8000, 128);
+  CheckSame(WavSeconds(wav), 1);
+  CheckSame(WavSeconds(copy(wav, 1, 44 + 4000)), 0.5, 1e-9, 'what is there');
+  CheckSame(WavSeconds('not a sound'), 0);
+  CheckSame(WavSeconds(''), 0);
+  CheckSame(WavSeconds('RIFF' + #0#0#0#0 + 'WAVEdata' + #8#0#0#0 +
+    '12345678901234567890123456789012'), 0, 1e-9, 'no format');
+  root := Executable.ProgramFilePath + 'graphsound';
+  DirectoryDelete(root, FILES_ALL, true);
+  ForceDirectories(root);
+  Open;
+  try
+    RegisterSoundNodes(fRegistry, '');
+    Check(fRegistry.Find('sound.play') = nil, 'no folder, no kind');
+    RegisterSoundNodes(fRegistry, root);
+    Check(fRegistry.Find('sound.play') <> nil);
+    FileFromString('not a sound', root + PathDelim + 'note.txt');
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('p', 'sound.play', '{"path":"missing.wav"}');
+      g.AddLink('t', 'out', 'p', 'in');
+      // what is refused before anything is played
+      r := Run(g, 'p1', '');
+      Check(Find(r, 'p').State = gnFailed);
+      Check(PosEx('There is no file', Find(r, 'p').Error) > 0);
+      g.Nodes[1].Params := _JsonFast('{"path":"note.txt"}');
+      r := Run(g, 'p2', '');
+      Check(Find(r, 'p').State = gnFailed);
+      Check(PosEx('not a WAV sound', Find(r, 'p').Error) > 0);
+      g.Nodes[1].Params := _JsonFast('{"path":"../note.txt"}');
+      r := Run(g, 'p3', '');
+      Check(Find(r, 'p').State = gnFailed);
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+    DirectoryDelete(root, FILES_ALL, true);
   end;
 end;
 
