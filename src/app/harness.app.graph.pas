@@ -131,7 +131,9 @@ type
     /// the secret [name] is the variable aPrefix + name: a graph can then
     // not read the other variables of the process
     constructor Create(const aPrefix: RawUtf8 = ENV_SECRET_PREFIX); reintroduce;
-    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+    /// such a secret is kept for no server: aHosts^ is always ''
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8;
+      aHosts: PRawUtf8 = nil): boolean;
   end;
 
 function ToVariant(const aNode: TGraphNodeResult): variant; overload;
@@ -171,8 +173,11 @@ begin
   fPrefix := aPrefix;
 end;
 
-function TEnvSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+function TEnvSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8;
+  aHosts: PRawUtf8): boolean;
 begin
+  if aHosts <> nil then
+    aHosts^ := '';
   aValue := '';
   result := false;
   if aName = '' then

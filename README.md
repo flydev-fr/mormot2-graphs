@@ -164,6 +164,15 @@ of `graphd` names the environment variable which has it. `SetSecret`, `RemoveSec
 `SecretNames` of `IGraphService` write, remove and list them: nothing gives a value back. What
 is not stored is still asked to the environment. A lost master key loses the stored secrets.
 
+A stored secret can be kept for some servers: `SetSecretFor` gives them as `name`, `name:port` or
+`*.domain` separated by commas, and `SecretHosts` returns them. `http.request` then fails before
+it calls anything else with this secret, and the token of an `oauth2` authentication follows the
+same rule: the server of the tokens and the called one must both be listed. A graph received from
+someone else can so not send such a secret to its own server. The servers are changed with the
+value only, they are authenticated with it - changed or removed in the database, the secret is
+void - and an address with a user name, a backslash or an IPv6 address is refused for such a
+secret. A secret of the environment, or one written with `SetSecret`, may go to any server.
+
 `IGraphService` in `harness.serv.graph` is what an editor or a remote client needs: the catalog
 of the kinds, `Validate`, `Save`, `Load`, `List`, `Activate`, `Start`, `StartUpTo` a node, `Stop`,
 `Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`,

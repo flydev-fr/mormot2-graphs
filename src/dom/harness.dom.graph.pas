@@ -110,7 +110,9 @@ type
   // - a graph, its journal and its events only know the name of a secret
   ISecretStore = interface
     ['{2D7A4C90-11B3-4E6F-8A52-7C9E0F1B3D64}']
-    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+    /// aHosts^ receives the servers this secret is kept for, as CSV - '' for any
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8;
+      aHosts: PRawUtf8 = nil): boolean;
   end;
 
   /// what a node receives, and should fill
@@ -151,7 +153,9 @@ type
     function ParamBool(const aName: RawUtf8): boolean;
     /// the secret named by a nfSecret parameter - '' if this parameter is void
     // - raise EGraph if this secret is unknown
-    function Secret(const aName: RawUtf8): SpiUtf8;
+    // - aUrl is where the node will send it: a secret which is kept for some
+    // servers is given for them only, and never without aUrl
+    function Secret(const aName: RawUtf8; const aUrl: RawUtf8 = ''): SpiUtf8;
     /// the value of an input port - returns false if it received nothing
     function Input(const aPort: RawUtf8; out aValue: variant): boolean;
   end;
@@ -489,6 +493,15 @@ function ToVariant(const aCatalog: TNodeKindInfoDynArray): variant; overload;
 function ToText(aKind: TNodeFieldKind): RawUtf8; overload;
 function ToText(aState: TGraphRunState): RawUtf8; overload;
 
+/// the server and the port of an http or https URL, in lower case
+// - returns false for what two programs could read as two servers: a user
+// name, a backslash, anything which is not a letter, a digit, a dot or a dash
+// - an IPv6 address is therefore not accepted
+function UrlServer(const aUrl: RawUtf8; out aHost, aPort: RawUtf8): boolean;
+
+/// check a server against 'host', 'host:port' or '*.domain' patterns
+function HostAllowed(const aHost, aPort: RawUtf8;
+  const aAllowed: TRawUtf8DynArray): boolean;
 
 implementation
 
@@ -801,8 +814,81 @@ end;
 
 { TNodeRun }
 
-function TNodeRun.Param(const aName: RawUtf8): RawUtf8;
+function UrlServer(const aUrl: RawUtf8; out aHost, aPort: RawUtf8): boolean;
 var
+  url, server, port: RawUtf8;
+  i: PtrInt;
+begin
+  result := false;
+  aHost := '';
+  aPort := '';
+  url := TrimU(aUrl);
+  if IdemPChar(pointer(url), 'HTTPS://') then
+  begin
+    port := '443';
+    server := copy(url, 9, maxInt);
+  end
+  else if IdemPChar(pointer(url), 'HTTP://') then
+  begin
+    port := '80';
+    server := copy(url, 8, maxInt);
+  end
+  else
+    exit;
+  i := PosExChar('/', server);
+  if i > 0 then
+    SetLength(server, i - 1);
+  for i := 1 to length(server) do
+    if not (server[i] in ['A'..'Z', 'a'..'z', '0'..'9', '.', '-', ':']) then
+      exit;
+  i := PosExChar(':', server);
+  if i > 0 then
+  begin
+    port := copy(server, i + 1, maxInt);
+    SetLength(server, i - 1);
+    if (port = '') or
+       (length(port) > 5) then
+      exit;
+    for i := 1 to length(port) do
+      if not (port[i] in ['0'..'9']) then
+        exit;
+  end;
+  if server = '' then
+    exit;
+  aHost := LowerCaseU(server);
+  aPort := port;
+  result := true;
+end;
+
+function HostAllowed(const aHost, aPort: RawUtf8;
+  const aAllowed: TRawUtf8DynArray): boolean;
+var
+  i: PtrInt;
+  host, pattern, full: RawUtf8;
+begin
+  result := true;
+  host := LowerCaseU(aHost);
+  full := host + ':' + aPort;
+  for i := 0 to high(aAllowed) do
+  begin
+    pattern := LowerCaseU(TrimU(aAllowed[i]));
+    if pattern = '' then
+      continue;
+    if (pattern = host) or
+       (pattern = full) then
+      exit;
+    if (length(pattern) > 2) and
+       (pattern[1] = '*') and
+       (pattern[2] = '.') and
+       (length(host) >= length(pattern)) and
+       (copy(host, length(host) - length(pattern) + 2, maxInt) =
+          copy(pattern, 2, maxInt)) then
+      exit;
+  end;
+  result := false;
+end;
+
+function TNodeRun.Param(const aName: RawUtf8): RawUtf8;var
   v: variant;
 begin
   if DocGet(Params, aName, v) then
@@ -823,17 +909,34 @@ begin
     result := aDefault;
 end;
 
-function TNodeRun.Secret(const aName: RawUtf8): SpiUtf8;
+function TNodeRun.Secret(const aName, aUrl: RawUtf8): SpiUtf8;
 var
-  name: RawUtf8;
+  name, hosts, host, port: RawUtf8;
+  allowed: TRawUtf8DynArray;
 begin
   result := '';
   name := TrimU(Param(aName));
   if name = '' then
     exit;
   if (Secrets = nil) or
-     not Secrets.Get(name, result) then
+     not Secrets.Get(name, result, @hosts) then
     EGraph.RaiseUtf8('The secret [%] is unknown', [name]);
+  if hosts = '' then
+    exit;
+  // kept for some servers: the graph does not choose where it goes
+  CsvToRawUtf8DynArray(pointer(hosts), allowed);
+  if UrlServer(aUrl, host, port) and
+     HostAllowed(host, port, allowed) then
+    exit;
+  FillZero(result);
+  if aUrl = '' then
+    EGraph.RaiseUtf8('The secret [%] is kept for % and may not be sent to ' +
+      'what this node calls', [name, hosts]);
+  if host = '' then
+    host := 'this address';
+  // never the whole address, which may have a key
+  EGraph.RaiseUtf8('The secret [%] may not be sent to %: it is kept for %',
+    [name, host, hosts]);
 end;
 
 function TNodeRun.ParamBool(const aName: RawUtf8): boolean;

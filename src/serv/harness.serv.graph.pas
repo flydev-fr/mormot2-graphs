@@ -92,7 +92,17 @@ type
     /// false when this service has no key to store secrets with
     function CanStoreSecrets: boolean;
     /// store or replace a secret - raise EGraph if this process stores none
+    // - it may then be sent to any server
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    /// store or replace a secret which is kept for some servers
+    // - aHosts has 'name', 'name:port' or '*.domain' separated by commas: a
+    // node which would send this secret elsewhere fails
+    // - they are only changed with the value: who can not write the secret
+    // again can not send it elsewhere
+    procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
+      const aHosts: RawUtf8);
+    /// the servers a stored secret is kept for - '' for any
+    function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
@@ -155,6 +165,9 @@ type
     /// false when this service has no key to store secrets with
     function CanStoreSecrets: boolean;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
+      const aHosts: RawUtf8);
+    function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
     /// no new node of a run starts once it has cost this amount - 0 for none
     // - the previous executions of the same run are included
@@ -802,9 +815,22 @@ end;
 procedure TGraphService.SetSecret(const aName: RawUtf8;
   const aValue: SpiUtf8);
 begin
+  SetSecretFor(aName, aValue, '');
+end;
+
+procedure TGraphService.SetSecretFor(const aName: RawUtf8;
+  const aValue: SpiUtf8; const aHosts: RawUtf8);
+begin
   if fVault = nil then
     EGraph.RaiseU('No secret can be stored: this process has no key for them');
-  fVault.Put(aName, aValue);
+  fVault.Put(aName, aValue, aHosts);
+end;
+
+function TGraphService.SecretHosts(const aName: RawUtf8): RawUtf8;
+begin
+  result := '';
+  if fVault <> nil then
+    result := fVault.Hosts(aName);
 end;
 
 function TGraphService.RemoveSecret(const aName: RawUtf8): boolean;

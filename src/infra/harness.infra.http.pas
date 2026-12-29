@@ -66,10 +66,6 @@ type
 // - what is not recognized is seen as local, to be refused by hrPublic
 function IsLocalAddress(const aIP: RawUtf8): boolean;
 
-/// check a server against 'host', 'host:port' or '*.domain' patterns
-function HostAllowed(const aHost, aPort: RawUtf8;
-  const aAllowed: TRawUtf8DynArray): boolean;
-
 /// an URL without what follows its question mark, which may be a key
 function UrlWithoutQuery(const aUrl: RawUtf8): RawUtf8;
 
@@ -165,34 +161,6 @@ begin
      (PosEx('2001:0:', ip) = 1) or // Teredo
      (PosEx('2001::', ip) = 1) then
     exit;
-  result := false;
-end;
-
-function HostAllowed(const aHost, aPort: RawUtf8;
-  const aAllowed: TRawUtf8DynArray): boolean;
-var
-  i: PtrInt;
-  host, pattern, full: RawUtf8;
-begin
-  result := true;
-  host := LowerCaseU(aHost);
-  full := host + ':' + aPort;
-  for i := 0 to high(aAllowed) do
-  begin
-    pattern := LowerCaseU(TrimU(aAllowed[i]));
-    if pattern = '' then
-      continue;
-    if (pattern = host) or
-       (pattern = full) then
-      exit;
-    if (length(pattern) > 2) and
-       (pattern[1] = '*') and
-       (pattern[2] = '.') and
-       (length(host) >= length(pattern)) and
-       (copy(host, length(host) - length(pattern) + 2, maxInt) =
-          copy(pattern, 2, maxInt)) then
-      exit;
-  end;
   result := false;
 end;
 

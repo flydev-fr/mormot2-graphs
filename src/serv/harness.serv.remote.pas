@@ -103,6 +103,9 @@ type
     function SecretNames: TRawUtf8DynArray;
     function CanStoreSecrets: boolean;
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
+      const aHosts: RawUtf8);
+    function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
@@ -405,6 +408,27 @@ procedure TGraphProxy.SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
 begin
   try
     fRemote.SetSecret(aName, aValue);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
+  const aHosts: RawUtf8);
+begin
+  try
+    fRemote.SetSecretFor(aName, aValue, aHosts);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SecretHosts(const aName: RawUtf8): RawUtf8;
+begin
+  try
+    result := fRemote.SecretHosts(aName);
   except
     on E: Exception do
       Fail(E);

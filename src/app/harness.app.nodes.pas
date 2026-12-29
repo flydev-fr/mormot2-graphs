@@ -670,7 +670,7 @@ end;
 
 function THttpRequestNode.Token(aRun: TNodeRun; aFresh: boolean): SpiUtf8;
 var
-  url, id, key, form, said: RawUtf8;
+  url, api, id, key, form, said: RawUtf8;
   secret, refresh: SpiUtf8;
   call: THttpCall;
   reply: THttpReply;
@@ -686,8 +686,13 @@ begin
     EGraph.RaiseU('The oauth2 authentication needs the address of the tokens');
   if id = '' then
     EGraph.RaiseU('The oauth2 authentication needs a client identifier');
-  secret := aRun.Secret('clientSecret');
-  refresh := aRun.Secret('refreshToken');
+  // a secret kept for some servers is sent to them only, and so is the
+  // token it gives
+  api := TrimU(aRun.Param('url'));
+  aRun.Secret('clientSecret', api);
+  aRun.Secret('refreshToken', api);
+  secret := aRun.Secret('clientSecret', url);
+  refresh := aRun.Secret('refreshToken', url);
   // the secrets are part of the key by their names only
   key := FormatUtf8('%|%|%|%|%', [url, id, aRun.Param('clientSecret'),
     aRun.Param('refreshToken'), aRun.Param('scope')]);
@@ -771,7 +776,7 @@ var
   reply: THttpReply;
   body: variant;
   short, auth, bare: RawUtf8;
-  secret: SpiUtf8;
+  secret, sent: SpiUtf8;
   retried: boolean;
   i: PtrInt;
 begin
@@ -782,7 +787,8 @@ begin
   if call.Method = '' then
     call.Method := 'GET';
   // the secret is only known here: not in the parameters, nor in the journal
-  secret := aRun.Secret('secret');
+  secret := aRun.Secret('secret', call.Url);
+  sent := secret;
   auth := aRun.Param('auth');
   retried := false;
   bare := call.Headers;
@@ -831,8 +837,8 @@ begin
   end;
   // a server which sends back what it received gives no secret to the
   // journal
-  Mask(reply.Body, aRun.Secret('secret'));
-  Mask(reply.Headers, aRun.Secret('secret'));
+  Mask(reply.Body, sent);
+  Mask(reply.Headers, sent);
   if auth = 'oauth2' then
   begin
     Mask(reply.Body, Token(aRun, {fresh=}false));

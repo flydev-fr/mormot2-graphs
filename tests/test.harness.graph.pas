@@ -82,7 +82,8 @@ type
 
   TFakeSecrets = class(TInterfacedObject, ISecretStore)
   public
-    function Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+    function Get(const aName: RawUtf8; out aValue: SpiUtf8;
+      aHosts: PRawUtf8 = nil): boolean;
   end;
 
   TTestGraph = class(TSynTestCase)
@@ -125,6 +126,7 @@ type
     procedure Remote;
     procedure Daemon;
     procedure Vault;
+    procedure BoundSecrets;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -181,8 +183,11 @@ begin
   Sent[high(Sent)] := aMail;
 end;
 
-function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8): boolean;
+function TFakeSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8;
+  aHosts: PRawUtf8): boolean;
 begin
+  if aHosts <> nil then
+    aHosts^ := '';
   result := true;
   if aName = 'VOID' then
     aValue := ''
@@ -2356,6 +2361,181 @@ begin
     Check(not svc.RemoveSecret(SECRETS_SALT));
     Check(not vault.Get('API', value));
     CheckEqual(RawUtf8ArrayToCsv(svc.SecretNames), 'OTHER');
+  finally
+    g.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.BoundSecrets;
+var
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  impl: TGraphService;
+  svc: IGraphService;
+  http: TFakeHttp;
+  port: IHttpPort;
+  g: TGraphDef;
+  value: SpiUtf8;
+  hosts, host, hport: RawUtf8;
+  stored: RawByteString;
+  input: variant;
+
+  function Call(const aParams: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    svc.Save('bound', g.ToVariant);
+    id := svc.Start('bound', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    res := svc.Run(id);
+    result := VariantSaveJson(res);
+    Check(PosEx('k-12345', result) = 0, 'no value in a run');
+    Check(PosEx('k-12345', VariantSaveJson(svc.Events(id, 0))) = 0);
+    if _Safe(res)^.U['state'] <> 'completed' then
+      result := 'failed ' + result
+    else
+      result := 'completed';
+  end;
+
+  procedure Refused(const aParams: RawUtf8);
+  var
+    before: integer;
+    said: RawUtf8;
+  begin
+    before := length(http.Calls);
+    said := Call(aParams);
+    Check(PosEx('may not be sent to', said) > 0, said);
+    CheckEqual(length(http.Calls), before, aParams);
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{}';
+  http.TokenStatus := 200;
+  http.TokenBody := '{"access_token":"at-9","expires_in":3600}';
+  RegisterBaseNodes(fRegistry, port, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    // the server of an URL, as the one who calls it will see it
+    Check(UrlServer('https://Api.Example.org/x?y', host, hport));
+    CheckEqual(host, 'api.example.org');
+    CheckEqual(hport, '443');
+    Check(UrlServer('http://localhost:8080', host, hport));
+    CheckEqual(host, 'localhost');
+    CheckEqual(hport, '8080');
+    Check(not UrlServer('https://api.example.org@evil.test/x', host, hport));
+    Check(not UrlServer('https://api.example.org#@evil.test/x', host, hport));
+    Check(not UrlServer('https://api.example.org?@evil.test/x', host, hport));
+    Check(not UrlServer('https://api.example.org\@evil.test/x', host, hport));
+    Check(not UrlServer('https://api.example.org:44x/', host, hport));
+    Check(not UrlServer('ftp://api.example.org/', host, hport));
+    Check(not UrlServer('https:///x', host, hport));
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    svc.SetSecretFor('API', 'k-12345',
+      ' Api.Example.org , *.trusted.test,local.test:8443');
+    CheckEqual(svc.SecretHosts('API'),
+      'api.example.org,*.trusted.test,local.test:8443');
+    CheckEqual(RawUtf8ArrayToCsv(svc.SecretNames), 'API');
+    Check(vault.Get('API', value, @hosts));
+    CheckEqual(value, 'k-12345');
+    CheckEqual(hosts, 'api.example.org,*.trusted.test,local.test:8443');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('call', 'http.request');
+    g.AddLink('t', 'out', 'call', 'in');
+    // sent to its servers
+    CheckEqual(Call('{"url":"https://api.example.org/x","auth":"bearer",' +
+      '"secret":"API"}'), 'completed');
+    CheckEqual(Call('{"url":"https://a.b.trusted.test/x","auth":"header",' +
+      '"secret":"API"}'), 'completed');
+    CheckEqual(Call('{"url":"https://local.test:8443/x","auth":"basic",' +
+      '"secret":"API"}'), 'completed');
+    CheckEqual(length(http.Calls), 3);
+    // and to no other
+    Refused('{"url":"https://evil.test/x","auth":"bearer","secret":"API"}');
+    Refused('{"url":"https://trusted.test.evil.test/x","auth":"bearer",' +
+      '"secret":"API"}');
+    Refused('{"url":"https://local.test/x","auth":"bearer","secret":"API"}');
+    Refused('{"url":"https://api.example.org@evil.test/x","auth":"bearer",' +
+      '"secret":"API"}');
+    Refused('{"url":"https://api.example.org#@evil.test/x","auth":"bearer",' +
+      '"secret":"API"}');
+    Refused('{"url":"https://evil.test/x","auth":"header","authHeader":"X-K",' +
+      '"secret":"API"}');
+    // the token it gives is not sent elsewhere either
+    Refused('{"url":"https://evil.test/mail","auth":"oauth2",' +
+      '"tokenUrl":"https://api.example.org/token","clientId":"me",' +
+      '"clientSecret":"API"}');
+    Refused('{"url":"https://api.example.org/mail","auth":"oauth2",' +
+      '"tokenUrl":"https://evil.test/token","clientId":"me",' +
+      '"refreshToken":"API"}');
+    CheckEqual(Call('{"url":"https://x.trusted.test/mail","auth":"oauth2",' +
+      '"tokenUrl":"https://api.example.org/token","clientId":"me",' +
+      '"clientSecret":"API"}'), 'completed');
+    // its servers are not a secret, but they can not be changed in the database
+    Check(fDb.Graphs.LoadSecret('API#hosts', stored));
+    fDb.Graphs.SaveSecret('API#hosts', 'evil.test');
+    Check(not vault.Get('API', value, @hosts));
+    CheckEqual(value, '');
+    fDb.Graphs.DeleteSecret('API#hosts');
+    Check(not vault.Get('API', value));
+    fDb.Graphs.SaveSecret('API#hosts', stored);
+    Check(vault.Get('API', value));
+    // refused servers
+    try
+      svc.SetSecretFor('BAD', 'v-12345', 'https://api.example.org');
+      Check(false, 'an address');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      svc.SetSecretFor('BAD', 'v-12345', '*');
+      Check(false, 'any');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      svc.SetSecretFor('BAD', 'v-12345', '*.');
+      Check(false, 'any domain');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      svc.SetSecretFor('BAD', 'v-12345', 'a b');
+      Check(false, 'a space');
+    except
+      on EGraph do
+        ;
+    end;
+    CheckEqual(RawUtf8ArrayToCsv(svc.SecretNames), 'API');
+    // written again without servers, it may go anywhere as before
+    svc.SetSecret('API', 'k-12345');
+    CheckEqual(svc.SecretHosts('API'), '');
+    Check(not fDb.Graphs.LoadSecret('API#hosts', stored));
+    CheckEqual(Call('{"url":"https://evil.test/x","auth":"bearer",' +
+      '"secret":"API"}'), 'completed');
+    // removed with its servers
+    svc.SetSecretFor('API', 'k-12345', 'api.example.org');
+    Check(svc.RemoveSecret('API'));
+    Check(not fDb.Graphs.LoadSecret('API#hosts', stored));
+    CheckEqual(svc.SecretHosts('API'), '');
   finally
     g.Free;
     svc := nil;
