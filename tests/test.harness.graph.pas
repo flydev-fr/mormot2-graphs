@@ -129,6 +129,7 @@ type
     procedure BoundSecrets;
     procedure Recovery;
     procedure ChildEvents;
+    procedure Credentials;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -2132,6 +2133,12 @@ begin
     client := TGraphClient.Create('127.0.0.1', 18922, 'me',
       'a long enough password');
     svc := client.Service;
+    // a credential is stored and listed from far away, never given back
+    svc.SetCredential('far', '{"kind":"bearer","token":"tok-far-1"}', 'example.org');
+    CheckEqual(VariantSaveJson(svc.Credentials),
+      '[{"name":"far","hosts":"example.org","kind":"bearer"}]');
+    Check(svc.RemoveCredential('far'));
+    CheckEqual(_Safe(svc.Credentials)^.Count, 0);
     g.AddNode('hook', 'trigger.webhook', '{"path":"in","secret":"TOKEN_X"}');
     g.AddNode('e', 'compose', '{"value":"{\"got\":\"{{in.body.n}}\"}"}');
     g.AddLink('hook', 'out', 'e', 'in');
@@ -2795,6 +2802,232 @@ begin
     g.Free;
     svc := nil;
     Close;
+  end;
+end;
+
+procedure TTestGraph.Credentials;
+var
+  vault, again: TStoredSecrets;
+  keep, keepAgain: ISecretStore;
+  impl: TGraphService;
+  svc: IGraphService;
+  http: TFakeHttp;
+  port: IHttpPort;
+  g: TGraphDef;
+  json: SpiUtf8;
+  hosts, said: RawUtf8;
+  stored: RawByteString;
+  list, input: variant;
+  one: PDocVariantData;
+  last: RawUtf8;
+
+  function Call(const aParams: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+    all: RawUtf8;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    svc.Save('cred', g.ToVariant);
+    id := svc.Start('cred', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    res := svc.Run(id);
+    last := VariantSaveJson(res);
+    all := last + VariantSaveJson(svc.Events(id, 0));
+    Check(PosEx('s3cret', all) = 0, 'no secret of a client');
+    Check(PosEx('refresh-', all) = 0, 'no refresh token');
+    Check(PosEx('at-', all) = 0, 'no token');
+    Check(PosEx('k3y9z', all) = 0, 'no key');
+    if _Safe(res)^.U['state'] <> 'completed' then
+      result := 'failed ' + last
+    else
+      result := 'completed';
+  end;
+
+  procedure Refused(const aName: RawUtf8; const aFields: SpiUtf8;
+    const aHosts: RawUtf8);
+  begin
+    try
+      svc.SetCredential(aName, aFields, aHosts);
+      Check(false, aFields);
+    except
+      on EGraph do
+        ;
+    end;
+  end;
+
+  function Sent(aCall: PtrInt): RawUtf8;
+  begin
+    result := '';
+    if aCall < length(http.Calls) then
+      result := http.Calls[aCall].Headers + #13#10 + http.Calls[aCall].Body;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{}';
+  http.TokenStatus := 200;
+  http.TokenBody := '{"access_token":"at-1","expires_in":3600}';
+  RegisterBaseNodes(fRegistry, port, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    // without a vault nothing is stored
+    CheckEqual(_Safe(svc.Credentials)^.Count, 0);
+    Refused('key', '{"kind":"bearer","token":"tok-k3y9z"}', '');
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    svc.SetCredential('gmail', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me.apps",' +
+      '"clientSecret":"client-s3cret","refreshToken":"refresh-1",' +
+      '"scope":"mail.send"}', 'Api.Example.org');
+    // listed with what is not a secret
+    list := svc.Credentials;
+    CheckEqual(_Safe(list)^.Count, 1);
+    one := _Safe(_Safe(list)^.Values[0]);
+    CheckEqual(one^.U['name'], 'gmail');
+    CheckEqual(one^.U['kind'], 'oauth2');
+    CheckEqual(one^.U['hosts'], 'api.example.org');
+    CheckEqual(one^.U['tokenUrl'], 'https://auth.example.org/token');
+    CheckEqual(one^.U['clientId'], 'me.apps');
+    CheckEqual(one^.U['scope'], 'mail.send');
+    Check(one^.B['renewable'], 'has a refresh token');
+    said := VariantSaveJson(list);
+    Check(PosEx('s3cret', said) = 0);
+    Check(PosEx('refresh-1', said) = 0);
+    // it is not a secret which a node could ask by name
+    CheckEqual(length(svc.SecretNames), 0);
+    Check(not vault.Get('gmail', json));
+    Check(fDb.Graphs.LoadSecret('gmail#cred', stored));
+    Check(PosEx('refresh-1', stored) = 0);
+    Check(PosEx('me.apps', stored) = 0);
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('call', 'http.request');
+    g.AddLink('t', 'out', 'call', 'in');
+    // a token is asked, then used
+    CheckEqual(Call('{"url":"https://api.example.org/mail","auth":"credential",' +
+      '"credential":"gmail"}'), 'completed');
+    CheckEqual(length(http.Calls), 2);
+    if length(http.Calls) = 2 then
+    begin
+      CheckEqual(http.Calls[0].Url, 'https://auth.example.org/token');
+      CheckEqual(http.Calls[0].Body, 'grant_type=refresh_token&refresh_token=' +
+        'refresh-1&client_id=me.apps&client_secret=client-s3cret&' +
+        'scope=mail.send');
+      Check(PosEx('Authorization: Bearer at-1', http.Calls[1].Headers) > 0);
+    end;
+    CheckEqual(Call('{"url":"https://api.example.org/mail","auth":"credential",' +
+      '"credential":"gmail"}'), 'completed');
+    CheckEqual(length(http.Calls), 3, 'the token is kept');
+    // the server gives another refresh token: it is the one which is stored
+    http.TokenBody := '{"access_token":"at-2","expires_in":3600,' +
+      '"refresh_token":"refresh-2"}';
+    http.Refuse := 1;
+    CheckEqual(Call('{"url":"https://api.example.org/mail","auth":"credential",' +
+      '"credential":"gmail"}'), 'completed');
+    CheckEqual(length(http.Calls), 6);
+    Check(PosEx('refresh_token=refresh-1&', Sent(4)) > 0, Sent(4));
+    Check(PosEx('Authorization: Bearer at-2', Sent(5)) > 0);
+    Check(vault.GetCredential('gmail', json, hosts));
+    Check(PosEx('"refresh-2"', json) > 0, 'stored back');
+    CheckEqual(hosts, 'api.example.org');
+    http.TokenBody := '{"access_token":"at-3","expires_in":3600}';
+    http.Refuse := 1;
+    CheckEqual(Call('{"url":"https://api.example.org/mail","auth":"credential",' +
+      '"credential":"gmail"}'), 'completed');
+    CheckEqual(length(http.Calls), 9);
+    Check(PosEx('refresh_token=refresh-2&', Sent(7)) > 0, Sent(7));
+    Check(PosEx('Authorization: Bearer at-3', Sent(8)) > 0);
+    // and it is there for the next process
+    again := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keepAgain := again;
+    Check(again.GetCredential('gmail', json, hosts));
+    Check(PosEx('"refresh-2"', json) > 0);
+    keepAgain := nil;
+    // only sent to its servers
+    CheckEqual(length(http.Calls), 9);
+    said := Call('{"url":"https://evil.test/mail","auth":"credential",' +
+      '"credential":"gmail"}');
+    Check(PosEx('may not be sent to evil.test', said) > 0, said);
+    CheckEqual(length(http.Calls), 9);
+    // what the server of the tokens refuses is said
+    http.TokenStatus := 400;
+    http.TokenBody := '{"error":"invalid_grant","echo":"refresh-2"}';
+    http.Refuse := 1;
+    said := Call('{"url":"https://api.example.org/mail","auth":"credential",' +
+      '"credential":"gmail"}');
+    Check(PosEx('returned 400 invalid_grant', said) > 0, said);
+    http.TokenStatus := 200;
+    // the other kinds
+    svc.SetCredential('key', '{"kind":"bearer","token":"tok-k3y9z"}', '');
+    svc.SetCredential('login', '{"kind":"basic","user":"ada",' +
+      '"password":"pw-k3y9z"}', '*.example.org');
+    svc.SetCredential('head', '{"kind":"header","header":"X-Api-Key",' +
+      '"value":"v-k3y9z"}', '');
+    CheckEqual(_Safe(svc.Credentials)^.Count, 4);
+    Check(PosEx('k3y9z', VariantSaveJson(svc.Credentials)) = 0);
+    Check(PosEx('"user":"ada"', VariantSaveJson(svc.Credentials)) > 0);
+    // a server which sends back what it received gives nothing to the journal
+    http.Body := '{"seen":"tok-k3y9z"}';
+    CheckEqual(Call('{"url":"https://anywhere.test/x","auth":"credential",' +
+      '"credential":"key"}'), 'completed');
+    Check(PosEx('Authorization: Bearer tok-k3y9z', Sent(high(http.Calls))) > 0);
+    Check(PosEx('***', last) > 0, last);
+    http.Body := '{"seen":"pw-k3y9z"}';
+    CheckEqual(Call('{"url":"https://api.example.org/x","auth":"credential",' +
+      '"credential":"login"}'), 'completed');
+    Check(PosEx('***', last) > 0, last);
+    http.Body := '{"seen":"v-k3y9z"}';
+    Check(PosEx('Authorization: Basic YWRhOnB3LWszeTl6',
+      Sent(high(http.Calls))) > 0);
+    CheckEqual(Call('{"url":"https://api.example.org/x","auth":"credential",' +
+      '"credential":"head"}'), 'completed');
+    Check(PosEx('X-Api-Key: v-k3y9z', Sent(high(http.Calls))) > 0);
+    Check(PosEx('***', last) > 0, last);
+    http.Body := '{}';
+    // unknown, or not named
+    said := Call('{"url":"https://api.example.org/x","auth":"credential",' +
+      '"credential":"nothing"}');
+    Check(PosEx('The credential [nothing] is unknown', said) > 0, said);
+    said := Call('{"url":"https://api.example.org/x","auth":"credential"}');
+    Check(PosEx('needs a credential', said) > 0, said);
+    // refused
+    Refused('a b', '{"kind":"bearer","token":"tok-k3y9z"}', '');
+    Refused('bad', '{"kind":"nothing","token":"tok-k3y9z"}', '');
+    Refused('bad', '{"kind":"bearer"}', '');
+    Refused('bad', '{"kind":"bearer","token":"tok-k3y9z","more":"x"}', '');
+    Refused('bad', '{"kind":"bearer","token":"tok' + #10 + 'k3y9z"}', '');
+    Refused('bad', '{"kind":"basic","user":"a:b","password":"pw-k3y9z"}', '');
+    Refused('bad', '{"kind":"header","header":"X Key","value":"v-k3y9z"}', '');
+    Refused('bad', '{"kind":"oauth2","clientId":"me"}', '');
+    Refused('bad', '{"kind":"oauth2","tokenUrl":"ftp://x/token","clientId":"me"}', '');
+    Refused('bad', '{"kind":"oauth2","tokenUrl":"https://auth.example.org/token"}', '');
+    Refused('bad', '{"kind":"bearer","token":"tok-k3y9z"}', 'https://x');
+    Refused('bad', 'not json', '');
+    CheckEqual(_Safe(svc.Credentials)^.Count, 4);
+    // replaced, then removed with its servers
+    svc.SetCredential('login', '{"kind":"basic","user":"bob",' +
+      '"password":"pw-k3y9z"}', '');
+    Check(PosEx('"user":"bob"', VariantSaveJson(svc.Credentials)) > 0);
+    Check(not fDb.Graphs.LoadSecret('login#cred#hosts', stored));
+    Check(svc.RemoveCredential('gmail'));
+    Check(not svc.RemoveCredential('gmail'));
+    Check(not fDb.Graphs.LoadSecret('gmail#cred', stored));
+    Check(not fDb.Graphs.LoadSecret('gmail#cred#hosts', stored));
+    CheckEqual(_Safe(svc.Credentials)^.Count, 3);
+  finally
+    g.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
   end;
 end;
 

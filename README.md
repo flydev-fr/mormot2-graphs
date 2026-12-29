@@ -164,6 +164,17 @@ of `graphd` names the environment variable which has it. `SetSecret`, `RemoveSec
 `SecretNames` of `IGraphService` write, remove and list them: nothing gives a value back. What
 is not stored is still asked to the environment. A lost master key loses the stored secrets.
 
+A credential is what a node needs to be known by a server, stored whole and named in the graph:
+`SetCredential` of `IGraphService` takes a JSON object with its `kind` - `bearer` with `token`,
+`basic` with `user` and `password`, `header` with `header` and `value`, or `oauth2` with
+`tokenUrl`, `clientId` and if needed `clientSecret`, `refreshToken` and `scope` - and the servers
+it is kept for. `Credentials` lists them with what is not secret, and nothing gives the rest
+back. They are encrypted as the secrets are, apart from them: a node can not ask a credential as
+a secret. `http.request` uses one with its `credential` authentication. For `oauth2`, the token
+is asked when needed and kept in memory, asked again once if the server answers 401, by one node
+at a time; when the server of the tokens gives another refresh token, it replaces the stored
+one, which the `oauth2` authentication from secrets can not do. The address of the tokens belongs
+to the credential, so only the called server is checked against its servers.
 While a `graph.run` node executes, `Events` gives a `child` event for each node of the called
 graph when it starts and when it ends, with the `parent` node, the `graph`, the `item` when it is
 called for each item, its state and its error, but not its value. A graph called by the called

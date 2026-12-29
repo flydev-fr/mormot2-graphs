@@ -50,6 +50,7 @@ type
   // - nfHeaders refuses a value with a line feed
   // - nfRaw is given as written: its node replaces its templates itself
   // - nfSecret is the name of a secret, which the node asks when it runs
+  // - nfCredential is the name of a credential, asked in the same way
   TNodeFieldKind = (
     nfText,
     nfMultiline,
@@ -60,7 +61,8 @@ type
     nfUrl,
     nfHeaders,
     nfRaw,
-    nfSecret);
+    nfSecret,
+    nfCredential);
 
   /// one input or output of a kind of node
   TNodePort = record
@@ -115,6 +117,19 @@ type
       aHosts: PRawUtf8 = nil): boolean;
   end;
 
+  /// where the credentials are: what a node needs to be known by a server
+  // - a credential is a JSON object with its "kind" and what this kind needs
+  ICredentialStore = interface
+    ['{6E1B9C42-3F7A-4D15-B8E0-5A2C7D94F3B1}']
+    /// aHosts receives the servers it is kept for, as CSV - '' for any
+    function GetCredential(const aName: RawUtf8; out aFields: SpiUtf8;
+      out aHosts: RawUtf8): boolean;
+    /// replace one member of a stored credential, e.g. a refresh token which
+    // its server has just replaced
+    function RenewCredential(const aName, aMember: RawUtf8;
+      const aValue: SpiUtf8): boolean;
+  end;
+
   /// what a node receives, and should fill
   // - a node fails if its Execute raises an exception
   TNodeRun = class
@@ -147,6 +162,8 @@ type
     Session: TID;
     /// where the secrets are - may be nil
     Secrets: ISecretStore;
+    /// where the credentials are - may be nil
+    Credentials: ICredentialStore;
     /// a parameter as text
     function Param(const aName: RawUtf8): RawUtf8;
     function ParamInt(const aName: RawUtf8; aDefault: Int64 = 0): Int64;
@@ -156,6 +173,12 @@ type
     // - aUrl is where the node will send it: a secret which is kept for some
     // servers is given for them only, and never without aUrl
     function Secret(const aName: RawUtf8; const aUrl: RawUtf8 = ''): SpiUtf8;
+    /// the credential named by a nfCredential parameter, as an object
+    // - returns false if this parameter is void
+    // - raise EGraph if it is unknown, or kept for other servers than the
+    // one of aUrl
+    function Credential(const aParam, aUrl: RawUtf8; out aName: RawUtf8;
+      out aFields: variant): boolean;
     /// the value of an input port - returns false if it received nothing
     function Input(const aPort: RawUtf8; out aValue: variant): boolean;
   end;
@@ -510,7 +533,7 @@ implementation
 const
   FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
     'text', 'multiline', 'number', 'boolean', 'choice', 'json', 'url',
-    'headers', 'raw', 'secret');
+    'headers', 'raw', 'secret', 'credential');
   RUN_TXT: array[TGraphRunState] of RawUtf8 = (
     'running', 'completed', 'failed', 'stopped');
 
@@ -805,7 +828,8 @@ begin
     nfHeaders:
       txt := ExpandText(txt, aScope, emHeaders);
     nfRaw,
-    nfSecret:
+    nfSecret,
+    nfCredential:
       ;
   else
     txt := ExpandText(txt, aScope, emText);
@@ -911,10 +935,31 @@ begin
     result := aDefault;
 end;
 
+procedure KeptFor(const aWhat, aName, aHosts, aUrl: RawUtf8);
+var
+  host, port: RawUtf8;
+  allowed: TRawUtf8DynArray;
+begin
+  if aHosts = '' then
+    exit;
+  // kept for some servers: the graph does not choose where it goes
+  CsvToRawUtf8DynArray(pointer(aHosts), allowed);
+  if UrlServer(aUrl, host, port) and
+     HostAllowed(host, port, allowed) then
+    exit;
+  if aUrl = '' then
+    EGraph.RaiseUtf8('The % [%] is kept for % and may not be sent to ' +
+      'what this node calls', [aWhat, aName, aHosts]);
+  if host = '' then
+    host := 'this address';
+  // never the whole address, which may have a key
+  EGraph.RaiseUtf8('The % [%] may not be sent to %: it is kept for %',
+    [aWhat, aName, host, aHosts]);
+end;
+
 function TNodeRun.Secret(const aName, aUrl: RawUtf8): SpiUtf8;
 var
-  name, hosts, host, port: RawUtf8;
-  allowed: TRawUtf8DynArray;
+  name, hosts: RawUtf8;
 begin
   result := '';
   name := TrimU(Param(aName));
@@ -923,24 +968,34 @@ begin
   if (Secrets = nil) or
      not Secrets.Get(name, result, @hosts) then
     EGraph.RaiseUtf8('The secret [%] is unknown', [name]);
-  if hosts = '' then
-    exit;
-  // kept for some servers: the graph does not choose where it goes
-  CsvToRawUtf8DynArray(pointer(hosts), allowed);
-  if UrlServer(aUrl, host, port) and
-     HostAllowed(host, port, allowed) then
-    exit;
-  FillZero(result);
-  if aUrl = '' then
-    EGraph.RaiseUtf8('The secret [%] is kept for % and may not be sent to ' +
-      'what this node calls', [name, hosts]);
-  if host = '' then
-    host := 'this address';
-  // never the whole address, which may have a key
-  EGraph.RaiseUtf8('The secret [%] may not be sent to %: it is kept for %',
-    [name, host, hosts]);
+  try
+    KeptFor('secret', name, hosts, aUrl);
+  except
+    FillZero(result);
+    raise;
+  end;
 end;
 
+function TNodeRun.Credential(const aParam, aUrl: RawUtf8; out aName: RawUtf8;
+  out aFields: variant): boolean;
+var
+  json: SpiUtf8;
+  hosts: RawUtf8;
+begin
+  aName := TrimU(Param(aParam));
+  result := aName <> '';
+  if not result then
+    exit;
+  if (Credentials = nil) or
+     not Credentials.GetCredential(aName, json, hosts) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+  try
+    KeptFor('credential', aName, hosts, aUrl);
+    aFields := _Json(json, JSON_FAST);
+  finally
+    FillZero(json);
+  end;
+end;
 function TNodeRun.ParamBool(const aName: RawUtf8): boolean;
 var
   txt: RawUtf8;
@@ -1485,7 +1540,7 @@ begin
         continue;
       end;
       if not VarIsStr(d^.Values[j]) or
-         (infos[i].Fields[f].Kind in [nfRaw, nfSecret]) then
+         (infos[i].Fields[f].Kind in [nfRaw, nfSecret, nfCredential]) then
         continue;
       paths := TemplatePaths(ValueText(d^.Values[j]));
       for k := 0 to high(paths) do

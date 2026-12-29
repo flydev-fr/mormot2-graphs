@@ -21,10 +21,13 @@ interface
 
 uses
   sysutils,
+  variants,
   mormot.core.base,
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.variants,
+  mormot.core.json,
   mormot.crypt.core,
   harness.dom.graph;
 
@@ -38,10 +41,24 @@ const
   /// what follows the name of a secret to store the servers it is kept for
   // - as text: they are not a secret, but the secret is void if they change
   SECRETS_HOSTS = '#hosts';
+  /// what follows the name of a credential where it is stored
+  SECRETS_CREDENTIAL = '#cred';
+  /// the kinds of credentials
+  CREDENTIAL_KINDS: array[0..3] of RawUtf8 = (
+    'bearer', 'basic', 'header', 'oauth2');
+  /// what each kind may have
+  CREDENTIAL_MEMBERS: array[0..3] of RawUtf8 = (
+    'token',
+    'user,password',
+    'header,value',
+    'tokenUrl,authUrl,clientId,clientSecret,refreshToken,scope');
+  /// what is shown of a credential: the other members are never given back
+  CREDENTIAL_PUBLIC: array[0..6] of RawUtf8 = (
+    'kind', 'user', 'header', 'tokenUrl', 'authUrl', 'clientId', 'scope');
 
 type
   /// ISecretStore over the database, then over another store
-  TStoredSecrets = class(TInterfacedObject, ISecretStore)
+  TStoredSecrets = class(TInterfacedObject, ISecretStore, ICredentialStore)
   protected
     fRepository: IGraphRepository;
     fFallback: ISecretStore;
@@ -52,6 +69,11 @@ type
     procedure NeedKey;
     function Crypt(const aName: RawUtf8; const aData: RawByteString;
       aEncrypt: boolean): RawByteString;
+    function Load(const aRow: RawUtf8; out aValue: SpiUtf8;
+      out aHosts: RawUtf8): boolean;
+    procedure Store(const aRow: RawUtf8; const aValue: SpiUtf8;
+      const aHosts: RawUtf8);
+    function Drop(const aRow: RawUtf8): boolean;
   public
     /// aFallback is asked for what is not stored - e.g. a TEnvSecrets
     // - without aMasterKey nothing can be stored, and only aFallback answers
@@ -72,6 +94,19 @@ type
     function Remove(const aName: RawUtf8): boolean;
     /// the names of what is stored, never the values
     function Names: TRawUtf8DynArray;
+    // ICredentialStore methods
+    function GetCredential(const aName: RawUtf8; out aFields: SpiUtf8;
+      out aHosts: RawUtf8): boolean;
+    function RenewCredential(const aName, aMember: RawUtf8;
+      const aValue: SpiUtf8): boolean;
+    /// store or replace a credential - raise EGraph if it can not be
+    // - aFields is what CredentialFields() accepts, aHosts as for Put
+    procedure PutCredential(const aName: RawUtf8; const aFields: SpiUtf8;
+      const aHosts: RawUtf8);
+    function RemoveCredential(const aName: RawUtf8): boolean;
+    /// the stored credentials as an array of objects, with their "name",
+    // "hosts" and CREDENTIAL_PUBLIC members - never what is secret
+    function Credentials: variant;
     /// false without a master key
     function Writable: boolean;
   end;
@@ -82,6 +117,11 @@ function IsSecretName(const aName: RawUtf8): boolean;
 /// some servers as 'name', 'name:port' or '*.domain' separated by commas,
 // trimmed and in lower case - raise EGraph for anything else
 function SecretServers(const aHosts: RawUtf8): RawUtf8;
+
+/// check the JSON object of a credential, and returns it without its void
+// members - raise EGraph if its kind is unknown, if it has a member which
+// its kind does not have, or lacks one it needs
+function CredentialFields(const aFields: SpiUtf8): variant;
 
 
 implementation
@@ -160,8 +200,83 @@ begin
 end;
 
 
-{ TStoredSecrets }
-constructor TStoredSecrets.Create(const aRepository: IGraphRepository;
+function CredentialFields(const aFields: SpiUtf8): variant;
+var
+  doc: PDocVariantData;
+  kind, name, host, port: RawUtf8;
+  text: RawUtf8;
+  i, j: PtrInt;
+
+  procedure Need(const aMember: RawUtf8);
+  begin
+    if doc^.U[aMember] = '' then
+      EGraph.RaiseUtf8('A % credential needs [%]', [kind, aMember]);
+  end;
+
+begin
+  result := _Json(aFields, JSON_FAST);
+  doc := _Safe(result);
+  if not doc^.IsObject then
+    EGraph.RaiseU('A credential is a JSON object');
+  kind := doc^.U['kind'];
+  i := FindPropName(CREDENTIAL_KINDS, kind);
+  if i < 0 then
+    EGraph.RaiseUtf8('[%] is not a kind of credential: bearer, basic, ' +
+      'header or oauth2', [kind]);
+  for j := doc^.Count - 1 downto 0 do
+  begin
+    name := doc^.Names[j];
+    if (name <> 'kind') and
+       (FindCsvIndex(pointer(CREDENTIAL_MEMBERS[i]), name) < 0) then
+      EGraph.RaiseUtf8('A % credential has no [%]', [kind, name]);
+    if not VarIsStr(doc^.Values[j]) then
+      EGraph.RaiseUtf8('[%] of a credential is a text', [name]);
+    text := doc^.U[name];
+    if (length(text) > 8000) or
+       (PosExChar(#13, text) > 0) or
+       (PosExChar(#10, text) > 0) then
+      EGraph.RaiseUtf8('[%] of a credential is too long or has a line feed',
+        [name]);
+    // what is void is not stored
+    if text = '' then
+      doc^.Delete(j);
+  end;
+  case i of
+    0:
+      Need('token');
+    1:
+      begin
+        Need('user');
+        Need('password');
+        if PosExChar(':', doc^.U['user']) > 0 then
+          EGraph.RaiseU('The user of a basic credential has no colon');
+      end;
+    2:
+      begin
+        Need('header');
+        Need('value');
+        text := doc^.U['header'];
+        for j := 1 to length(text) do
+          if not (text[j] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
+            EGraph.RaiseUtf8('[%] is not the name of a header', [text]);
+      end;
+    3:
+      begin
+        Need('tokenUrl');
+        Need('clientId');
+        if not UrlServer(doc^.U['tokenUrl'], host, port) then
+          EGraph.RaiseU('The address of the tokens is not an http or https ' +
+            'address of a server');
+        if (doc^.U['authUrl'] <> '') and
+           not UrlServer(doc^.U['authUrl'], host, port) then
+          EGraph.RaiseU('The address of the consent is not an http or https ' +
+            'address of a server');
+      end;
+  end;
+end;
+
+
+{ TStoredSecrets }constructor TStoredSecrets.Create(const aRepository: IGraphRepository;
   const aMasterKey: SpiUtf8; const aFallback: ISecretStore);
 begin
   inherited Create;
@@ -225,50 +340,90 @@ begin
   end;
 end;
 
+function TStoredSecrets.Load(const aRow: RawUtf8; out aValue: SpiUtf8;
+  out aHosts: RawUtf8): boolean;
+var
+  stored, hosts: RawByteString;
+begin
+  aValue := '';
+  aHosts := '';
+  // not between the two writes of a Store
+  fSafe.Lock;
+  try
+    result := fRepository.LoadSecret(aRow, stored);
+    if not result or
+       not fRepository.LoadSecret(aRow + SECRETS_HOSTS, hosts) then
+      hosts := '';
+  finally
+    fSafe.UnLock;
+  end;
+  if not result then
+    exit;
+  // void with another master key, or if the database was changed: its
+  // servers are part of what is authenticated
+  aValue := Crypt(Sealed(aRow, hosts), stored, {encrypt=}false);
+  result := aValue <> '';
+  if result then
+    aHosts := hosts;
+end;
+
+procedure TStoredSecrets.Store(const aRow: RawUtf8; const aValue: SpiUtf8;
+  const aHosts: RawUtf8);
+var
+  stored: RawByteString;
+begin
+  stored := Crypt(Sealed(aRow, aHosts), aValue, {encrypt=}true);
+  if stored = '' then
+    EGraph.RaiseUtf8('[%] could not be encrypted', [aRow]);
+  fSafe.Lock;
+  try
+    fRepository.SaveSecret(aRow, stored);
+    if aHosts = '' then
+      fRepository.DeleteSecret(aRow + SECRETS_HOSTS)
+    else
+      fRepository.SaveSecret(aRow + SECRETS_HOSTS, aHosts);
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
+function TStoredSecrets.Drop(const aRow: RawUtf8): boolean;
+begin
+  fSafe.Lock;
+  try
+    result := fRepository.DeleteSecret(aRow);
+    fRepository.DeleteSecret(aRow + SECRETS_HOSTS);
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
 function TStoredSecrets.Get(const aName: RawUtf8; out aValue: SpiUtf8;
   aHosts: PRawUtf8): boolean;
 var
-  stored, hosts: RawByteString;
-  found: boolean;
+  hosts: RawUtf8;
+  there: RawByteString;
 begin
   aValue := '';
   if aHosts <> nil then
     aHosts^ := '';
-  result := false;
   if (fMaster <> '') and
-     IsSecretName(aName) then
+     IsSecretName(aName) and
+     fRepository.LoadSecret(aName, there) then
   begin
-    // not between the two writes of a Put
-    fSafe.Lock;
-    try
-      found := fRepository.LoadSecret(aName, stored);
-      if not found or
-         not fRepository.LoadSecret(aName + SECRETS_HOSTS, hosts) then
-        hosts := '';
-    finally
-      fSafe.UnLock;
-    end;
-    if found then
-    begin
-      // void with another master key, or if the database was changed: its
-      // servers are part of what is authenticated
-      aValue := Crypt(Sealed(aName, hosts), stored, {encrypt=}false);
-      result := aValue <> '';
-      if result and
-         (aHosts <> nil) then
-        aHosts^ := hosts;
-      exit;
-    end;
+    // stored: the environment is not asked, even if it can not be read
+    result := Load(aName, aValue, hosts);
+    if result and
+       (aHosts <> nil) then
+      aHosts^ := hosts;
+    exit;
   end;
-  if fFallback <> nil then
-    result := fFallback.Get(aName, aValue, aHosts);
+  result := (fFallback <> nil) and
+            fFallback.Get(aName, aValue, aHosts);
 end;
 
 procedure TStoredSecrets.Put(const aName: RawUtf8; const aValue: SpiUtf8;
   const aHosts: RawUtf8);
-var
-  stored: RawByteString;
-  hosts: RawUtf8;
 begin
   if fMaster = '' then
     EGraph.RaiseU('No secret can be stored: this process has no key for them');
@@ -276,20 +431,7 @@ begin
     EGraph.RaiseU('The name of a secret has letters, digits, _ . and - only');
   if aValue = '' then
     EGraph.RaiseUtf8('The secret [%] has no value', [aName]);
-  hosts := SecretServers(aHosts);
-  stored := Crypt(Sealed(aName, hosts), aValue, {encrypt=}true);
-  if stored = '' then
-    EGraph.RaiseUtf8('The secret [%] could not be encrypted', [aName]);
-  fSafe.Lock;
-  try
-    fRepository.SaveSecret(aName, stored);
-    if hosts = '' then
-      fRepository.DeleteSecret(aName + SECRETS_HOSTS)
-    else
-      fRepository.SaveSecret(aName + SECRETS_HOSTS, hosts);
-  finally
-    fSafe.UnLock;
-  end;
+  Store(aName, aValue, SecretServers(aHosts));
 end;
 
 function TStoredSecrets.Hosts(const aName: RawUtf8): RawUtf8;
@@ -304,15 +446,97 @@ end;
 
 function TStoredSecrets.Remove(const aName: RawUtf8): boolean;
 begin
-  result := false;
+  result := IsSecretName(aName) and
+            Drop(aName);
+end;
+
+function TStoredSecrets.GetCredential(const aName: RawUtf8;
+  out aFields: SpiUtf8; out aHosts: RawUtf8): boolean;
+begin
+  aFields := '';
+  aHosts := '';
+  result := (fMaster <> '') and
+            IsSecretName(aName) and
+            Load(aName + SECRETS_CREDENTIAL, aFields, aHosts);
+end;
+
+procedure TStoredSecrets.PutCredential(const aName: RawUtf8;
+  const aFields: SpiUtf8; const aHosts: RawUtf8);
+var
+  fields: variant;
+begin
+  if fMaster = '' then
+    EGraph.RaiseU('No credential can be stored: this process has no key ' +
+      'for them');
   if not IsSecretName(aName) then
-    exit;
+    EGraph.RaiseU('The name of a credential has letters, digits, _ . and - ' +
+      'only');
+  fields := CredentialFields(aFields);
+  Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields),
+    SecretServers(aHosts));
+end;
+
+function TStoredSecrets.RenewCredential(const aName, aMember: RawUtf8;
+  const aValue: SpiUtf8): boolean;
+var
+  json: SpiUtf8;
+  hosts: RawUtf8;
+  fields: variant;
+begin
+  // read and written as one: two renewals do not undo each other
   fSafe.Lock;
   try
-    result := fRepository.DeleteSecret(aName);
-    fRepository.DeleteSecret(aName + SECRETS_HOSTS);
+    result := GetCredential(aName, json, hosts);
+    if not result then
+      exit;
+    fields := _Json(json, JSON_FAST);
+    _Safe(fields)^.AddOrUpdateValue(aMember, RawUtf8(aValue));
+    Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields), hosts);
   finally
     fSafe.UnLock;
+    FillZero(json);
+  end;
+end;
+
+function TStoredSecrets.RemoveCredential(const aName: RawUtf8): boolean;
+begin
+  result := IsSecretName(aName) and
+            Drop(aName + SECRETS_CREDENTIAL);
+end;
+
+function TStoredSecrets.Credentials: variant;
+var
+  all: TRawUtf8DynArray;
+  name, hosts: RawUtf8;
+  json: SpiUtf8;
+  fields, info: variant;
+  doc: PDocVariantData;
+  i, j, n: PtrInt;
+begin
+  TDocVariantData(result).InitFast(dvArray);
+  if fMaster = '' then
+    exit;
+  all := fRepository.SecretNames;
+  n := length(SECRETS_CREDENTIAL);
+  for i := 0 to high(all) do
+  begin
+    name := copy(all[i], 1, length(all[i]) - n);
+    if (all[i] <> name + SECRETS_CREDENTIAL) or
+       not IsSecretName(name) or
+       not GetCredential(name, json, hosts) then
+      continue;
+    fields := _Json(json, JSON_FAST);
+    FillZero(json);
+    doc := _Safe(fields);
+    info := _ObjFast(['name', name, 'hosts', hosts]);
+    // what is not a secret, and nothing else
+    for j := 0 to doc^.Count - 1 do
+      if FindPropName(CREDENTIAL_PUBLIC, doc^.Names[j]) >= 0 then
+        TDocVariantData(info).AddValue(doc^.Names[j], doc^.Values[j]);
+    if doc^.U['kind'] = 'oauth2' then
+      TDocVariantData(info).AddValue('renewable',
+        doc^.U['refreshToken'] <> '');
+    TDocVariantData(result).AddItem(info);
   end;
 end;
 

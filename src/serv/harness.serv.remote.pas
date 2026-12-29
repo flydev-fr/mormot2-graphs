@@ -106,6 +106,10 @@ type
     procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
       const aHosts: RawUtf8);
     function SecretHosts(const aName: RawUtf8): RawUtf8;
+    function Credentials: variant;
+    procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
+      const aHosts: RawUtf8);
+    function RemoveCredential(const aName: RawUtf8): boolean;
     function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
@@ -429,6 +433,37 @@ function TGraphProxy.SecretHosts(const aName: RawUtf8): RawUtf8;
 begin
   try
     result := fRemote.SecretHosts(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.Credentials: variant;
+begin
+  try
+    result := fRemote.Credentials;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.SetCredential(const aName: RawUtf8;
+  const aFields: SpiUtf8; const aHosts: RawUtf8);
+begin
+  try
+    fRemote.SetCredential(aName, aFields, aHosts);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.RemoveCredential(const aName: RawUtf8): boolean;
+begin
+  try
+    result := fRemote.RemoveCredential(aName);
   except
     on E: Exception do
       Fail(E);

@@ -397,6 +397,9 @@ begin
     run.PreviousError := aContext.PreviousError;
     run.Host := aContext;
     run.Secrets := Owner.Secrets;
+    // a store of secrets may also keep credentials
+    if run.Secrets <> nil then
+      run.Secrets.QueryInterface(ICredentialStore, run.Credentials);
     run.Priced := true;
     previous := CurrentStep;
     CurrentStep := self;

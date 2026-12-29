@@ -105,6 +105,20 @@ type
     /// the servers a stored secret is kept for - '' for any
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
+    /// the stored credentials, as an array of objects with their "name",
+    // "kind", "hosts" and what is not secret - "renewable" is true for an
+    // oauth2 one which has a refresh token
+    function Credentials: variant;
+    /// store or replace a credential: what a node needs to be known by a
+    // server, which only its name is written in a graph
+    // - aFields is a JSON object with its "kind": "bearer" with "token",
+    // "basic" with "user" and "password", "header" with "header" and
+    // "value", or "oauth2" with "tokenUrl", "clientId", and if needed
+    // "clientSecret", "refreshToken", "scope" and "authUrl"
+    // - aHosts is where it may be sent, as for SetSecretFor - '' for any
+    procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
+      const aHosts: RawUtf8);
+    function RemoveCredential(const aName: RawUtf8): boolean;
   end;
 
   /// TGraphService.OnWake callback
@@ -181,6 +195,10 @@ type
       const aHosts: RawUtf8);
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
+    function Credentials: variant;
+    procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
+      const aHosts: RawUtf8);
+    function RemoveCredential(const aName: RawUtf8): boolean;
     /// no new node of a run starts once it has cost this amount - 0 for none
     // - the previous executions of the same run are included
     property MaxUsd: double
@@ -943,6 +961,29 @@ begin
   result := '';
   if fVault <> nil then
     result := fVault.Hosts(aName);
+end;
+
+function TGraphService.Credentials: variant;
+begin
+  if fVault <> nil then
+    result := fVault.Credentials
+  else
+    TDocVariantData(result).InitFast(dvArray);
+end;
+
+procedure TGraphService.SetCredential(const aName: RawUtf8;
+  const aFields: SpiUtf8; const aHosts: RawUtf8);
+begin
+  if fVault = nil then
+    EGraph.RaiseU('No credential can be stored: this process has no key ' +
+      'for them');
+  fVault.PutCredential(aName, aFields, aHosts);
+end;
+
+function TGraphService.RemoveCredential(const aName: RawUtf8): boolean;
+begin
+  result := (fVault <> nil) and
+            fVault.RemoveCredential(aName);
 end;
 
 function TGraphService.RemoveSecret(const aName: RawUtf8): boolean;
