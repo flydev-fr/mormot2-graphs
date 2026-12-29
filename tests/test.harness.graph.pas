@@ -2182,6 +2182,29 @@ begin
         ;
     end;
     config.PasswordEnv := 'EDITOR_PW';
+    // a folder of models gives agents, with no other provider
+    config.Models := 'graphd.nomodels';
+    try
+      TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets).Free;
+      Check(false, 'no such folder');
+    except
+      on EGraphDaemon do
+        ;
+    end;
+    name := Executable.ProgramFilePath + 'graphd.models';
+    ForceDirectories(name);
+    FileFromString('x', name + PathDelim + 'tiny.gguf');
+    config.Models := 'graphd.models';
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
+    try
+      Check(PosEx('"id":"agent"', VariantSaveJson(d.Service.Catalog)) > 0);
+      CheckEqual(VariantSaveJson(d.Service.FieldChoices('agent', 'localModel',
+        _JsonFast('{}'))), '[{"value":"tiny.gguf","text":"tiny.gguf"}]');
+    finally
+      FreeAndNil(d);
+      DirectoryDelete(name, FILES_ALL, false);
+    end;
+    config.Models := '';
     d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
     // no model, no folder, no mail server: their kinds are not there
     catalog := d.Service.Catalog;

@@ -42,6 +42,7 @@ uses
   harness.infra.mail,
   harness.infra.store.orm,
   harness.serv.host,
+  harness.infra.native,
   harness.serv.graph,
   harness.serv.triggers,
   harness.serv.remote;
@@ -53,7 +54,7 @@ type
   /// the settings of a TGraphDaemon, as a JSON file
   TGraphDaemonConfig = class(TSynPersistent)
   protected
-    fDatabase, fFiles, fListen, fUser, fPasswordEnv: RawUtf8;
+    fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv: RawUtf8;
     fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
     fMaxUsd: double;
@@ -70,6 +71,11 @@ type
     // default, and these kinds of nodes are then not available
     property Files: RawUtf8
       read fFiles write fFiles;
+    /// the folder of the model files which agents may run on this computer
+    // - '' by default: none; relative to the configuration file
+    // - a model is loaded in this process, and stays in memory
+    property Models: RawUtf8
+      read fModels write fModels;
     /// the address the editors connect to: "127.0.0.1" by default, "0.0.0.0"
     // for every address of this machine, or one of them
     property Listen: RawUtf8
@@ -124,6 +130,7 @@ type
     fRunner: TAgentRunner;
     fStage: TAgentStage;
     fClients: TLlmClients;
+    fModels: TNativeModels;
     fHttp: IHttpPort;
     fSecrets, fOwn: ISecretStore;
     fImpl: TGraphService;
@@ -267,7 +274,25 @@ begin
   fHttp := port;
   fClients := TLlmClients.Create;
   fClients.OnUrl := http.Check;
-  RegisterBaseNodes(fRegistry, port, fStage, nil, fClients.Client);
+  if aConfig.Models <> '' then
+  begin
+    if not DirectoryExists(Located(aRoot, aConfig.Models)) then
+      EGraphDaemon.RaiseUtf8('%: there is no folder %', [self,
+        Located(aRoot, aConfig.Models)]);
+    fModels := TNativeModels.Create(Located(aRoot, aConfig.Models));
+    fClients.OnNative := fModels.Client;
+    // agents with no other provider than these models
+    if fStage = nil then
+    begin
+      fRunner := TAgentRunner.Create(nil);
+      fStage := TAgentStage.Create(fRunner, fDatabase.Trees,
+        fDatabase.Sessions);
+    end;
+    RegisterBaseNodes(fRegistry, port, fStage, nil, fClients.Client,
+      fModels.Names);
+  end
+  else
+    RegisterBaseNodes(fRegistry, port, fStage, nil, fClients.Client);
   files := '';
   if aConfig.Files <> '' then
   begin
@@ -321,6 +346,7 @@ begin
   fService := nil;
   fRegistry.Free;
   fClients.Free;
+  fModels.Free;
   fHttp := nil;
   fStage.Free;
   fRunner.Free;
