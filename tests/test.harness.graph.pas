@@ -5934,6 +5934,10 @@ begin
       r := Run(g, 'p2', '');
       Check(Find(r, 'p').State = gnFailed);
       Check(PosEx('not a WAV sound', Find(r, 'p').Error) > 0);
+      g.Nodes[1].Params := _JsonFast('{"path":"{\"status\":200,\"body\":{}}"}');
+      r := Run(g, 'p4', '');
+      Check(Find(r, 'p').State = gnFailed);
+      Check(PosEx('is not one', Find(r, 'p').Error) > 0, 'a value is not a path');
       g.Nodes[1].Params := _JsonFast('{"path":"../note.txt"}');
       r := Run(g, 'p3', '');
       Check(Find(r, 'p').State = gnFailed);

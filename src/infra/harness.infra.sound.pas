@@ -130,6 +130,7 @@ end;
 procedure TSoundPlayNode.Execute(aRun: TNodeRun);
 var
   name: TFileName;
+  given: RawUtf8;
   content: RawByteString;
   seconds: double;
   stop: Int64;
@@ -140,6 +141,17 @@ var
   code: integer;
   {$endif OSWINDOWS}
 begin
+  // a value of another node given whole is not a path: said shortly
+  given := TrimU(aRun.Param('path'));
+  if (given = '') or
+     (length(given) > 400) or
+     (given[1] in ['{', '[']) then
+  begin
+    Utf8TruncateToLength(given, 60);
+    EGraph.RaiseUtf8('The path of the file is not one: it starts with %. ' +
+      'Give the path of a WAV file of the graphs, as the path which a ' +
+      'speech node gives', [given]);
+  end;
   name := GraphFileName(fRoot, aRun.Param('path'));
   if not FileExists(name) then
     EGraph.RaiseUtf8('There is no file [%]', [aRun.Param('path')]);
