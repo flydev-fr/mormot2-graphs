@@ -315,7 +315,23 @@ type
     procedure Execute(aRun: TNodeRun); override;
   end;
 
+  /// speech
+  // - asks a server of the OpenAI form (POST /v1/audio/speech) to say a text,
+  // and writes the sound into the folder of the graphs
+  // - gives {"path":"..","bytes":123,"type":"audio/wav"}
+  TSpeechNode = class(TNodeKind)
+  protected
+    fHttp: IHttpPort;
+    fRoot: TFileName;
+  public
+    constructor Create(const aHttp: IHttpPort;
+      const aRoot: TFileName); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
 const
+  /// speech refuses a longer text
+  SPEECH_TEXT_MAX = 20000;
   /// file.read refuses a larger file
   FILE_NODE_MAX = 4 shl 20;
 
@@ -328,8 +344,9 @@ function GraphFileName(const aRoot: TFileName; const aPath: RawUtf8): TFileName;
 /// register the kinds which need a port or a folder
 // - aMail may be nil, and aFilesRoot may be '': their kinds are then not
 // available
+// - with aHttp and a folder, a text can be said into a file
 procedure RegisterPortNodes(aRegistry: TNodeRegistry; const aMail: IMailPort;
-  const aFilesRoot: TFileName);
+  const aFilesRoot: TFileName; const aHttp: IHttpPort = nil);
 
 /// compare two texts as the condition node does
 // - raise EGraph on unknown operator
@@ -608,8 +625,11 @@ end;
 
 
 procedure RegisterPortNodes(aRegistry: TNodeRegistry; const aMail: IMailPort;
-  const aFilesRoot: TFileName);
+  const aFilesRoot: TFileName; const aHttp: IHttpPort);
 begin
+  if (aHttp <> nil) and
+     (aFilesRoot <> '') then
+    aRegistry.Register(TSpeechNode.Create(aHttp, aFilesRoot));
   if aMail <> nil then
     aRegistry.Register(TEmailNode.Create(aMail));
   if aFilesRoot <> '' then
@@ -776,6 +796,129 @@ begin
   aRun.Output := _ObjFast([
     'path', aRun.Param('path'),
     'bytes', length(text)]);
+end;
+
+
+{ TSpeechNode }
+
+constructor TSpeechNode.Create(const aHttp: IHttpPort; const aRoot: TFileName);
+begin
+  inherited Create('speech', 'Speech',
+    'Says a text into a sound file, with a server of voices', 'Network',
+    'audio-speakers-symbolic', 'orange');
+  fHttp := aHttp;
+  fRoot := aRoot;
+  AddInput('in', 'Text');
+  AddOutput('out', 'File');
+  AddField('url', 'Address of the server', nfUrl);
+  AddField('key', 'Its key', nfSecret);
+  AddField('text', 'Text', nfMultiline, '{{in}}');
+  AddField('voice', 'Voice');
+  AddField('model', 'Model');
+  AddField('language', 'Language');
+  AddField('speed', 'Speed', nfNumber, '1');
+  AddField('format', 'Format', nfChoice, 'wav', 'wav,mp3,opus,flac');
+  AddField('path', 'Path of the file', nfText, 'speech.wav');
+  Required(['url', 'path']);
+end;
+
+procedure TSpeechNode.Execute(aRun: TNodeRun);
+var
+  call: THttpCall;
+  reply: THttpReply;
+  url, text, txt, said, mime: RawUtf8;
+  key: SpiUtf8;
+  name: TFileName;
+  body: variant;
+  speed: double;
+  err: integer;
+  p: PUtf8Char;
+begin
+  url := TrimU(aRun.Param('url'));
+  if not IdemPChar(pointer(url), 'HTTP://') and
+     not IdemPChar(pointer(url), 'HTTPS://') then
+    EGraph.RaiseUtf8('[%] is not an http or https URL', [url]);
+  text := aRun.Param('text');
+  if TrimU(text) = '' then
+    EGraph.RaiseU('No text to say');
+  if length(text) > SPEECH_TEXT_MAX then
+    EGraph.RaiseUtf8('The text is longer than % bytes', [SPEECH_TEXT_MAX]);
+  // refused before the server is asked
+  name := GraphFileName(fRoot, aRun.Param('path'));
+  while (url <> '') and
+        (url[length(url)] = '/') do
+    SetLength(url, length(url) - 1);
+  if PosEx('/audio/speech', url) = 0 then
+    if EndWith(url, '/V1') then
+      Append(url, '/audio/speech')
+    else
+      Append(url, '/v1/audio/speech');
+  body := _ObjFast([
+    'input', text,
+    'voice', TrimU(aRun.Param('voice')),
+    'response_format', aRun.Param('format')]);
+  // a strict server refuses what it does not know
+  if TrimU(aRun.Param('model')) <> '' then
+    _Safe(body)^.AddValue('model', RawUtf8ToVariant(TrimU(aRun.Param('model'))));
+  if TrimU(aRun.Param('language')) <> '' then
+    _Safe(body)^.AddValue('language',
+      RawUtf8ToVariant(TrimU(aRun.Param('language'))));
+  txt := TrimU(aRun.Param('speed'));
+  speed := GetExtended(pointer(txt), err);
+  if (txt <> '') and
+     (err = 0) and
+     (speed > 0) and
+     (speed <> 1) then
+    _Safe(body)^.AddValue('speed', speed);
+  call.Method := 'POST';
+  call.Url := url;
+  call.Body := VariantSaveJson(body);
+  call.Headers := 'Content-Type: application/json';
+  key := '';
+  if TrimU(aRun.Param('key')) <> '' then
+    key := aRun.Secret('key', url);
+  try
+    if key <> '' then
+    begin
+      if (PosExChar(#13, key) > 0) or
+         (PosExChar(#10, key) > 0) then
+        EGraph.RaiseU('The key has a line feed');
+      call.Headers := call.Headers + #13#10'Authorization: Bearer ' + key;
+    end;
+    fHttp.Call(call, reply);
+  finally
+    FillZero(key);
+    FillZero(call.Headers);
+  end;
+  if (reply.Status < 200) or
+     (reply.Status > 299) then
+  begin
+    said := reply.Body;
+    if not IsValidUtf8(said) then
+      said := '';
+    Utf8TruncateToLength(said, 300);
+    EGraphFailure.RaiseKind('status', reply.Status,
+      'The server of voices returned %: %', [reply.Status, said]);
+  end;
+  if reply.Body = '' then
+    EGraphFailure.RaiseKind('tool', 0, '%', ['The server of voices gave no sound']);
+  mime := '';
+  p := pointer(reply.Headers);
+  while p <> nil do
+  begin
+    txt := GetNextLine(p, p);
+    if IdemPChar(pointer(txt), 'CONTENT-TYPE:') then
+      mime := TrimU(copy(txt, 14, maxInt));
+  end;
+  if not ForceDirectories(ExtractFilePath(name)) then
+    EGraph.RaiseUtf8('The folder of [%] could not be made',
+      [aRun.Param('path')]);
+  if not FileFromString(reply.Body, name) then
+    EGraph.RaiseUtf8('[%] could not be written', [aRun.Param('path')]);
+  aRun.Output := _ObjFast([
+    'path', aRun.Param('path'),
+    'bytes', length(reply.Body),
+    'type', mime]);
 end;
 
 

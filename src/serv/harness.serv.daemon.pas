@@ -275,7 +275,7 @@ begin
     if not ForceDirectories(files) then
       EGraphDaemon.RaiseUtf8('%: the folder % can not be made', [self, files]);
   end;
-  RegisterPortNodes(fRegistry, SmtpFromEnvironment(fOwn), files);
+  RegisterPortNodes(fRegistry, SmtpFromEnvironment(fOwn), files, port);
   fRegistry.Register(TSubGraphNode.Create(fDatabase.Graphs, fDatabase.Flows,
     fRegistry));
   fImpl := TGraphService.Create(fDatabase, fRegistry);

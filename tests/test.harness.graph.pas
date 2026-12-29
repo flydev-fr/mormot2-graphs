@@ -150,6 +150,7 @@ type
     procedure FailureKinds;
     procedure Drafts;
     procedure AgentProviders;
+    procedure Speech;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4780,6 +4781,108 @@ begin
     runner.Free;
     providers.Free;
     FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Speech;
+var
+  g: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  root: TFileName;
+  sound, body: RawByteString;
+  before: integer;
+  o: PDocVariantData;
+begin
+  root := Executable.ProgramFilePath + 'graphspeech';
+  DirectoryDelete(root + PathDelim + 'sub', FILES_ALL, true);
+  DirectoryDelete(root, FILES_ALL, true);
+  Open;
+  try
+    RegisterPortNodes(fRegistry, nil, root, fHttp);
+    Check(fRegistry.Find('speech') <> nil);
+    g := TGraphDef.Create;
+    try
+      sound := 'RIFF'#0#1#2#255#254#0'WAVEfmt ';
+      fHttp.Body := sound;
+      fHttp.Head := 'Content-Type: audio/wav';
+      g.AddNode('t', 'trigger.manual', '{"payload":"{\"who\":\"Ada\"}"}');
+      g.AddNode('s', 'speech', '{"url":"http://voices.test:8092/",' +
+        '"text":"Bonjour {{in.who}}","voice":"ff_siwis","path":"sub/said.wav"}');
+      g.AddLink('t', 'out', 's', 'in');
+      r := Run(g, 's1', '');
+      Check(GraphSucceeded(r), Find(r, 's').Error);
+      CheckEqual(fHttp.Calls[high(fHttp.Calls)].Method, 'POST');
+      CheckEqual(fHttp.Calls[high(fHttp.Calls)].Url,
+        'http://voices.test:8092/v1/audio/speech');
+      body := fHttp.Calls[high(fHttp.Calls)].Body;
+      Check(PosEx('"input":"Bonjour Ada"', body) > 0, body);
+      Check(PosEx('"voice":"ff_siwis"', body) > 0, body);
+      Check(PosEx('"response_format":"wav"', body) > 0, body);
+      Check(PosEx('"model"', body) = 0, 'what is not said is not sent');
+      Check(PosEx('"speed"', body) = 0);
+      Check(PosEx('"language"', body) = 0);
+      o := _Safe(Find(r, 's').Output);
+      CheckEqual(o^.U['path'], 'sub/said.wav');
+      CheckEqual(o^.I['bytes'], length(sound));
+      CheckEqual(o^.U['type'], 'audio/wav');
+      body := StringFromFile(root + PathDelim + 'sub' + PathDelim + 'said.wav');
+      Check(body = sound, 'the sound is written as it came');
+      // an address which already says where, and what else may be asked
+      g.Nodes[1].Params := _JsonFast('{"url":"https://api.voices.test/v1",' +
+        '"text":"Hello","voice":"vivian","model":"big","language":"English",' +
+        '"speed":"1.5","format":"mp3","path":"hello.mp3"}');
+      r := Run(g, 's2', '');
+      Check(GraphSucceeded(r), Find(r, 's').Error);
+      CheckEqual(fHttp.Calls[high(fHttp.Calls)].Url,
+        'https://api.voices.test/v1/audio/speech');
+      body := fHttp.Calls[high(fHttp.Calls)].Body;
+      Check(PosEx('"model":"big"', body) > 0, body);
+      Check(PosEx('"language":"English"', body) > 0, body);
+      Check(PosEx('"speed":1.5', body) > 0, body);
+      Check(PosEx('"response_format":"mp3"', body) > 0, body);
+      // a server which refuses
+      fHttp.Status := 500;
+      fHttp.Body := 'no such voice';
+      g.Nodes[1].Params := _JsonFast('{"url":"http://voices.test:8092",' +
+        '"text":"Bonjour","path":"no.wav"}');
+      r := Run(g, 's3', '');
+      Check(Find(r, 's').State = gnFailed);
+      CheckEqual(Find(r, 's').ErrorKind, 'status');
+      CheckEqual(Find(r, 's').ErrorStatus, 500);
+      Check(PosEx('returned 500: no such voice', Find(r, 's').Error) > 0);
+      Check(not FileExists(root + PathDelim + 'no.wav'));
+      // what is refused before the server is asked
+      fHttp.Status := 200;
+      fHttp.Body := sound;
+      before := length(fHttp.Calls);
+      g.Nodes[1].Params := _JsonFast('{"url":"http://voices.test:8092",' +
+        '"text":"Bonjour","path":"../out.wav"}');
+      r := Run(g, 's4', '');
+      Check(Find(r, 's').State = gnFailed);
+      g.Nodes[1].Params := _JsonFast('{"url":"http://voices.test:8092",' +
+        '"text":"  ","path":"a.wav"}');
+      r := Run(g, 's5', '');
+      Check(Find(r, 's').State = gnFailed);
+      Check(PosEx('No text to say', Find(r, 's').Error) > 0);
+      g.Nodes[1].Params := _JsonFast('{"url":"file:///c:/x",' +
+        '"text":"Bonjour","path":"a.wav"}');
+      r := Run(g, 's6', '');
+      Check(Find(r, 's').State = gnFailed);
+      CheckEqual(length(fHttp.Calls), before, 'nobody was asked');
+      // a server which gives nothing
+      fHttp.Body := '';
+      g.Nodes[1].Params := _JsonFast('{"url":"http://voices.test:8092",' +
+        '"text":"Bonjour","path":"a.wav"}');
+      r := Run(g, 's7', '');
+      Check(Find(r, 's').State = gnFailed);
+      CheckEqual(Find(r, 's').ErrorKind, 'tool');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
+    DirectoryDelete(root + PathDelim + 'sub', FILES_ALL, true);
+    DirectoryDelete(root, FILES_ALL, true);
   end;
 end;
 
