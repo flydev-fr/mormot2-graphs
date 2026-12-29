@@ -261,6 +261,9 @@ type
   /// called before a provider is reached - should raise if it may not be
   TOnProviderUrl = procedure(const aUrl: RawUtf8) of object;
 
+  /// gives the client of a model of this computer, from the name of its file
+  TOnNativeModel = function(const aName: RawUtf8; aGpu: boolean): ILlmClient of object;
+
   /// makes and keeps the clients of the providers which agents name
   // - thread-safe
   TLlmClients = class
@@ -269,6 +272,7 @@ type
     fKeys: TRawUtf8DynArray;
     fClients: array of ILlmClient;
     fOnUrl: TOnProviderUrl;
+    fOnNative: TOnNativeModel;
     fTimeoutSeconds: integer;
   public
     constructor Create;
@@ -279,6 +283,10 @@ type
     /// e.g. THttpPort.Check: an address which is given is checked first
     property OnUrl: TOnProviderUrl
       read fOnUrl write fOnUrl;
+    /// e.g. TNativeModels.Client: the kinds 'native' and 'native-gpu' are then
+    // known, and aUrl is the name of a model file
+    property OnNative: TOnNativeModel
+      read fOnNative write fOnNative;
     /// 300 by default
     property TimeoutSeconds: integer
       read fTimeoutSeconds write fTimeoutSeconds;
@@ -414,6 +422,15 @@ var
   key: RawUtf8;
   i: PtrInt;
 begin
+  if (aKind = 'native') or
+     (aKind = 'native-gpu') then
+  begin
+    if not Assigned(fOnNative) then
+      EHarnessConfig.RaiseU('No model of this computer can be run here');
+    // it keeps its own models
+    result := fOnNative(aUrl, aKind = 'native-gpu');
+    exit;
+  end;
   if (aUrl <> '') and
      Assigned(fOnUrl) then
     fOnUrl(aUrl);

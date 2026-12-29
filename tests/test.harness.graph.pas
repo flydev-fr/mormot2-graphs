@@ -42,6 +42,7 @@ uses
   harness.app.secrets,
   harness.infra.mail,
   harness.serv.host,
+  harness.infra.native,
   harness.serv.triggers,
   harness.serv.remote,
   harness.serv.daemon,
@@ -151,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure AgentLocalModels;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4883,6 +4885,170 @@ begin
     Close;
     DirectoryDelete(root + PathDelim + 'sub', FILES_ALL, true);
     DirectoryDelete(root, FILES_ALL, true);
+  end;
+end;
+
+type
+  TFakeModels = class
+  public
+    Asked: integer;
+    Name: RawUtf8;
+    Gpu: boolean;
+    Script: ILlmClient;
+    function Names: TRawUtf8DynArray;
+    function Client(const aName: RawUtf8; aGpu: boolean): ILlmClient;
+  end;
+
+function TFakeModels.Names: TRawUtf8DynArray;
+begin
+  result := nil;
+  SetLength(result, 2);
+  result[0] := 'big.gguf';
+  result[1] := 'small.gguf';
+end;
+
+function TFakeModels.Client(const aName: RawUtf8; aGpu: boolean): ILlmClient;
+begin
+  inc(Asked);
+  Name := aName;
+  Gpu := aGpu;
+  result := Script;
+end;
+
+procedure TTestGraph.AgentLocalModels;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  own, usual: TScriptedClient;
+  ownRef, usualRef: ILlmClient;
+  models: TFakeModels;
+  clients: TLlmClients;
+  native: TNativeModels;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  g: TGraphDef;
+  input, offered: variant;
+  last: RawUtf8;
+  folder: TFileName;
+  names: TRawUtf8DynArray;
+
+  function Run(const aParams: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    svc.Save('a', g.ToVariant);
+    id := svc.Start('a', input, 0);
+    Check(impl.WaitFor(id, 15000));
+    res := svc.Run(id);
+    last := VariantSaveJson(res);
+    result := _Safe(res)^.U['state'];
+  end;
+
+  procedure Refused(const aName: RawUtf8);
+  begin
+    try
+      native.Client(aName, false);
+      Check(false, aName);
+    except
+      on ENativeModels do
+        ;
+    end;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  own := TScriptedClient.Create;
+  ownRef := own;
+  usual := TScriptedClient.Create;
+  usualRef := usual;
+  models := TFakeModels.Create;
+  models.Script := ownRef;
+  clients := TLlmClients.Create;
+  clients.OnNative := models.Client;
+  runner := TAgentRunner.Create(usualRef);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  RegisterBaseNodes(fRegistry, nil, stage, nil, clients.Client, models.Names);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('a', 'agent');
+    g.AddLink('t', 'out', 'a', 'in');
+    // what the editor offers
+    offered := svc.FieldChoices('agent', 'localModel', _JsonFast('{}'));
+    CheckEqual(_Safe(offered)^.Count, 2);
+    CheckEqual(_Safe(_Safe(offered)^.Values[1])^.U['value'], 'small.gguf');
+    // a model of this computer, on the processor
+    own.Say('from here');
+    CheckEqual(Run('{"prompt":"one","provider":"this computer",' +
+      '"localModel":"small.gguf"}'), 'completed', last);
+    CheckEqual(models.Asked, 1);
+    CheckEqual(models.Name, 'small.gguf');
+    Check(not models.Gpu);
+    CheckEqual(own.Count, 1);
+    CheckEqual(usual.Count, 0, 'the usual provider was not asked');
+    Check(PosEx('from here', last) > 0, last);
+    // and on the graphics card
+    own.Say('faster');
+    CheckEqual(Run('{"prompt":"two","provider":"this computer",' +
+      '"localModel":"big.gguf","localDevice":"gpu"}'), 'completed', last);
+    CheckEqual(models.Name, 'big.gguf');
+    Check(models.Gpu);
+    // what makes no sense is refused before any model is loaded
+    CheckEqual(Run('{"prompt":"x","provider":"this computer"}'), 'failed');
+    Check(PosEx('has no model', last) > 0, last);
+    CheckEqual(Run('{"prompt":"x","provider":"this computer",' +
+      '"localModel":"small.gguf","providerUrl":"http://a.test"}'), 'failed');
+    Check(PosEx('no address', last) > 0, last);
+    CheckEqual(Run('{"prompt":"x","provider":"this computer",' +
+      '"localModel":"small.gguf","program":"claude"}'), 'failed');
+    CheckEqual(Run('{"model":"m","prompt":"x","provider":"anthropic",' +
+      '"localModel":"small.gguf"}'), 'failed');
+    Check(PosEx('another provider', last) > 0, last);
+    CheckEqual(models.Asked, 2, 'no model was asked for them');
+    // who has no model says so
+    clients.OnNative := nil;
+    CheckEqual(Run('{"prompt":"x","provider":"this computer",' +
+      '"localModel":"small.gguf"}'), 'failed');
+    Check(PosEx('No model of this computer', last) > 0, last);
+    // the folder of models: only its own GGUF files, by their name
+    folder := Executable.ProgramFilePath + 'graphmodels';
+    DirectoryDelete(folder, FILES_ALL, true);
+    ForceDirectories(folder);
+    FileFromString('x', folder + PathDelim + 'b.gguf');
+    FileFromString('x', folder + PathDelim + 'A.gguf');
+    FileFromString('x', folder + PathDelim + 'notes.txt');
+    native := TNativeModels.Create(folder);
+    try
+      names := native.Names;
+      CheckEqual(length(names), 2);
+      CheckEqual(names[0], 'A.gguf');
+      CheckEqual(names[1], 'b.gguf');
+      Refused('');
+      Refused('notes.txt');
+      Refused('missing.gguf');
+      Refused('..\b.gguf');
+      Refused('../b.gguf');
+      Refused('sub/b.gguf');
+      Refused('c:b.gguf');
+      Refused('.gguf');
+    finally
+      native.Free;
+      DirectoryDelete(folder, FILES_ALL, true);
+    end;
+  finally
+    g.Free;
+    svc := nil;
+    stage.Free;
+    runner.Free;
+    clients.Free;
+    models.Free;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
   end;
 end;
 

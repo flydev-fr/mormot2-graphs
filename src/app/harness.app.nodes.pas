@@ -154,6 +154,8 @@ type
   // compatible server, or 'anthropic' - aUrl is '' for the official one
   TOnAgentClient = function(const aKind, aUrl: RawUtf8;
     const aKey: SpiUtf8): ILlmClient of object;
+  /// who names the model files of this computer
+  TOnAgentModels = function: TRawUtf8DynArray of object;
   /// who says which tools a server has: as IFieldChoices.Choices
   TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
     const aCredentials: ICredentialStore): variant of object;
@@ -165,6 +167,7 @@ type
     fOnChoices: TOnAgentChoices;
     fOnProgram: TOnAgentProgram;
     fOnClient: TOnAgentClient;
+    fOnModels: TOnAgentModels;
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
@@ -187,6 +190,10 @@ type
     // one fails
     property OnClient: TOnAgentClient
       read fOnClient write fOnClient;
+    /// e.g. TNativeModels.Names: what the editor offers as models of this
+    // computer
+    property OnModels: TOnAgentModels
+      read fOnModels write fOnModels;
   end;
 
   /// condition
@@ -358,7 +365,7 @@ function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
 // - aClients lets an agent node name its own provider of models
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
   aStage: TAgentStage; const aPrograms: TOnAgentProgram = nil;
-  const aClients: TOnAgentClient = nil);
+  const aClients: TOnAgentClient = nil; const aModels: TOnAgentModels = nil);
 
 
 implementation
@@ -372,7 +379,7 @@ const
 
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
   aStage: TAgentStage; const aPrograms: TOnAgentProgram;
-  const aClients: TOnAgentClient);
+  const aClients: TOnAgentClient; const aModels: TOnAgentModels);
 var
   http: THttpRequestNode;
   mail: TGmailNode;
@@ -394,6 +401,7 @@ begin
     agent := TAgentNode.Create(aStage);
     agent.OnProgram := aPrograms;
     agent.OnClient := aClients;
+    agent.OnModels := aModels;
     aRegistry.Register(agent);
   end;
   aRegistry.Register(TConditionNode.Create);
@@ -1802,9 +1810,12 @@ begin
     'the provider,claude,codex,agy');
   AddField('account', 'Program: folder of its account');
   AddField('provider', 'Provider', nfChoice, 'the default one',
-    'the default one,openai compatible,anthropic');
+    'the default one,openai compatible,anthropic,this computer');
   AddField('providerUrl', 'Provider: address (empty: the official one)');
   AddField('providerKey', 'Provider: its key', nfSecret);
+  AddField('localModel', 'This computer: file of the model', nfLookup);
+  AddField('localDevice', 'This computer: computes on', nfChoice, 'cpu',
+    'cpu,gpu');
   AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
   AddField('mcpCredential', 'Tools: credential', nfCredential);
   AddField('mcpTools', 'Tools: the ones it may call', nfLookups);
@@ -1812,7 +1823,22 @@ end;
 
 function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
   const aCredentials: ICredentialStore): variant;
+var
+  names: TRawUtf8DynArray;
+  list: TDocVariantData;
+  i: PtrInt;
 begin
+  if aField = 'localModel' then
+  begin
+    if not Assigned(fOnModels) then
+      EGraph.RaiseU('No model of this computer can be run here');
+    names := fOnModels();
+    list.InitFast(length(names), dvArray);
+    for i := 0 to high(names) do
+      list.AddItem(_ObjFast(['value', names[i], 'text', names[i]]));
+    result := variant(list);
+    exit;
+  end;
   if (aField <> 'mcpTools') or
      not Assigned(fOnChoices) then
     EGraph.RaiseUtf8('The agent node has nothing to offer for [%]', [aField]);
@@ -1843,6 +1869,10 @@ begin
      (TrimU(aRun.Param('account')) <> '') then
     EGraph.RaiseUtf8('Node [%] names the account of a program, and no ' +
       'program', [aRun.NodeId]);
+  // a model of this computer is its file
+  if (def.Model = '') and
+     (aRun.Param('provider') = 'this computer') then
+    def.Model := TrimU(aRun.Param('localModel'));
   if (def.Model = '') and
      (prog = '') then
     EGraph.RaiseUtf8('Node [%] has no model', [aRun.NodeId]);
@@ -1887,9 +1917,42 @@ begin
   kind := aRun.Param('provider');
   if kind = 'openai compatible' then
     kind := 'openai'
+  else if kind = 'this computer' then
+    if aRun.Param('localDevice') = 'gpu' then
+      kind := 'native-gpu'
+    else
+      kind := 'native'
   else if kind <> 'anthropic' then
     kind := '';
   address := TrimU(aRun.Param('providerUrl'));
+  if (kind = 'native') or
+     (kind = 'native-gpu') then
+  begin
+    if (address <> '') or
+       (TrimU(aRun.Param('providerKey')) <> '') then
+      EGraph.RaiseUtf8('Node [%]: a model of this computer has no address ' +
+        'and no key', [aRun.NodeId]);
+    if prog <> '' then
+      EGraph.RaiseUtf8('Node [%] runs through a program: it has no provider',
+        [aRun.NodeId]);
+    if not Assigned(fOnClient) then
+      EGraph.RaiseUtf8('Node [%]: nobody here reaches a provider',
+        [aRun.NodeId]);
+    address := TrimU(aRun.Param('localModel'));
+    if address = '' then
+      EGraph.RaiseUtf8('Node [%] does not say which model of this computer',
+        [aRun.NodeId]);
+    def.Client := fOnClient(kind, address, '');
+    // what the journal and the costs show
+    if def.Model = '' then
+      def.Model := address;
+    kind := '';
+    address := '';
+  end
+  else if TrimU(aRun.Param('localModel')) <> '' then
+    if kind <> '' then
+      EGraph.RaiseUtf8('Node [%] names a model of this computer, and ' +
+        'another provider', [aRun.NodeId]);
   if (kind = '') and
      ((address <> '') or
       (TrimU(aRun.Param('providerKey')) <> '')) then

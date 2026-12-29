@@ -14,7 +14,10 @@ if (Test-Path "$root/build.local.ps1") { . "$root/build.local.ps1" }
 if (-not $env:mormot2 -or -not $env:mormot2ai) { throw 'mormot2 and mormot2ai environment variables are required' }
 $m = $env:mormot2
 $static = Join-Path (Split-Path $m -Parent) 'static'
-$units = @("$root/src/dom", "$root/src/infra", "$root/src/app", "$root/src/serv", "$root/tests", $env:mormot2ai) +
+$ai = @($env:mormot2ai)
+# the inference engine of mormot2-ai has its own folder
+if (Test-Path "$env:mormot2ai/infer") { $ai += "$env:mormot2ai/infer" }
+$units = @("$root/src/dom", "$root/src/infra", "$root/src/app", "$root/src/serv", "$root/tests") + $ai +
   ('core', 'lib', 'net', 'crypt', 'app', 'db', 'orm', 'rest', 'soa' | ForEach-Object { "$m/$_" })
 $u = $units -join ';'
 $fpcopt = '-MDelphi', '-Sci', '-Ci', '-O2', '-g', '-gl', '-vew'
