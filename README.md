@@ -125,7 +125,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 
 | Kind | What it does |
 |---|---|
-| `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called |
+| `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called. The time of a day may be kept to some days (`days`: `mon,tue`.., `weekdays`, `weekends`) and given for another place (`utcOffset`, hours from UTC, e.g. `5.5` or `-5`: a fixed offset, which does not follow summer time) |
 | `http.request` | calls a server, with a bearer, basic or header authentication from a secret, or OAuth2 |
 | `gmail` | sends, searches or reads the mails of a Google account, with an `oauth2` credential kept for `gmail.googleapis.com`; scopes `gmail.send` to send, `gmail.readonly` to search and read |
 | `trigger.gmail` | starts its graph once for each new mail of a search, asked every so many minutes; the mails which are there the first time, and those which come while the process is not running, start nothing |

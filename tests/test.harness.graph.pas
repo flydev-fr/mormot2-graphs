@@ -1608,6 +1608,39 @@ begin
   Check(ScheduleDue(_JsonFast('{"at":"08:30"}'), t0 + 90 / 1440,
     t0 + 1 + 91 / 1440), 'the next day');
   Check(not ScheduleDue(_JsonFast('{"at":"25:00"}'), t0, t0 + 2));
+  // only some days: the second of March 2026 is a Monday
+  Check(ScheduleDue(_JsonFast('{"at":"08:30","days":"mon, wed"}'), t0,
+    t0 + 90 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"08:30","days":"tue"}'), t0,
+    t0 + 90 / 1440));
+  Check(ScheduleDue(_JsonFast('{"at":"08:30","days":"tue"}'), t0,
+    t0 + 1 + 90 / 1440), 'on Tuesday');
+  Check(ScheduleDue(_JsonFast('{"at":"08:30","days":"Weekdays"}'), t0,
+    t0 + 90 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"08:30","days":"weekends"}'), t0,
+    t0 + 90 / 1440));
+  Check(ScheduleDue(_JsonFast('{"at":"08:30","days":"weekends"}'), t0 + 4,
+    t0 + 5 + 90 / 1440), 'on Saturday');
+  // the time of another place: 08:30 here is 07:30 UTC, and 13:00 there
+  Check(ScheduleDue(_JsonFast('{"at":"13:00","utcOffset":"5.5"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440));
+  Check(ScheduleDue(_JsonFast('{"at":"13:00","utcOffset":"+5.5"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"08:30","utcOffset":"5.5"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440), 'not the time of this computer');
+  Check(not ScheduleDue(_JsonFast('{"at":"13:00","utcOffset":"5.5"}'),
+    t0 + 90 / 1440, t0 + 95 / 1440, t0 + 35 / 1440), 'once');
+  Check(ScheduleDue(_JsonFast('{"at":"02:30","utcOffset":"-5"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440));
+  // there it is still Sunday when it is Monday here
+  Check(ScheduleDue(_JsonFast('{"at":"21:30","utcOffset":"-10","days":"sun"}'),
+    t0, t0 + 90 / 1440, t0 + 30 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"21:30","utcOffset":"-10","days":"mon"}'),
+    t0, t0 + 90 / 1440, t0 + 30 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"13:00","utcOffset":"east"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440));
+  Check(not ScheduleDue(_JsonFast('{"at":"13:00","utcOffset":"20"}'), t0,
+    t0 + 90 / 1440, t0 + 30 / 1440));
   CheckEqual(WebhookPath(_JsonFast('{"path":"/orders/new/"}')), 'orders/new');
   Open;
   impl := TGraphService.Create(fDb, fRegistry);

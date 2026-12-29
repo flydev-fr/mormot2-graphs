@@ -289,7 +289,10 @@ const
 
 /// true if a trigger.schedule node with these parameters is due
 // - aLast is when it was last fired, or first seen
-function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
+// - aNowUtc is aNow as UTC, or 0 to take it from the clock: the time of a
+// day may be given for another offset from UTC than the one of this computer
+function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime;
+  aNowUtc: TDateTime = 0): boolean;
 
 /// the path of a trigger.webhook node, without its first and last slashes
 function WebhookPath(const aParams: variant): RawUtf8;
@@ -523,13 +526,18 @@ begin
   SetVariantNull(aRun.Output);
 end;
 
-function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime): boolean;
+function ScheduleDue(const aParams: variant; aLast, aNow: TDateTime;
+  aNowUtc: TDateTime): boolean;
+const
+  WEEK: array[1..7] of RawUtf8 = (
+    'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat');
 var
-  at, every, each: RawUtf8;
+  at, every, each, zone, only, day: RawUtf8;
   p: PUtf8Char;
-  h, m: integer;
-  seconds: double;
-  moment: TDateTime;
+  h, m, err: integer;
+  seconds, offset: double;
+  moment, shift: TDateTime;
+  found: boolean;
 begin
   result := false;
   at := TrimU(_Safe(aParams)^.U['at']);
@@ -543,6 +551,41 @@ begin
     if (h > 23) or
        (m > 59) then
       exit;
+    // the same moment, on the clock of another place
+    zone := TrimU(_Safe(aParams)^.U['utcOffset']);
+    if zone <> '' then
+    begin
+      if zone[1] = '+' then
+        delete(zone, 1, 1);
+      offset := GetExtended(pointer(zone), err);
+      if (err <> 0) or
+         (offset < -12) or
+         (offset > 14) then
+        exit;
+      if aNowUtc = 0 then
+        aNowUtc := aNow - (Now - NowUtc);
+      shift := aNowUtc + offset / 24 - aNow;
+      aNow := aNow + shift;
+      aLast := aLast + shift;
+    end;
+    only := LowerCase(TrimU(_Safe(aParams)^.U['days']));
+    if only <> '' then
+    begin
+      found := false;
+      p := pointer(only);
+      while p <> nil do
+      begin
+        day := TrimU(GetNextItem(p, ','));
+        if (copy(day, 1, 3) = WEEK[DayOfWeek(aNow)]) or
+           ((day = 'weekdays') and
+            (DayOfWeek(aNow) in [2 .. 6])) or
+           ((day = 'weekends') and
+            (DayOfWeek(aNow) in [1, 7])) then
+          found := true;
+      end;
+      if not found then
+        exit;
+    end;
     moment := Trunc(aNow) + EncodeTime(h, m, 0, 0);
     // not hours later: after a sleep, or once the time was changed
     result := (aNow >= moment) and
@@ -603,6 +646,8 @@ begin
   AddField('every', 'Every', nfNumber, '15');
   AddField('unit', 'Unit', nfChoice, 'minutes', 'seconds,minutes,hours,days');
   AddField('at', 'Or every day at (HH:MM)');
+  AddField('days', 'At that time: only on (mon,tue.., weekdays, weekends)');
+  AddField('utcOffset', 'At that time: hours from UTC (empty: this computer)');
 end;
 
 procedure TScheduleTriggerNode.Execute(aRun: TNodeRun);
