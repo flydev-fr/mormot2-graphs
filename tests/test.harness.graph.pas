@@ -2272,7 +2272,8 @@ begin
     Check(PosEx(' http.request ', kinds) > 0);
     Check(PosEx(' graph.run ', kinds) > 0);
     Check(PosEx(' approval ', kinds) > 0);
-    Check(PosEx(' agent ', kinds) = 0);
+    // with no provider of its own, each agent names its provider and its key
+    Check(PosEx(' agent ', kinds) > 0);
     Check(PosEx(' file.write ', kinds) = 0);
     if GetEnvironmentVariable(SMTP_ENV_HOST) = '' then
       Check(PosEx(' email.send ', kinds) = 0);

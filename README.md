@@ -269,6 +269,8 @@ A graph of a server belongs to who wrote it first, when this user is not an admi
 
 The catalog tells for a kind of node the members of what it gives when they are always the same (`gives`: `status`, `body`, `headers` for a request, `answer`, `tree`, `session` for an agent), so that an editor offers `{{in.status}}` before the node ever ran; a kind whose output depends on its parameters or on a server tells none.
 
+A server whose configuration has no `Provider` still offers the agent node: each node then names its provider and the stored secret which has its key, which an administrator stores from an editor (`SecretsKeyEnv` is needed); no key is then in a file or in the environment of the server.
+
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.

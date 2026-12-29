@@ -127,8 +127,9 @@ type
     /// the servers which may always be called: host, host:port or *.domain
     property Allowed: TRawUtf8DynArray
       read fAllowed write fAllowed;
-    /// how to reach the models - the agent nodes are not available if it has
-    // no BaseUrl nor ApiKeyEnv
+    /// how to reach the models when an agent node names no provider
+    // - with no BaseUrl nor ApiKeyEnv, each agent node names its provider and
+    // the stored secret which has its key
     property Provider: TProviderConfig
       read fProvider;
   end;
@@ -352,6 +353,13 @@ begin
      (aConfig.Provider.ApiKeyEnv <> '') then
   begin
     fRunner := TAgentRunner.Create(NewLlmClient(aConfig.Provider));
+    fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
+  end
+  else
+  begin
+    // no provider of its own: each agent node names its provider, and the
+    // stored secret which has its key
+    fRunner := TAgentRunner.Create(nil);
     fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
   end;
   // an agent may name another provider, which Reach allows or not
