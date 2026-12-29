@@ -25,6 +25,8 @@ uses
   mormot.net.server,
   mormot.net.sock,
   harness.infra.http,
+  harness.infra.cli,
+  harness.dom.tree,
   harness.dom.agent,
   harness.dom.flow,
   harness.dom.graph,
@@ -143,6 +145,7 @@ type
     procedure Polling;
     procedure Mcp;
     procedure AgentTools;
+    procedure AgentPrograms;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4177,6 +4180,195 @@ begin
     registry.Free;
     stage.Free;
     runner.Free;
+    port := nil;
+    FreeAndNil(fDb);
+    transport.Free;
+    server.Free;
+  end;
+end;
+
+type
+  /// what stands for an agent program
+  TFakeProgram = class(TInterfacedObject, IProcessRunner)
+  public
+    Command, Input, Config: RawUtf8;
+    Runs: integer;
+    function Run(const aCommand: RawUtf8; aTree: TFileTree;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString = ''): TProcessResult;
+  end;
+
+function TFakeProgram.Run(const aCommand: RawUtf8; aTree: TFileTree;
+  aTimeoutMs: cardinal; const aCancel: ICancelToken;
+  const aInput: RawByteString): TProcessResult;
+var
+  body: RawByteString;
+begin
+  inc(Runs);
+  Command := aCommand;
+  Input := aInput;
+  Config := '';
+  if aTree.Read(CLI_MCP_FILE, body) then
+    Config := body;
+  aTree.Write('out.txt', 'written');
+  Finalize(result);
+  FillCharFast(result, SizeOf(result), 0);
+  result.State := psExited;
+  result.Output := '{"stop_reason":"end_turn","total_cost_usd":0.25,' +
+    '"usage":{"input_tokens":6,"output_tokens":2},"is_error":false,' +
+    '"num_turns":2,"subtype":"success","result":"HELLO","type":"result"}'#10;
+end;
+
+procedure TTestGraph.AgentPrograms;
+var
+  fake: TFakeProgram;
+  process: IProcessRunner;
+  prices: TModelPrices;
+  programs: TCliPrograms;
+  stage: TAgentStage;
+  registry: TNodeRegistry;
+  graphs: TGraphRunner;
+  real: THttpPort;
+  port: IHttpPort;
+  server: TMcpServer;
+  transport: TMcpStreamableHttpTransport;
+  g: TGraphDef;
+  f: TFlow;
+  r: TGraphNodeResultDynArray;
+  tree: TFileTree;
+  s: TOrmAgentSession;
+  input: variant;
+  url, account: RawUtf8;
+  body: RawByteString;
+  tcp, i: PtrInt;
+
+  procedure Fails(const aParams, aWhy: RawUtf8);
+  var
+    before: integer;
+  begin
+    before := fake.Runs;
+    g.Nodes[1].Params := _JsonFast(aParams);
+    r := graphs.Execute(g, f, input);
+    Check(r[1].State = gnFailed, aWhy);
+    Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+    CheckEqual(fake.Runs, before, 'the program was not started');
+  end;
+
+begin
+  server := TMcpServer.Create('ProgramTestServer', '1.0');
+  transport := nil;
+  fDb := THarnessDatabase.Create('');
+  fake := TFakeProgram.Create;
+  process := fake;
+  prices := TModelPrices.Create;
+  programs := TCliPrograms.Create(prices, fDb.Trees, fDb.Sessions, process);
+  // no provider of models at all
+  stage := TAgentStage.Create(nil, fDb.Trees, fDb.Sessions);
+  registry := TNodeRegistry.Create;
+  real := THttpPort.Create(5000);
+  real.Reach := hrLocal;
+  port := real;
+  RegisterBaseNodes(registry, port, stage, programs.Proposer);
+  graphs := TGraphRunner.Create(registry);
+  g := TGraphDef.Create;
+  f := TFlow.Create(fDb.Flows, 'programs');
+  tree := TFileTree.Create;
+  try
+    server.RegisterTool(TSumTool.Create);
+    server.Start;
+    tcp := 22500 + integer(GetTickCount64 mod 500);
+    for i := 0 to 19 do
+    begin
+      transport := TMcpStreamableHttpTransport.Create(server);
+      try
+        transport.Port := tcp + i;
+        transport.BindAddress := '127.0.0.1';
+        transport.Start;
+        tcp := tcp + i;
+        break;
+      except
+        FreeAndNil(transport);
+      end;
+    end;
+    Check(transport <> nil, 'a port for the server');
+    if transport = nil then
+      exit;
+    FormatUtf8('http://127.0.0.1:%/mcp', [tcp], url);
+    account := StringToUtf8(Executable.ProgramFilePath);
+    g.AddNode('t', 'trigger.manual');
+    // through a program, with its account, and nothing else
+    g.AddNode('a', 'agent', JsonEncode(['prompt', 'Say hello.',
+      'system', 'You shout.', 'program', 'claude', 'account', account,
+      'maxUsd', '2']));
+    g.AddLink('t', 'out', 'a', 'in');
+    r := graphs.Execute(g, f, input);
+    Check(GraphSucceeded(r), r[1].Error);
+    CheckEqual(fake.Runs, 1);
+    CheckEqual(_Safe(r[1].Output)^.U['answer'], 'HELLO');
+    Check(PosEx('claude -p ', fake.Command) = 1, fake.Command);
+    Check(PosEx('--safe-mode', fake.Command) > 0, fake.Command);
+    Check(PosEx('--restricted', fake.Command) > 0, fake.Command);
+    Check(PosEx('--max-budget-usd 2', fake.Command) > 0, fake.Command);
+    Check(PosEx('mcp', fake.Command) = PosEx('--strict-mcp-config',
+      fake.Command) + 9, 'no server');
+    Check(PosEx('Bash', fake.Command) = 0, 'no command');
+    Check(PosEx('You shout.', fake.Input) > 0, fake.Input);
+    Check(PosEx('Say hello.', fake.Input) > 0, fake.Input);
+    CheckEqual(fake.Config, '');
+    CheckSame(r[1].Usd, 0.25);
+    Check(r[1].Priced);
+    Check(fDb.Trees.LoadTree(_Safe(r[1].Output)^.U['tree'], tree));
+    Check(tree.Read('out.txt', body), 'what it wrote is kept');
+    s := fDb.Sessions.Load(_Safe(r[1].Output)^.I['session']);
+    try
+      Check(s <> nil);
+      if s <> nil then
+        CheckEqual(s.Agent, 'claude');
+    finally
+      s.Free;
+    end;
+    // with the tools of a server which are named
+    g.Nodes[1].Params := _JsonFast(JsonEncode(['prompt', 'Add.',
+      'program', 'claude', 'write', false, 'mcpUrl', url, 'mcpTools', 'sum']));
+    r := graphs.Execute(g, f, input);
+    Check(GraphSucceeded(r), r[1].Error);
+    CheckEqual(fake.Runs, 2);
+    Check(PosEx('--safe-mode', fake.Command) = 0, fake.Command);
+    Check(PosEx('--disable-slash-commands', fake.Command) > 0, fake.Command);
+    Check(PosEx('--strict-mcp-config', fake.Command) > 0, fake.Command);
+    Check(PosEx('--restricted', fake.Command) > 0, fake.Command);
+    Check(PosEx(' --mcp-config .harness-mcp.json', fake.Command) > 0,
+      fake.Command);
+    Check(PosEx(' --allowedTools mcp__harness__sum', fake.Command) > 0,
+      fake.Command);
+    Check(PosEx('"harness":{"type":"http","url":"' + url + '"}',
+      fake.Config) > 0, fake.Config);
+    CheckEqual(_Safe(r[1].Output)^.U['tree'], '',
+      'what it wrote is not kept, and the file of the server neither');
+    // what is refused before the program starts
+    Fails(JsonEncode(['prompt', 'x', 'program', 'claude', 'mcpUrl', url,
+      'mcpTools', 'sum,nothing']), 'The server has no tool [nothing]');
+    Fails(JsonEncode(['prompt', 'x', 'program', 'codex', 'mcpUrl', url,
+      'mcpTools', 'sum']), 'can not be given the tools of a server');
+    Fails(JsonEncode(['prompt', 'x', 'program', 'claude', 'mcpUrl', url,
+      'mcpTools', 'sum', 'mcpCredential', 'key']), 'credential');
+    Fails('{"prompt":"x","program":"claude","model":"a;b"}',
+      'Invalid model name');
+    Fails('{"prompt":"x","program":"claude","account":"/no/such/folder"}',
+      'Unknown configuration folder');
+    Fails('{"prompt":"x","account":"somewhere","model":"m"}', 'no program');
+    Fails('{"prompt":"x","model":"m"}', 'No provider of models is set up');
+    Fails('{"prompt":"x"}', 'has no model');
+  finally
+    tree.Free;
+    f.Free;
+    g.Free;
+    graphs.Free;
+    registry.Free;
+    stage.Free;
+    programs.Free;
+    prices.Free;
+    process := nil;
     port := nil;
     FreeAndNil(fDb);
     transport.Free;

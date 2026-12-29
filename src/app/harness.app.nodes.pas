@@ -34,6 +34,7 @@ uses
   mormot.orm.core,
   mormot.ai.agent,
   harness.dom.agent,
+  harness.dom.bench,
   harness.dom.graph,
   harness.app.tools,
   harness.app.flow,
@@ -145,6 +146,9 @@ type
   // - aTools are the only ones the agent may call, separated by commas
   TOnAgentTools = function(const aStore: ICredentialStore;
     const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox of object;
+  /// who runs an agent through a program: as TCliPrograms.Proposer
+  TOnAgentProgram = function(const aProgram, aModel, aAccount: RawUtf8;
+    aMaxUsd: double; const aMcpUrl, aMcpTools: RawUtf8): IProposer of object;
   /// who says which tools a server has: as IFieldChoices.Choices
   TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
     const aCredentials: ICredentialStore): variant of object;
@@ -154,6 +158,7 @@ type
     fStage: TAgentStage;
     fOnTools: TOnAgentTools;
     fOnChoices: TOnAgentChoices;
+    fOnProgram: TOnAgentProgram;
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
@@ -168,6 +173,10 @@ type
       read fOnTools write fOnTools;
     property OnChoices: TOnAgentChoices
       read fOnChoices write fOnChoices;
+    /// set by who can run programs - without it, an agent which names one
+    // fails
+    property OnProgram: TOnAgentProgram
+      read fOnProgram write fOnProgram;
   end;
 
   /// condition
@@ -318,8 +327,9 @@ function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
 
 /// register the kinds of this unit
 // - aHttp or aStage may be nil: their kind is then not available
+// - aPrograms lets the agent kind run through a program
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
-  aStage: TAgentStage);
+  aStage: TAgentStage; const aPrograms: TOnAgentProgram = nil);
 
 
 implementation
@@ -332,7 +342,7 @@ const
     'is not empty,greater than,less than';
 
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
-  aStage: TAgentStage);
+  aStage: TAgentStage; const aPrograms: TOnAgentProgram);
 var
   http: THttpRequestNode;
   mail: TGmailNode;
@@ -352,6 +362,7 @@ begin
   if aStage <> nil then
   begin
     agent := TAgentNode.Create(aStage);
+    agent.OnProgram := aPrograms;
     aRegistry.Register(agent);
   end;
   aRegistry.Register(TConditionNode.Create);
@@ -1625,6 +1636,9 @@ begin
   AddField('maxTurns', 'Max turns', nfNumber, '20');
   AddField('maxUsd', 'Max cost, USD', nfNumber, '0');
   AddField('write', 'May write files', nfBoolean, 'true');
+  AddField('program', 'Runs through', nfChoice, 'the provider',
+    'the provider,claude,codex,agy');
+  AddField('account', 'Program: folder of its account');
   AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
   AddField('mcpCredential', 'Tools: credential', nfCredential);
   AddField('mcpTools', 'Tools: the ones it may call', nfLookups);
@@ -1646,7 +1660,7 @@ var
   def: TAgentStageDef;
   res: TAgentStageResult;
   files: variant;
-  tree, prompt, txt, server, tools: RawUtf8;
+  tree, prompt, txt, server, tools, prog: RawUtf8;
   err: integer;
 begin
   if not (aRun.Host is TFlowContext) then
@@ -1654,7 +1668,16 @@ begin
   // the node identifier, not its title: renaming should not run it again
   def := AgentStageDef(aRun.NodeId, TrimU(aRun.Param('model')),
     aRun.Param('system'));
-  if def.Model = '' then
+  // a program has its own default model
+  prog := TrimU(aRun.Param('program'));
+  if prog = 'the provider' then
+    prog := '';
+  if (prog = '') and
+     (TrimU(aRun.Param('account')) <> '') then
+    EGraph.RaiseUtf8('Node [%] names the account of a program, and no ' +
+      'program', [aRun.NodeId]);
+  if (def.Model = '') and
+     (prog = '') then
     EGraph.RaiseUtf8('Node [%] has no model', [aRun.NodeId]);
   if not aRun.ParamBool('write') then
     def.Rights := [wrRead];
@@ -1692,6 +1715,27 @@ begin
         [aRun.NodeId]);
     def.Tools := fOnTools(aRun.Credentials, server,
       TrimU(aRun.Param('mcpCredential')), tools, '');
+  end;
+  if prog <> '' then
+  begin
+    if not Assigned(fOnProgram) then
+      EGraph.RaiseUtf8('Node [%]: nobody here runs a program', [aRun.NodeId]);
+    if TrimU(aRun.Param('mcpCredential')) <> '' then
+      EGraph.RaiseUtf8('Node [%]: a program can not be given the credential ' +
+        'of a server of tools', [aRun.NodeId]);
+    // the server was asked, and has these tools: the program calls it itself
+    def.Tools := nil;
+    if TrimU(def.SystemPrompt) <> '' then
+      prompt := FormatUtf8('%'#10#10'%', [def.SystemPrompt, prompt]);
+    res := fStage.ExecuteWith(TFlowContext(aRun.Host),
+      fOnProgram(prog, def.Model, TrimU(aRun.Param('account')),
+        def.Limits.MaxUsd, server, tools),
+      aRun.NodeId, prompt, tree, aRun.ParamBool('write'));
+    aRun.Output := _ObjFast([
+      'answer', res.Answer,
+      'tree', res.Tree,
+      'session', res.Session]);
+    exit;
   end;
   res := fStage.Execute(TFlowContext(aRun.Host), def, prompt, tree);
   aRun.Output := _ObjFast([

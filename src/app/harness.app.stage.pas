@@ -17,6 +17,7 @@ uses
   harness.dom.tree,
   harness.dom.store,
   harness.dom.agent,
+  harness.dom.bench,
   harness.app.tools,
   harness.app.session,
   harness.app.flow;
@@ -65,6 +66,12 @@ type
     // files are stored anyway
     function Execute(aContext: TFlowContext; const aDef: TAgentStageDef;
       const aPrompt, aTree: RawUtf8): TAgentStageResult;
+    /// run a session of aProposer over the aTree files, from a workflow step
+    // - what it wrote is only kept if aKeepFiles is true
+    // - the cost, the session and the output are set to aContext
+    function ExecuteWith(aContext: TFlowContext; const aProposer: IProposer;
+      const aLabel, aPrompt, aTree: RawUtf8;
+      aKeepFiles: boolean): TAgentStageResult;
   end;
 
 /// default agent definition: read and write files, 50 turns
@@ -180,6 +187,8 @@ var
 begin
   agent := nil;
   session := nil;
+  if fRunner = nil then
+    EAgentStage.RaiseU('No provider of models is set up');
   tree := TFileTree.Create;
   try
     if (aTree <> '') and
@@ -211,6 +220,45 @@ begin
   finally
     session.Free;
     agent.Free;
+    tree.Free;
+  end;
+end;
+
+function TAgentStage.ExecuteWith(aContext: TFlowContext;
+  const aProposer: IProposer; const aLabel, aPrompt, aTree: RawUtf8;
+  aKeepFiles: boolean): TAgentStageResult;
+var
+  tree: TFileTree;
+  reply: TProposerReply;
+begin
+  FillCharFast(reply, SizeOf(reply), 0);
+  reply.Priced := true;
+  tree := TFileTree.Create;
+  try
+    if (aTree <> '') and
+       not fTrees.LoadTree(aTree, tree) then
+      EAgentStage.RaiseUtf8('Unknown files %', [aTree]);
+    try
+      aProposer.Call(aLabel, aPrompt, tree, aContext.Cancel, reply);
+    finally
+      // a session which failed was paid too
+      aContext.Usd := aContext.Usd + reply.Usd;
+      aContext.Priced := aContext.Priced and
+                         reply.Priced;
+      if reply.Session <> 0 then
+        aContext.Session := reply.Session;
+    end;
+    result.Session := reply.Session;
+    result.Answer := reply.Text;
+    if aKeepFiles then
+      result.Tree := fTrees.SaveTree(tree)
+    else
+      result.Tree := aTree;
+    aContext.Output := _ObjFast([
+      'answer', result.Answer,
+      'tree', result.Tree,
+      'session', result.Session]);
+  finally
     tree.Free;
   end;
 end;

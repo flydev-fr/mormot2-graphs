@@ -31,6 +31,7 @@ uses
   mormot.core.variants,
   mormot.ai.llm.types,
   mormot.ai.llm,
+  harness.dom.agent,
   harness.dom.graph,
   harness.app.session,
   harness.app.stage,
@@ -39,6 +40,7 @@ uses
   harness.app.subgraph,
   harness.app.secrets,
   harness.infra.http,
+  harness.infra.cli,
   harness.infra.mail,
   harness.infra.store.orm,
   harness.serv.host,
@@ -123,6 +125,8 @@ type
     fRegistry: TNodeRegistry;
     fRunner: TAgentRunner;
     fStage: TAgentStage;
+    fPrograms: TCliPrograms;
+    fProgramPrices: TModelPrices;
     fSecrets, fOwn: ISecretStore;
     fImpl: TGraphService;
     fService: IGraphService;
@@ -260,8 +264,18 @@ begin
   begin
     fRunner := TAgentRunner.Create(NewLlmClient(aConfig.Provider));
     fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
+    fPrograms := TCliPrograms.Create(fRunner.Prices, fDatabase.Trees,
+      fDatabase.Sessions);
+  end
+  else
+  begin
+    // no provider: an agent can still run through a program
+    fStage := TAgentStage.Create(nil, fDatabase.Trees, fDatabase.Sessions);
+    fProgramPrices := TModelPrices.Create;
+    fPrograms := TCliPrograms.Create(fProgramPrices, fDatabase.Trees,
+      fDatabase.Sessions);
   end;
-  RegisterBaseNodes(fRegistry, port, fStage);
+  RegisterBaseNodes(fRegistry, port, fStage, fPrograms.Proposer);
   files := '';
   if aConfig.Files <> '' then
   begin
@@ -314,6 +328,8 @@ begin
   fImpl := nil;
   fService := nil;
   fRegistry.Free;
+  fPrograms.Free;
+  fProgramPrices.Free;
   fStage.Free;
   fRunner.Free;
   // the stored secrets are read from the database

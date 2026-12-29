@@ -64,6 +64,13 @@ type
     MaxUsd: double;
     /// maximum duration of one session
     TimeoutMs: cardinal;
+    /// a Model Context Protocol server which claude may call, or ''
+    // - only its McpTools, and with no credential: its address is written in
+    // a file of the session
+    // - claude then starts without --safe-mode, which would ignore the
+    // server: what the account folder holds (CLAUDE.md, plugins) is read
+    McpUrl: RawUtf8;
+    McpTools: TRawUtf8DynArray;
   end;
 
   /// decoded output of an agent program
@@ -97,6 +104,32 @@ type
     procedure Call(const aLabel, aMission: RawUtf8; aWorkspace: TFileTree;
       const aCancel: ICancelToken; var aReply: TProposerReply);
   end;
+
+  /// makes the IProposer of an agent program, for who has no access to this
+  // unit
+  // - thread-safe
+  TCliPrograms = class
+  protected
+    fPrices: TModelPrices;
+    fTrees: ITreeRepository;
+    fSessions: ISessionRepository;
+    fProcess: IProcessRunner;
+  public
+    /// aPrices is not owned - aProcess is to be used for testing only
+    constructor Create(aPrices: TModelPrices; const aTrees: ITreeRepository;
+      const aSessions: ISessionRepository;
+      const aProcess: IProcessRunner = nil);
+    /// aProgram is 'claude', 'codex' or 'agy', and aTools are separated by
+    // commas
+    // - never allowed to run commands
+    function Proposer(const aProgram, aModel, aAccount: RawUtf8;
+      aMaxUsd: double; const aMcpUrl, aMcpTools: RawUtf8): IProposer;
+  end;
+
+const
+  /// the file and the name of the server of TCliOptions.McpUrl
+  CLI_MCP_FILE = '.harness-mcp.json';
+  CLI_MCP_NAME = 'harness';
 
 /// default options: 30 minutes, no command
 function CliOptions(aKind: TCliKind): TCliOptions;
@@ -162,6 +195,9 @@ begin
 end;
 
 function CliCommand(const aOptions: TCliOptions): RawUtf8;
+var
+  allowed: RawUtf8;
+  t, i: PtrInt;
 begin
   CheckModel(aOptions.Model);
   if aOptions.Kind <> ckClaude then
@@ -172,17 +208,57 @@ begin
       ECliProposer.RaiseUtf8('AllowRun is not supported with %',
         [CLI_NAME[aOptions.Kind]]);
   end;
+  if aOptions.McpUrl <> '' then
+  begin
+    if aOptions.Kind <> ckClaude then
+      ECliProposer.RaiseUtf8('% can not be given the tools of a server',
+        [CLI_NAME[aOptions.Kind]]);
+    if aOptions.McpTools = nil then
+      ECliProposer.RaiseU('Say which tools of the server may be called');
+    // they are part of a shell command
+    for t := 0 to high(aOptions.McpTools) do
+    begin
+      if aOptions.McpTools[t] = '' then
+        ECliProposer.RaiseU('A tool has no name');
+      for i := 1 to length(aOptions.McpTools[t]) do
+        if not (aOptions.McpTools[t][i] in
+                  ['A'..'Z', 'a'..'z', '0'..'9', '_', '-', '.']) then
+          ECliProposer.RaiseUtf8('Invalid tool name [%]',
+            [aOptions.McpTools[t]]);
+    end;
+  end;
   case aOptions.Kind of
     ckClaude:
       begin
-        result := 'claude -p --output-format json --no-session-persistence ' +
-          '--safe-mode --strict-mcp-config --permission-prompts none ' +
-          '--permission-mode acceptEdits ';
+        result := 'claude -p --output-format json --no-session-persistence ';
+        if aOptions.McpUrl = '' then
+          Append(result, '--safe-mode ')
+        else
+          // --safe-mode would ignore the server
+          Append(result, '--disable-slash-commands ');
+        Append(result, '--strict-mcp-config --permission-prompts none ' +
+          '--permission-mode acceptEdits ');
+        allowed := '';
         if aOptions.AllowRun then
-          Append(result, '--tools Read,Edit,Write,Glob,Grep,Bash --allowedTools Bash')
+        begin
+          Append(result, '--tools Read,Edit,Write,Glob,Grep,Bash');
+          allowed := 'Bash';
+        end
         else
           // no command, and no access outside of the current folder
           Append(result, '--restricted --tools Read,Edit,Write,Glob,Grep');
+        if aOptions.McpUrl <> '' then
+        begin
+          Append(result, ' --mcp-config ', CLI_MCP_FILE);
+          for t := 0 to high(aOptions.McpTools) do
+          begin
+            if allowed <> '' then
+              Append(allowed, ',');
+            Append(allowed, ['mcp__', CLI_MCP_NAME, '__', aOptions.McpTools[t]]);
+          end;
+        end;
+        if allowed <> '' then
+          Append(result, ' --allowedTools ', allowed);
         if aOptions.MaxUsd > 0 then
           Append(result, ' --max-budget-usd ', DoubleToStr(aOptions.MaxUsd));
       end;
@@ -329,6 +405,46 @@ begin
 end;
 
 
+{ TCliPrograms }
+
+constructor TCliPrograms.Create(aPrices: TModelPrices;
+  const aTrees: ITreeRepository; const aSessions: ISessionRepository;
+  const aProcess: IProcessRunner);
+begin
+  inherited Create;
+  fPrices := aPrices;
+  fTrees := aTrees;
+  fSessions := aSessions;
+  fProcess := aProcess;
+end;
+
+function TCliPrograms.Proposer(const aProgram, aModel, aAccount: RawUtf8;
+  aMaxUsd: double; const aMcpUrl, aMcpTools: RawUtf8): IProposer;
+var
+  o: TCliOptions;
+  n, i: PtrInt;
+begin
+  o := CliOptions(CliKind(aProgram));
+  o.Model := aModel;
+  o.ConfigDir := Utf8ToString(aAccount);
+  o.MaxUsd := aMaxUsd;
+  o.McpUrl := aMcpUrl;
+  CsvToRawUtf8DynArray(pointer(aMcpTools), o.McpTools, ',', {trim=}true);
+  n := 0;
+  for i := 0 to high(o.McpTools) do
+    if o.McpTools[i] <> '' then
+    begin
+      o.McpTools[n] := o.McpTools[i];
+      inc(n);
+    end;
+  SetLength(o.McpTools, n);
+  // refused now, and not when the session starts
+  CliCommand(o);
+  CliVariable(o);
+  result := TCliProposer.Create(o, fPrices, fTrees, fSessions, fProcess);
+end;
+
+
 { TCliProposer }
 
 constructor TCliProposer.Create(const aOptions: TCliOptions;
@@ -380,8 +496,17 @@ begin
     session.TreeBefore := fTrees.SaveTree(aWorkspace);
     session.StartedAt := UnixMSTimeUtc;
     start := GetTickCount64;
-    r := fProcess.Run(CliCommand(fOptions), aWorkspace, fOptions.TimeoutMs,
-      aCancel, CliInput(fOptions.Kind, session.Prompt));
+    if fOptions.McpUrl <> '' then
+      // not kept: TreeBefore is saved, and it is deleted before TreeAfter
+      aWorkspace.Write(CLI_MCP_FILE, JsonEncode(['mcpServers', '{',
+        CLI_MCP_NAME, '{', 'type', 'http', 'url', fOptions.McpUrl, '}', '}']));
+    try
+      r := fProcess.Run(CliCommand(fOptions), aWorkspace, fOptions.TimeoutMs,
+        aCancel, CliInput(fOptions.Kind, session.Prompt));
+    finally
+      if fOptions.McpUrl <> '' then
+        aWorkspace.Delete(CLI_MCP_FILE);
+    end;
     session.ElapsedMs := GetTickCount64 - start;
     ParseCliOutput(fOptions.Kind, r.Output, reply);
     if r.Truncated then
