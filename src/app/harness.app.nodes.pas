@@ -1625,9 +1625,9 @@ begin
   AddField('maxTurns', 'Max turns', nfNumber, '20');
   AddField('maxUsd', 'Max cost, USD', nfNumber, '0');
   AddField('write', 'May write files', nfBoolean, 'true');
-  AddField('mcpUrl', 'MCP server: its address', nfUrl);
-  AddField('mcpCredential', 'MCP server: credential', nfCredential);
-  AddField('mcpTools', 'MCP server: the tools it may call', nfLookups);
+  AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
+  AddField('mcpCredential', 'Tools: credential', nfCredential);
+  AddField('mcpTools', 'Tools: the ones it may call', nfLookups);
 end;
 
 function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
