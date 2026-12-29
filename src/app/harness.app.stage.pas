@@ -12,6 +12,8 @@ uses
   mormot.core.text,
   mormot.core.variants,
   mormot.orm.core,
+  mormot.ai.llm.types,
+  mormot.ai.agent,
   harness.dom.tree,
   harness.dom.store,
   harness.dom.agent,
@@ -30,6 +32,8 @@ type
     SystemPrompt: RawUtf8;
     Rights: TWorkspaceRights;
     Limits: TAgentLimits;
+    /// more tools than the ones of the files, or nil
+    Tools: ILlmToolbox;
   end;
 
   /// result of TAgentStage.Execute
@@ -106,6 +110,53 @@ begin
 end;
 
 
+type
+  /// the tools of the files, then the ones which were added
+  TJoinedToolbox = class(TInterfacedObject, ILlmToolbox)
+  protected
+    fFirst, fMore: ILlmToolbox;
+  public
+    constructor Create(const aFirst, aMore: ILlmToolbox);
+    function List: TLlmToolDynArray;
+    function Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+  end;
+
+constructor TJoinedToolbox.Create(const aFirst, aMore: ILlmToolbox);
+begin
+  inherited Create;
+  fFirst := aFirst;
+  fMore := aMore;
+end;
+
+function TJoinedToolbox.List: TLlmToolDynArray;
+var
+  more: TLlmToolDynArray;
+  n, i: PtrInt;
+begin
+  result := copy(fFirst.List);
+  more := fMore.List;
+  n := length(result);
+  SetLength(result, n + length(more));
+  for i := 0 to high(more) do
+    result[n + i] := more[i];
+end;
+
+function TJoinedToolbox.Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+var
+  more: TLlmToolDynArray;
+  i: PtrInt;
+begin
+  more := fMore.List;
+  for i := 0 to high(more) do
+    if more[i].Name = aName then
+    begin
+      result := fMore.Execute(aName, aArgumentsJson);
+      exit;
+    end;
+  result := fFirst.Execute(aName, aArgumentsJson);
+end;
+
+
 { TAgentStage }
 
 constructor TAgentStage.Create(aRunner: TAgentRunner;
@@ -125,6 +176,7 @@ var
   tree: TFileTree;
   agent: TAgent;
   session: TOrmAgentSession;
+  tools: ILlmToolbox;
 begin
   agent := nil;
   session := nil;
@@ -133,8 +185,11 @@ begin
     if (aTree <> '') and
        not fTrees.LoadTree(aTree, tree) then
       EAgentStage.RaiseUtf8('Unknown files %', [aTree]);
-    agent := TAgent.Create(aDef.Name, aDef.Model, aDef.SystemPrompt,
-      TWorkspaceToolbox.Create(tree, aDef.Rights, fProcess, aContext.Cancel));
+    tools := TWorkspaceToolbox.Create(tree, aDef.Rights, fProcess,
+      aContext.Cancel);
+    if aDef.Tools <> nil then
+      tools := TJoinedToolbox.Create(tools, aDef.Tools);
+    agent := TAgent.Create(aDef.Name, aDef.Model, aDef.SystemPrompt, tools);
     agent.Limits := aDef.Limits;
     session := fRunner.Run(agent, aPrompt, aContext.Cancel);
     aContext.Usd := aContext.Usd + session.Usd;

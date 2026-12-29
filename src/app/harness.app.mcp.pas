@@ -33,6 +33,8 @@ uses
   mormot.core.data,
   mormot.core.json,
   mormot.core.variants,
+  mormot.ai.llm.types,
+  mormot.ai.agent,
   harness.dom.graph,
   harness.app.nodes;
 
@@ -46,6 +48,12 @@ const
   MCP_CLIENT_VERSION = '1.0';
   /// tools/list is followed for so many pages
   MCP_PAGES_MAX = 10;
+  /// how much of what a tool says of itself, and of what it answers, an
+  // agent is given
+  MCP_DESCRIPTION_MAX = 1024;
+  MCP_ANSWER_MAX = 48 shl 10;
+  /// what begins the name of a tool of a server, for an agent
+  MCP_TOOL_PREFIX = 'mcp_';
 
 type
   /// the server answered 401 or 403
@@ -84,6 +92,25 @@ type
       read fModern;
   end;
 
+  /// some tools of a server, for an agent
+  // - only the tools which were named are told to the model, and can be called
+  // - what a tool answers is a text for the model: a failure is one too
+  TMcpToolbox = class(TInterfacedObject, ILlmToolbox)
+  protected
+    fClient: TMcpClient;
+    fTools: TLlmToolDynArray;
+    fNames: TRawUtf8DynArray;
+  public
+    /// aClient is owned, and asked for its tools at once
+    // - raise EGraph if the server has not one of aAllowed
+    constructor Create(aClient: TMcpClient;
+      const aAllowed: TRawUtf8DynArray); reintroduce;
+    destructor Destroy; override;
+    // ILlmToolbox methods
+    function List: TLlmToolDynArray;
+    function Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+  end;
+
   /// mcp.call
   // - "call" gives {"text":"...","content":[...],"structured":...}, where text
   // is the text blocks of the answer, and fails if the tool says it failed
@@ -104,7 +131,13 @@ type
     /// the tools of the server, for the "tool" field
     function Choices(const aField: RawUtf8; const aParams: variant;
       const aCredentials: ICredentialStore): variant;
+    /// the tools of a server which an agent may call: see TOnAgentTools
+    function Toolbox(const aStore: ICredentialStore;
+      const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox;
   end;
+
+/// the text blocks of what a tool answered
+function McpText(const aAnswer: variant): RawUtf8;
 
 
 implementation
@@ -401,6 +434,120 @@ begin
 end;
 
 
+function McpText(const aAnswer: variant): RawUtf8;
+var
+  content: PDocVariantData;
+  i: PtrInt;
+begin
+  result := '';
+  content := _Safe(aAnswer)^.A['content'];
+  for i := 0 to content^.Count - 1 do
+    if _Safe(content^.Values[i])^.U['type'] = 'text' then
+    begin
+      if result <> '' then
+        Append(result, #10);
+      Append(result, _Safe(content^.Values[i])^.U['text']);
+    end;
+end;
+
+
+{ TMcpToolbox }
+
+constructor TMcpToolbox.Create(aClient: TMcpClient;
+  const aAllowed: TRawUtf8DynArray);
+var
+  list: variant;
+  tools, item: PDocVariantData;
+  name: RawUtf8;
+  a, i, j, n: PtrInt;
+begin
+  inherited Create;
+  fClient := aClient;
+  fClient.Open;
+  list := fClient.Tools;
+  tools := _Safe(list);
+  for a := 0 to high(aAllowed) do
+  begin
+    item := nil;
+    for i := 0 to tools^.Count - 1 do
+      if _Safe(tools^.Values[i])^.U['name'] = aAllowed[a] then
+        item := _Safe(tools^.Values[i]);
+    if item = nil then
+      EGraph.RaiseUtf8('The server has no tool [%]', [aAllowed[a]]);
+    // what a model accepts as the name of a tool
+    name := MCP_TOOL_PREFIX + aAllowed[a];
+    for j := 1 to length(name) do
+      if not (name[j] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '-']) then
+        name[j] := '_';
+    if length(name) > 64 then
+      SetLength(name, 64);
+    n := length(fTools);
+    for j := 0 to n - 1 do
+      if fTools[j].Name = name then
+        EGraph.RaiseUtf8('The tools [%] and [%] would have the same name',
+          [fNames[j], aAllowed[a]]);
+    SetLength(fTools, n + 1);
+    SetLength(fNames, n + 1);
+    fNames[n] := aAllowed[a];
+    fTools[n].Name := name;
+    fTools[n].Description := item^.U['description'];
+    Utf8TruncateToLength(fTools[n].Description, MCP_DESCRIPTION_MAX);
+    fTools[n].ParametersJson := '{"type":"object","properties":{}}';
+    j := item^.GetValueIndex('inputSchema');
+    if (j >= 0) and
+       _Safe(item^.Values[j])^.IsObject then
+      fTools[n].ParametersJson := VariantSaveJson(item^.Values[j]);
+  end;
+end;
+
+destructor TMcpToolbox.Destroy;
+begin
+  if fClient <> nil then
+    try
+      fClient.Close;
+    except
+      // the session of a server which is away ends by itself
+    end;
+  fClient.Free;
+  inherited Destroy;
+end;
+
+function TMcpToolbox.List: TLlmToolDynArray;
+begin
+  result := fTools;
+end;
+
+function TMcpToolbox.Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+var
+  arguments, answer: variant;
+  i: PtrInt;
+begin
+  i := 0;
+  while (i < length(fTools)) and
+        (fTools[i].Name <> aName) do
+    inc(i);
+  if i = length(fTools) then
+    EGraph.RaiseUtf8('unknown tool "%"', [aName]);
+  arguments := _Json(aArgumentsJson, JSON_FAST_FLOAT);
+  if not _Safe(arguments)^.IsObject then
+    arguments := _ObjFast([]);
+  answer := fClient.Call(fNames[i], arguments);
+  if _Safe(answer)^.U['resultType'] = 'input_required' then
+    EGraph.RaiseU('this tool asks for more, which can not be given here');
+  result := McpText(answer);
+  if (result = '') and
+     (_Safe(answer)^.GetValueIndex('structuredContent') >= 0) then
+    result := VariantSaveJson(Member(_Safe(answer), 'structuredContent'));
+  if length(result) > MCP_ANSWER_MAX then
+  begin
+    Utf8TruncateToLength(result, MCP_ANSWER_MAX);
+    Append(result, #10'[cut]');
+  end;
+  if _Safe(answer)^.B['isError'] then
+    result := 'Error: ' + result;
+end;
+
+
 { TMcpNode }
 
 constructor TMcpNode.Create(const aHttp: IHttpPort; aTokens: THttpRequestNode);
@@ -528,6 +675,34 @@ begin
   end;
 end;
 
+function TMcpNode.Toolbox(const aStore: ICredentialStore;
+  const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox;
+var
+  kind: RawUtf8;
+  line, access: SpiUtf8;
+  fields: variant;
+  names: TRawUtf8DynArray;
+  n, i: PtrInt;
+begin
+  if not IdemPChar(pointer(aUrl), 'HTTP://') and
+     not IdemPChar(pointer(aUrl), 'HTTPS://') then
+    EGraph.RaiseUtf8('[%] is not an http or https URL', [aUrl]);
+  CsvToRawUtf8DynArray(pointer(aTools), names, ',', {trim=}true);
+  n := 0;
+  for i := 0 to high(names) do
+    if names[i] <> '' then
+    begin
+      names[n] := names[i];
+      inc(n);
+    end;
+  SetLength(names, n);
+  if n = 0 then
+    EGraph.RaiseU('Say which tools of the server the agent may call');
+  line := AuthLine(aStore, aCredential, aUrl, kind, fields, access);
+  result := TMcpToolbox.Create(
+    TMcpClient.Create(fHttp, aUrl, line, aProtocol), names);
+end;
+
 procedure TMcpNode.Execute(aRun: TNodeRun);
 var
   url, name, kind, tool, protocol, text: RawUtf8;
@@ -597,14 +772,7 @@ begin
             EGraph.RaiseUtf8('The tool [%] asks for more, which a graph can ' +
               'not give', [tool]);
           content := _Safe(answer)^.A['content'];
-          text := '';
-          for i := 0 to content^.Count - 1 do
-            if _Safe(content^.Values[i])^.U['type'] = 'text' then
-            begin
-              if text <> '' then
-                text := text + #10;
-              text := text + _Safe(content^.Values[i])^.U['text'];
-            end;
+          text := McpText(answer);
           if _Safe(answer)^.B['isError'] then
           begin
             Utf8TruncateToLength(text, 300);

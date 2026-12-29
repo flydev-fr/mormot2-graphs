@@ -32,6 +32,7 @@ uses
   mormot.core.json,
   mormot.core.variants,
   mormot.orm.core,
+  mormot.ai.agent,
   harness.dom.agent,
   harness.dom.graph,
   harness.app.tools,
@@ -140,13 +141,33 @@ type
   // - its output is {"answer":"...","tree":"...","session":123}
   // - its "files" input is the hash of some stored files, or the output of
   // another agent
-  TAgentNode = class(TNodeKind)
+  /// who opens the tools of a server for an agent
+  // - aTools are the only ones the agent may call, separated by commas
+  TOnAgentTools = function(const aStore: ICredentialStore;
+    const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox of object;
+  /// who says which tools a server has: as IFieldChoices.Choices
+  TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
+    const aCredentials: ICredentialStore): variant of object;
+
+  TAgentNode = class(TNodeKind, IFieldChoices)
   protected
     fStage: TAgentStage;
+    fOnTools: TOnAgentTools;
+    fOnChoices: TOnAgentChoices;
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
+    // IFieldChoices methods
+    /// the tools of the server, for the "mcpTools" field
+    function Choices(const aField: RawUtf8; const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
+    /// set by who knows the Model Context Protocol - without it, an agent
+    // which names a server fails
+    property OnTools: TOnAgentTools
+      read fOnTools write fOnTools;
+    property OnChoices: TOnAgentChoices
+      read fOnChoices write fOnChoices;
   end;
 
   /// condition
@@ -315,8 +336,11 @@ procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
 var
   http: THttpRequestNode;
   mail: TGmailNode;
+  agent: TAgentNode;
+  mcp: TMcpNode;
 begin
   mail := nil;
+  agent := nil;
   aRegistry.Register(TManualTriggerNode.Create);
   if aHttp <> nil then
   begin
@@ -326,7 +350,10 @@ begin
     aRegistry.Register(mail);
   end;
   if aStage <> nil then
-    aRegistry.Register(TAgentNode.Create(aStage));
+  begin
+    agent := TAgentNode.Create(aStage);
+    aRegistry.Register(agent);
+  end;
   aRegistry.Register(TConditionNode.Create);
   aRegistry.Register(TComposeNode.Create);
   aRegistry.Register(TSwitchNode.Create);
@@ -340,7 +367,14 @@ begin
   if mail <> nil then
   begin
     aRegistry.Register(TGmailTriggerNode.Create(mail));
-    aRegistry.Register(TMcpNode.Create(aHttp, http));
+    mcp := TMcpNode.Create(aHttp, http);
+    aRegistry.Register(mcp);
+    if agent <> nil then
+    begin
+      // both live as long as the registry
+      agent.OnTools := mcp.Toolbox;
+      agent.OnChoices := mcp.Choices;
+    end;
   end;
 end;
 
@@ -1591,6 +1625,20 @@ begin
   AddField('maxTurns', 'Max turns', nfNumber, '20');
   AddField('maxUsd', 'Max cost, USD', nfNumber, '0');
   AddField('write', 'May write files', nfBoolean, 'true');
+  AddField('mcpUrl', 'MCP server: its address', nfUrl);
+  AddField('mcpCredential', 'MCP server: credential', nfCredential);
+  AddField('mcpTools', 'MCP server: the tools it may call', nfLookups);
+end;
+
+function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+begin
+  if (aField <> 'mcpTools') or
+     not Assigned(fOnChoices) then
+    EGraph.RaiseUtf8('The agent node has nothing to offer for [%]', [aField]);
+  result := fOnChoices('tool', _ObjFast([
+    'url', _Safe(aParams)^.U['mcpUrl'],
+    'credential', _Safe(aParams)^.U['mcpCredential']]), aCredentials);
 end;
 
 procedure TAgentNode.Execute(aRun: TNodeRun);
@@ -1598,7 +1646,7 @@ var
   def: TAgentStageDef;
   res: TAgentStageResult;
   files: variant;
-  tree, prompt, txt: RawUtf8;
+  tree, prompt, txt, server, tools: RawUtf8;
   err: integer;
 begin
   if not (aRun.Host is TFlowContext) then
@@ -1628,6 +1676,23 @@ begin
   if aRun.PreviousError <> '' then
     prompt := FormatUtf8('%'#10#10'Your previous attempt failed: %',
       [prompt, aRun.PreviousError]);
+  // the tools of a server: only the ones which are named
+  server := TrimU(aRun.Param('mcpUrl'));
+  tools := TrimU(aRun.Param('mcpTools'));
+  if (server = '') and
+     (tools <> '') then
+    EGraph.RaiseUtf8('Node [%] names tools, and no server', [aRun.NodeId]);
+  if server <> '' then
+  begin
+    if tools = '' then
+      EGraph.RaiseUtf8('Node [%] names a server: say which of its tools ' +
+        'the agent may call', [aRun.NodeId]);
+    if not Assigned(fOnTools) then
+      EGraph.RaiseUtf8('Node [%]: nobody here calls a server of tools',
+        [aRun.NodeId]);
+    def.Tools := fOnTools(aRun.Credentials, server,
+      TrimU(aRun.Param('mcpCredential')), tools, '');
+  end;
   res := fStage.Execute(TFlowContext(aRun.Host), def, prompt, tree);
   aRun.Output := _ObjFast([
     'answer', res.Answer,

@@ -53,6 +53,7 @@ type
   // - nfCredential is the name of a credential, asked in the same way
   // - nfLookup is a text whose usual values can be asked to its kind of node,
   // when it is a IFieldChoices
+  // - nfLookups is several such values, separated by commas
   TNodeFieldKind = (
     nfText,
     nfMultiline,
@@ -65,7 +66,8 @@ type
     nfRaw,
     nfSecret,
     nfCredential,
-    nfLookup);
+    nfLookup,
+    nfLookups);
 
   /// one input or output of a kind of node
   TNodePort = record
@@ -566,7 +568,8 @@ implementation
 const
   FIELD_TXT: array[TNodeFieldKind] of RawUtf8 = (
     'text', 'multiline', 'number', 'boolean', 'choice', 'json', 'url',
-    'headers', 'raw', 'secret', 'credential', 'lookup');
+    'headers', 'raw', 'secret', 'credential', 'lookup',
+    'lookups');
   RUN_TXT: array[TGraphRunState] of RawUtf8 = (
     'running', 'completed', 'failed', 'stopped');
 

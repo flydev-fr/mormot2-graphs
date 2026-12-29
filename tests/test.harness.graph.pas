@@ -142,6 +142,7 @@ type
     procedure Gmail;
     procedure Polling;
     procedure Mcp;
+    procedure AgentTools;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4008,6 +4009,178 @@ begin
     port := nil;
     FreeAndNil(fRegistry);
     FreeAndNil(fDb);
+  end;
+end;
+
+type
+  /// a tool which an agent was not allowed
+  TEraseTool = class(TInterfacedObject, IMcpTool)
+  public
+    function GetName: RawUtf8;
+    function GetDescription: RawUtf8;
+    function GetInputSchema: variant;
+    function Execute(const Args: variant; const AuthCtx: TMcpAuthContext): variant;
+  end;
+
+var
+  EraseCalls: integer;
+
+function TEraseTool.GetName: RawUtf8;
+begin
+  result := 'erase';
+end;
+
+function TEraseTool.GetDescription: RawUtf8;
+begin
+  result := 'Erases everything';
+end;
+
+function TEraseTool.GetInputSchema: variant;
+begin
+  result := _JsonFast('{"type":"object","properties":{}}');
+end;
+
+function TEraseTool.Execute(const Args: variant;
+  const AuthCtx: TMcpAuthContext): variant;
+begin
+  inc(EraseCalls);
+  result := _ObjFast([
+    'content', _ArrFast([_ObjFast(['type', 'text', 'text', 'erased'])])]);
+end;
+
+procedure TTestGraph.AgentTools;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  registry: TNodeRegistry;
+  graphs: TGraphRunner;
+  real: THttpPort;
+  port: IHttpPort;
+  server: TMcpServer;
+  transport: TMcpStreamableHttpTransport;
+  choices: IFieldChoices;
+  g: TGraphDef;
+  f: TFlow;
+  r: TGraphNodeResultDynArray;
+  tools: TLlmToolDynArray;
+  input: variant;
+  url, names, said: RawUtf8;
+  tcp, i: PtrInt;
+
+  procedure Fails(const aParams, aWhy: RawUtf8);
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    r := graphs.Execute(g, f, input);
+    Check(r[1].State = gnFailed, aWhy);
+    Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+  end;
+
+begin
+  EraseCalls := 0;
+  server := TMcpServer.Create('AgentTestServer', '1.0');
+  transport := nil;
+  fDb := THarnessDatabase.Create('');
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  registry := TNodeRegistry.Create;
+  real := THttpPort.Create(5000);
+  real.Reach := hrLocal;
+  port := real;
+  RegisterBaseNodes(registry, port, stage);
+  graphs := TGraphRunner.Create(registry);
+  g := TGraphDef.Create;
+  f := TFlow.Create(fDb.Flows, 'agenttools');
+  try
+    server.RegisterTool(TSumTool.Create);
+    server.RegisterTool(TEraseTool.Create);
+    server.Start;
+    tcp := 21900 + integer(GetTickCount64 mod 500);
+    for i := 0 to 19 do
+    begin
+      transport := TMcpStreamableHttpTransport.Create(server);
+      try
+        transport.Port := tcp + i;
+        transport.BindAddress := '127.0.0.1';
+        transport.Start;
+        tcp := tcp + i;
+        break;
+      except
+        FreeAndNil(transport);
+      end;
+    end;
+    Check(transport <> nil, 'a port for the server');
+    if transport = nil then
+      exit;
+    FormatUtf8('http://127.0.0.1:%/mcp', [tcp], url);
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('a', 'agent', FormatUtf8('{"model":"m","prompt":"Add.",' +
+      '"mcpUrl":"%","mcpTools":" sum ,"}', [url]));
+    g.AddLink('t', 'out', 'a', 'in');
+    script.Call('mcp_sum', '{"a":2,"b":3}');
+    script.Call('mcp_erase', '{}');
+    script.Call('mcp_sum', '{"a":-1,"b":1}');
+    script.Call('read_file', '{"path":"none.txt"}');
+    script.Say('It is 5');
+    r := graphs.Execute(g, f, input);
+    Check(GraphSucceeded(r), r[1].Error);
+    CheckEqual(script.Count, 5);
+    CheckEqual(_Safe(r[1].Output)^.U['answer'], 'It is 5');
+    // the model is told the tool which was named, and not the other one
+    tools := script.Request(0).Tools;
+    names := '';
+    for i := 0 to high(tools) do
+    begin
+      names := names + ' ' + tools[i].Name;
+      if tools[i].Name = 'mcp_sum' then
+      begin
+        CheckEqual(tools[i].Description, 'Adds two numbers');
+        Check(PosEx('"required":["a","b"]', tools[i].ParametersJson) > 0,
+          tools[i].ParametersJson);
+      end;
+    end;
+    Check(PosEx(' mcp_sum', names) > 0, names);
+    Check(PosEx(' read_file', names) > 0, names);
+    Check(PosEx('erase', names) = 0, names);
+    // what the server answered goes back to the model
+    CheckEqual(script.LastContent(1), '2 + 3 = 5');
+    said := script.LastContent(2);
+    Check(PosEx('Error:', said) = 1, said);
+    Check(PosEx('unknown tool', said) > 0, said);
+    CheckEqual(EraseCalls, 0, 'a tool which was not named is not called');
+    CheckEqual(script.LastContent(3), 'Error: no negative number');
+    Check(PosEx('Error:', script.LastContent(4)) = 1, 'the tools of the files');
+    // what the editor offers for the field
+    Check(Supports(registry.Find('agent'), IFieldChoices, choices));
+    said := VariantSaveJson(choices.Choices('mcpTools',
+      _ObjFast(['mcpUrl', url]), nil));
+    Check(PosEx('"value":"sum"', said) > 0, said);
+    Check(PosEx('"value":"erase"', said) > 0, said);
+    choices := nil;
+    // what is refused before the model is asked anything
+    Fails(FormatUtf8('{"model":"m","prompt":"x","mcpUrl":"%",' +
+      '"mcpTools":"sum,nothing"}', [url]), 'The server has no tool [nothing]');
+    Fails(FormatUtf8('{"model":"m","prompt":"x","mcpUrl":"%"}', [url]),
+      'say which of its tools');
+    Fails('{"model":"m","prompt":"x","mcpTools":"sum"}', 'and no server');
+    Fails('{"model":"m","prompt":"x","mcpUrl":"ftp://127.0.0.1/mcp",' +
+      '"mcpTools":"sum"}', 'is not an http or https URL');
+    CheckEqual(script.Count, 5, 'the model was not asked');
+    CheckEqual(EraseCalls, 0);
+  finally
+    f.Free;
+    g.Free;
+    graphs.Free;
+    registry.Free;
+    stage.Free;
+    runner.Free;
+    port := nil;
+    FreeAndNil(fDb);
+    transport.Free;
+    server.Free;
   end;
 end;
 

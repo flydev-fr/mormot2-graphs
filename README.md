@@ -130,6 +130,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `gmail` | sends, searches or reads the mails of a Google account, with an `oauth2` credential kept for `gmail.googleapis.com`; scopes `gmail.send` to send, `gmail.readonly` to search and read |
 | `trigger.gmail` | starts its graph once for each new mail of a search, asked every so many minutes; the mails which are there the first time, and those which come while the process is not running, start nothing |
 | `mcp.call` | calls a tool of a Model Context Protocol server over HTTP, or lists its tools, with or without a credential; it speaks the revision of 2026-07-28 (no handshake) and the one of 2025-06-18 (handshake, session), and finds out which. An editor asks `FieldChoices` for the names of the tools of a server |
+| `agent` with `mcpUrl` | the agent node may also call tools of such a server: only the ones named in `mcpTools`, told to the model as `mcp_` followed by their name. What a tool says of itself is cut at 1,024 characters and what it answers at 48 KiB; a tool which fails answers `Error:` to the model. What a server says is read by the model: name only the tools of a server you trust, above all for an agent which may write files or run commands |
 | `agent` | a model working on a prompt, with stored files |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
@@ -271,7 +272,7 @@ credential and its consent were executed against the scripted server of the test
 provider on the same machine, never a real one, and two nodes renewing
 the same token at once were not tested.
 
-Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending, and `trigger.gmail` starting a graph which sent back the text of each new mail. `mcp.call` was executed against the MCP server of mormot2-ai for the revision of 2026-07-28, and against the scripted server of the tests for the other one. Not checked: `mcp.call` with a server of someone else, `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
+Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending, and `trigger.gmail` starting a graph which sent back the text of each new mail. `mcp.call` was executed against the MCP server of mormot2-ai for the revision of 2026-07-28, and against the scripted server of the tests for the other one. An agent node calling the tools of that same MCP server was executed with a scripted model: no real model was asked. Not checked: `mcp.call` with a server of someone else, `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
