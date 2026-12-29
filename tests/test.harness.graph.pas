@@ -6370,6 +6370,15 @@ begin
         ;
     end;
     Check(Logs('paul', PW2, 18929), 'nothing changed');
+    // the first user too may have what is kept of its password
+    config.PasswordEnv := '';
+    config.PasswordHash := GraphPasswordHash('me', PW2);
+    config.Users := _Arr([]);
+    CheckEqual(d.SetUsers(config), 1);
+    Check(Logs('me', PW2, 18929), 'the first user by its hash');
+    Check(not Logs('me', PW, 18929));
+    config.PasswordHash := '';
+    config.PasswordEnv := 'EDITOR_PW';
     config.Users := _Arr([]);
     CheckEqual(d.SetUsers(config), 1);
     Check(not Lists(nora));

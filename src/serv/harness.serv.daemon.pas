@@ -54,7 +54,8 @@ type
   /// the settings of a TGraphDaemon, as a JSON file
   TGraphDaemonConfig = class(TSynPersistent)
   protected
-    fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv: RawUtf8;
+    fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
+    fPasswordHash: RawUtf8;
     fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
     fMaxUsd: double;
@@ -90,6 +91,9 @@ type
     /// name of the environment variable which has its password
     property PasswordEnv: RawUtf8
       read fPasswordEnv write fPasswordEnv;
+    /// what GraphPasswordHash() gave for this user, in place of PasswordEnv
+    property PasswordHash: RawUtf8
+      read fPasswordHash write fPasswordHash;
     /// more users of the editors, each with its role
     // - an array of {"Name":..,"PasswordEnv":..,"Role":..}, where Role
     // is viewer, operator, editor or admin: see TGraphRole
@@ -249,11 +253,13 @@ begin
   SetLength(result, 1);
   result[0].Name := aConfig.User;
   result[0].Role := grAdmin;
+  result[0].Hash := TrimU(aConfig.PasswordHash);
   if (aConfig.User = '') or
-     (aConfig.PasswordEnv = '') or
-     not fOwn.Get(aConfig.PasswordEnv, result[0].Password) then
-    EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
-      'which names an environment variable', [self]);
+     ((result[0].Hash = '') and
+      ((aConfig.PasswordEnv = '') or
+       not fOwn.Get(aConfig.PasswordEnv, result[0].Password))) then
+    EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordHash ' +
+      'or a PasswordEnv which names an environment variable', [self]);
   more := _Safe(aConfig.Users);
   for i := 0 to more^.Count - 1 do
   begin
@@ -317,12 +323,6 @@ begin
   end;
   // what may fail is checked before anything is started
   password := '';
-  if aConfig.Port <> 0 then
-    if (aConfig.User = '') or
-       (aConfig.PasswordEnv = '') or
-       not fOwn.Get(aConfig.PasswordEnv, password) then
-      EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
-        'which names an environment variable', [self]);
   users := UsersOf(aConfig);
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
