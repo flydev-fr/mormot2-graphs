@@ -264,7 +264,8 @@ there, whose value is not found in the database files; `graphd` under Linux kill
 waited for an approval, then started again: the run went on, asked again, and completed once
 answered from the editor; an `http.request` with a bearer credential calling a public HTTPS
 test service from the editor on Windows, answered 200, and refused for another server. An `oauth2`
-credential was only executed against the scripted server of the tests, and two nodes renewing
+credential and its consent were executed against the scripted server of the tests and a fake
+provider on the same machine, never a real one, and two nodes renewing
 the same token at once were not tested.
 
 Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
