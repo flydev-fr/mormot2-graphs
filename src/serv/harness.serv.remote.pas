@@ -110,6 +110,8 @@ type
     procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
       const aHosts: RawUtf8);
     function RemoveCredential(const aName: RawUtf8): boolean;
+    function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+    function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
   end;
 
@@ -464,6 +466,26 @@ function TGraphProxy.RemoveCredential(const aName: RawUtf8): boolean;
 begin
   try
     result := fRemote.RemoveCredential(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+begin
+  try
+    result := fRemote.ConsentUrl(aName, aRedirect);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
+begin
+  try
+    result := fRemote.ConsentCode(aState, aCode);
   except
     on E: Exception do
       Fail(E);

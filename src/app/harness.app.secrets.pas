@@ -26,6 +26,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.buffers,
   mormot.core.variants,
   mormot.core.json,
   mormot.crypt.core,
@@ -51,10 +52,11 @@ const
     'token',
     'user,password',
     'header,value',
-    'tokenUrl,authUrl,clientId,clientSecret,refreshToken,scope');
+    'tokenUrl,authUrl,authParams,clientId,clientSecret,refreshToken,scope');
   /// what is shown of a credential: the other members are never given back
-  CREDENTIAL_PUBLIC: array[0..6] of RawUtf8 = (
-    'kind', 'user', 'header', 'tokenUrl', 'authUrl', 'clientId', 'scope');
+  CREDENTIAL_PUBLIC: array[0..7] of RawUtf8 = (
+    'kind', 'user', 'header', 'tokenUrl', 'authUrl', 'authParams', 'clientId',
+    'scope');
 
 type
   /// ISecretStore over the database, then over another store
@@ -109,6 +111,40 @@ type
     function Credentials: variant;
     /// false without a master key
     function Writable: boolean;
+  end;
+
+  /// lets a user consent to an oauth2 credential, which gives its refresh token
+  // - the user opens the address of Start in a browser; the server of the
+  // consent then sends the browser to the given address with a code, which
+  // Finish exchanges
+  // - thread-safe
+  TConsents = class
+  protected
+    fVault: TStoredSecrets;
+    fHttp: IHttpPort;
+    fLock: TLightLock;
+    fLifeMs: Int64;
+    fPending: array of record
+      State, Name, Verifier, Redirect: RawUtf8;
+      Expires: Int64;
+    end;
+  public
+    /// aVault is not owned
+    constructor Create(aVault: TStoredSecrets; const aHttp: IHttpPort);
+      reintroduce;
+    /// the address the user opens to consent to the credential aName
+    // - aRedirect is where the answer comes back: on this machine, as
+    // http://127.0.0.1:port/path, or an https address
+    // - raise EGraph if the credential is not an oauth2 one with an "authUrl"
+    function Start(const aName, aRedirect: RawUtf8): RawUtf8;
+    /// exchange what came back for a refresh token, and store it
+    // - returns the name of the credential
+    // - raise EGraph if aState was not given by Start, was used, or is too
+    // old, or if the server gives no refresh token
+    function Finish(const aState, aCode: RawUtf8): RawUtf8;
+    /// how long the user has to consent - ten minutes by default
+    property LifeMs: Int64
+      read fLifeMs write fLifeMs;
   end;
 
 /// letters, digits, and _ . - only, up to 100 characters
@@ -276,7 +312,171 @@ begin
 end;
 
 
-{ TStoredSecrets }constructor TStoredSecrets.Create(const aRepository: IGraphRepository;
+{ TConsents }
+
+constructor TConsents.Create(aVault: TStoredSecrets; const aHttp: IHttpPort);
+begin
+  inherited Create;
+  fVault := aVault;
+  fHttp := aHttp;
+  fLifeMs := 600000;
+end;
+
+function TConsents.Start(const aName, aRedirect: RawUtf8): RawUtf8;
+var
+  json: SpiUtf8;
+  hosts, state, verifier, auth: RawUtf8;
+  fields: variant;
+  doc: PDocVariantData;
+  digest: THash256;
+  i, n: PtrInt;
+  now: Int64;
+begin
+  if not fVault.GetCredential(aName, json, hosts) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+  fields := _Json(json, JSON_FAST);
+  FillZero(json);
+  doc := _Safe(fields);
+  auth := doc^.U['authUrl'];
+  if (doc^.U['kind'] <> 'oauth2') or
+     (auth = '') then
+    EGraph.RaiseUtf8('The credential [%] does not say where a user consents: ' +
+      'it needs to be an oauth2 one with the address of the consent', [aName]);
+  // the code only comes back to this machine, or encrypted
+  if (PosExChar(' ', aRedirect) > 0) or
+     (PosExChar(#13, aRedirect) > 0) or
+     (PosExChar(#10, aRedirect) > 0) or
+     not (IdemPChar(pointer(aRedirect), 'HTTPS://') or
+          IdemPChar(pointer(aRedirect), 'HTTP://127.0.0.1:') or
+          IdemPChar(pointer(aRedirect), 'HTTP://127.0.0.1/') or
+          IdemPChar(pointer(aRedirect), 'HTTP://LOCALHOST:') or
+          IdemPChar(pointer(aRedirect), 'HTTP://LOCALHOST/')) then
+    EGraph.RaiseU('The answer of a consent comes back to this machine, as ' +
+      'http://127.0.0.1:port/path, or to an https address');
+  state := BinToBase64uri(TAesPrng.Fill(32));
+  // only who has it can exchange the code: the browser never sees it
+  verifier := BinToBase64uri(TAesPrng.Fill(32));
+  digest := Sha256Digest(verifier);
+  now := GetTickCount64;
+  fLock.Lock;
+  try
+    // those which nobody answered are forgotten
+    n := 0;
+    for i := 0 to high(fPending) do
+      if fPending[i].Expires > now then
+      begin
+        if n <> i then
+          fPending[n] := fPending[i];
+        inc(n);
+      end;
+    SetLength(fPending, n + 1);
+    fPending[n].State := state;
+    fPending[n].Name := aName;
+    fPending[n].Verifier := verifier;
+    fPending[n].Redirect := aRedirect;
+    fPending[n].Expires := now + fLifeMs;
+  finally
+    fLock.UnLock;
+  end;
+  if PosExChar('?', auth) > 0 then
+    result := auth + '&'
+  else
+    result := auth + '?';
+  result := FormatUtf8('%response_type=code&client_id=%&redirect_uri=%&' +
+    'state=%&code_challenge=%&code_challenge_method=S256', [result,
+    UrlEncode(doc^.U['clientId']), UrlEncode(aRedirect), state,
+    BinToBase64uri(@digest, SizeOf(digest))]);
+  if doc^.U['scope'] <> '' then
+    result := result + '&scope=' + UrlEncode(doc^.U['scope']);
+  if doc^.U['authParams'] <> '' then
+    result := result + '&' + doc^.U['authParams'];
+end;
+
+function TConsents.Finish(const aState, aCode: RawUtf8): RawUtf8;
+var
+  json, refresh: SpiUtf8;
+  hosts, verifier, redirect, form, said: RawUtf8;
+  fields, answer: variant;
+  doc: PDocVariantData;
+  call: THttpCall;
+  reply: THttpReply;
+  i, found: PtrInt;
+  expires: Int64;
+begin
+  result := '';
+  expires := 0;
+  fLock.Lock;
+  try
+    found := -1;
+    for i := 0 to high(fPending) do
+      if (aState <> '') and
+         (fPending[i].State = aState) then
+        found := i;
+    if found >= 0 then
+    begin
+      result := fPending[found].Name;
+      verifier := fPending[found].Verifier;
+      redirect := fPending[found].Redirect;
+      expires := fPending[found].Expires;
+      // an answer is given once
+      for i := found to high(fPending) - 1 do
+        fPending[i] := fPending[i + 1];
+      SetLength(fPending, length(fPending) - 1);
+    end;
+  finally
+    fLock.UnLock;
+  end;
+  if found < 0 then
+    EGraph.RaiseU('This answer of a consent is not expected: ask for the ' +
+      'consent again');
+  if GetTickCount64 > expires then
+    EGraph.RaiseU('This answer of a consent comes too late: ask for the ' +
+      'consent again');
+  if aCode = '' then
+    EGraph.RaiseU('The answer of the consent has no code');
+  if not fVault.GetCredential(result, json, hosts) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [result]);
+  fields := _Json(json, JSON_FAST);
+  FillZero(json);
+  doc := _Safe(fields);
+  form := FormatUtf8('grant_type=authorization_code&code=%&redirect_uri=%&' +
+    'client_id=%&code_verifier=%', [UrlEncode(aCode), UrlEncode(redirect),
+    UrlEncode(doc^.U['clientId']), verifier]);
+  if doc^.U['clientSecret'] <> '' then
+    form := form + '&client_secret=' + UrlEncode(doc^.U['clientSecret']);
+  call.Method := 'POST';
+  call.Url := doc^.U['tokenUrl'];
+  call.Headers := 'Content-Type: application/x-www-form-urlencoded'#13#10 +
+    'Accept: application/json';
+  call.Body := form;
+  fHttp.Call(call, reply);
+  answer := _Json(reply.Body, JSON_FAST);
+  doc := _Safe(answer);
+  if reply.Status <> 200 then
+  begin
+    // only what the standard says an error has: never the whole answer
+    said := doc^.U['error'];
+    if doc^.U['error_description'] <> '' then
+      said := said + ': ' + doc^.U['error_description'];
+    Utf8TruncateToLength(said, 200);
+    EGraph.RaiseUtf8('The server of the tokens returned % %',
+      [reply.Status, said]);
+  end;
+  refresh := doc^.U['refresh_token'];
+  if (refresh = '') or
+     (PosExChar(#13, refresh) > 0) or
+     (PosExChar(#10, refresh) > 0) then
+    EGraph.RaiseUtf8('The server gave no refresh token for [%]: some ask for ' +
+      'more in the address of the consent, as access_type=offline&' +
+      'prompt=consent', [result]);
+  if not fVault.RenewCredential(result, 'refreshToken', refresh) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [result]);
+end;
+
+
+{ TStoredSecrets }
+
+constructor TStoredSecrets.Create(const aRepository: IGraphRepository;
   const aMasterKey: SpiUtf8; const aFallback: ISecretStore);
 begin
   inherited Create;

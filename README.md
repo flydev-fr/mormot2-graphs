@@ -175,6 +175,14 @@ is asked when needed and kept in memory, asked again once if the server answers 
 at a time; when the server of the tokens gives another refresh token, it replaces the stored
 one, which the `oauth2` authentication from secrets can not do. The address of the tokens belongs
 to the credential, so only the called server is checked against its servers.
+The first refresh token of an `oauth2` credential comes from the consent of a user, when the
+credential has an `authUrl`: `ConsentUrl` gives the address to open in a browser, with a state
+and a PKCE challenge, and `ConsentCode` exchanges the code which comes back for a refresh token,
+stored in the credential. The answer comes back to the machine of the user, as
+`http://127.0.0.1:port/path`, or to an https address; a state is accepted once, for ten minutes.
+`authParams` of the credential is added to the address, for the servers which only give a
+refresh token when asked - `access_type=offline&prompt=consent` for Google. `TGraphService.Http`
+is what calls the server of the tokens.
 While a `graph.run` node executes, `Events` gives a `child` event for each node of the called
 graph when it starts and when it ends, with the `parent` node, the `graph`, the `item` when it is
 called for each item, its state and its error, but not its value. A graph called by the called
@@ -231,8 +239,8 @@ encrypted, and the password of a mail server or the secret of a webhook travel a
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
 of the process: there is one user, and no isolation between the graphs.
 
-Not done: several users and their rights, TLS in the server itself, the consent screen of
-OAuth2, changing the master key of the secrets;
+Not done: several users and their rights, TLS in the server itself,
+changing the master key of the secrets;
 an approval inside a called graph; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before

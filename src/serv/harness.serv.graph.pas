@@ -119,6 +119,15 @@ type
     procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
       const aHosts: RawUtf8);
     function RemoveCredential(const aName: RawUtf8): boolean;
+    /// the address a user opens in a browser to consent to an oauth2
+    // credential which has an "authUrl"
+    // - aRedirect is where the browser is then sent with a "code" and a
+    // "state": http://127.0.0.1:port/path on the machine of the user, or an
+    // https address
+    function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+    /// give what came back: the code is exchanged for a refresh token, which
+    // is stored in the credential - returns the name of this credential
+    function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
   end;
 
   /// TGraphService.OnWake callback
@@ -138,6 +147,12 @@ type
     fVault: TStoredSecrets;
     fOnWake: TOnGraphWake;
     fWaited: TInt64DynArray;
+    fHttp: IHttpPort;
+    fConsents: TConsents;
+    fConsentLifeMs: Int64;
+    function Consents: TConsents;
+    procedure SetHttp(const aValue: IHttpPort);
+    procedure SetConsentLifeMs(aValue: Int64);
     function OnlyWaited(aRun: Int64): boolean;
     function FindJob(aRun: Int64): TObject;
     procedure Trim;
@@ -199,6 +214,8 @@ type
     procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
       const aHosts: RawUtf8);
     function RemoveCredential(const aName: RawUtf8): boolean;
+    function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+    function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
     /// no new node of a run starts once it has cost this amount - 0 for none
     // - the previous executions of the same run are included
     property MaxUsd: double
@@ -210,6 +227,13 @@ type
     /// where the nodes find their secrets - the environment by default
     property Secrets: ISecretStore
       read GetSecrets write SetSecrets;
+    /// what calls the server of the tokens when a user consents - without
+    // it, ConsentUrl and ConsentCode raise EGraph
+    property Http: IHttpPort
+      read fHttp write SetHttp;
+    /// how long a user has to consent - ten minutes by default
+    property ConsentLifeMs: Int64
+      read fConsentLifeMs write SetConsentLifeMs;
     /// how many runs are executed at once, the others waiting - 0 for all
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -838,6 +862,7 @@ begin
     fJobs[i].Free;
   fJobs := nil;
   fRunner.Free;
+  fConsents.Free;
   fLock.Done;
   inherited Destroy;
 end;
@@ -984,6 +1009,50 @@ function TGraphService.RemoveCredential(const aName: RawUtf8): boolean;
 begin
   result := (fVault <> nil) and
             fVault.RemoveCredential(aName);
+end;
+
+procedure TGraphService.SetHttp(const aValue: IHttpPort);
+begin
+  fHttp := aValue;
+end;
+
+function TGraphService.Consents: TConsents;
+begin
+  // made when first asked: the vault and the port are both set by then
+  fLock.Lock;
+  try
+    if (fConsents = nil) and
+       (fVault <> nil) and
+       (fHttp <> nil) then
+    begin
+      fConsents := TConsents.Create(fVault, fHttp);
+      if fConsentLifeMs > 0 then
+        fConsents.LifeMs := fConsentLifeMs;
+    end;
+    result := fConsents;
+  finally
+    fLock.UnLock;
+  end;
+  if result = nil then
+    EGraph.RaiseU('No consent can be asked here: this process stores no ' +
+      'credential, or calls no server');
+end;
+
+procedure TGraphService.SetConsentLifeMs(aValue: Int64);
+begin
+  fConsentLifeMs := aValue;
+  if fConsents <> nil then
+    fConsents.LifeMs := aValue;
+end;
+
+function TGraphService.ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+begin
+  result := Consents.Start(aName, aRedirect);
+end;
+
+function TGraphService.ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
+begin
+  result := Consents.Finish(aState, aCode);
 end;
 
 function TGraphService.RemoveSecret(const aName: RawUtf8): boolean;

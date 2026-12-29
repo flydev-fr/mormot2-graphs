@@ -12,6 +12,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.buffers,
   mormot.core.data,
   mormot.core.json,
   mormot.core.variants,
@@ -130,6 +131,7 @@ type
     procedure Recovery;
     procedure ChildEvents;
     procedure Credentials;
+    procedure Consent;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -3023,6 +3025,186 @@ begin
     CheckEqual(_Safe(svc.Credentials)^.Count, 3);
   finally
     g.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Consent;
+var
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  impl: TGraphService;
+  svc: IGraphService;
+  http: TFakeHttp;
+  port: IHttpPort;
+  json: SpiUtf8;
+  url, state, challenge, verifier, hosts, body: RawUtf8;
+  digest: THash256;
+
+  function Param(const aUrl, aName: RawUtf8): RawUtf8;
+  var
+    i, j: PtrInt;
+  begin
+    result := '';
+    i := PosEx(aName + '=', aUrl);
+    if i = 0 then
+      exit;
+    inc(i, length(aName) + 1);
+    j := PosEx('&', aUrl, i);
+    if j = 0 then
+      j := length(aUrl) + 1;
+    result := UrlDecode(copy(aUrl, i, j - i));
+  end;
+
+  procedure Refused(const aState, aCode, aWhy: RawUtf8);
+  begin
+    try
+      svc.ConsentCode(aState, aCode);
+      Check(false, aWhy);
+    except
+      on E: EGraph do
+        Check(PosEx(aWhy, StringToUtf8(E.Message)) > 0, StringToUtf8(E.Message));
+    end;
+  end;
+
+  procedure NoUrl(const aName, aRedirect: RawUtf8);
+  begin
+    try
+      svc.ConsentUrl(aName, aRedirect);
+      Check(false, aName + ' ' + aRedirect);
+    except
+      on EGraph do
+        ;
+    end;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{}';
+  http.TokenStatus := 200;
+  RegisterBaseNodes(fRegistry, port, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  try
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    svc.SetCredential('gmail', '{"kind":"oauth2",' +
+      '"authUrl":"https://auth.example.org/authorize",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me.apps",' +
+      '"clientSecret":"client-s3cret","scope":"mail.send mail.read",' +
+      '"authParams":"access_type=offline&prompt=consent"}', 'api.example.org');
+    svc.SetCredential('plain', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://auth.example.org/token","clientId":"me.apps"}', '');
+    svc.SetCredential('key', '{"kind":"bearer","token":"tok-k3y9z"}', '');
+    // without the port which calls the server of the tokens, no consent
+    NoUrl('gmail', 'http://127.0.0.1:5000/callback');
+    impl.Http := port;
+    // only for an oauth2 credential which says where the user consents
+    NoUrl('nothing', 'http://127.0.0.1:5000/callback');
+    NoUrl('key', 'http://127.0.0.1:5000/callback');
+    NoUrl('plain', 'http://127.0.0.1:5000/callback');
+    // and back to this machine, or to an https address
+    NoUrl('gmail', 'http://evil.test/callback');
+    NoUrl('gmail', 'ftp://127.0.0.1/callback');
+    NoUrl('gmail', '');
+    // the address the user opens
+    url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
+    Check(PosEx('https://auth.example.org/authorize?response_type=code&', url) = 1,
+      url);
+    CheckEqual(Param(url, 'client_id'), 'me.apps');
+    CheckEqual(Param(url, 'redirect_uri'), 'http://127.0.0.1:5000/callback');
+    CheckEqual(Param(url, 'scope'), 'mail.send mail.read');
+    CheckEqual(Param(url, 'code_challenge_method'), 'S256');
+    CheckEqual(Param(url, 'access_type'), 'offline');
+    CheckEqual(Param(url, 'prompt'), 'consent');
+    state := Param(url, 'state');
+    challenge := Param(url, 'code_challenge');
+    Check(length(state) >= 40, 'a state which can not be guessed');
+    CheckEqual(length(challenge), 43);
+    Check(PosEx('s3cret', url) = 0, 'no secret in what the browser sees');
+    Check(state <> Param(svc.ConsentUrl('gmail',
+      'http://127.0.0.1:5000/callback'), 'state'), 'never twice the same');
+    CheckEqual(length(http.Calls), 0);
+    // what the server of the consent gives back is refused if it is not ours
+    Refused('not-a-state', 'code-1', 'not expected');
+    Refused(state, '', 'no code');
+    CheckEqual(length(http.Calls), 0);
+    // the state was used: it is asked again
+    Refused(state, 'code-1', 'not expected');
+    url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
+    state := Param(url, 'state');
+    challenge := Param(url, 'code_challenge');
+    // the code is exchanged for a refresh token, which is stored
+    http.TokenBody := '{"access_token":"at-1","expires_in":3600,' +
+      '"refresh_token":"refresh-new"}';
+    CheckEqual(svc.ConsentCode(state, 'code-2'), 'gmail');
+    CheckEqual(length(http.Calls), 1);
+    if length(http.Calls) = 1 then
+    begin
+      CheckEqual(http.Calls[0].Url, 'https://auth.example.org/token');
+      body := '&' + http.Calls[0].Body;
+      CheckEqual(Param(body, '&grant_type'), 'authorization_code');
+      CheckEqual(Param(body, '&code'), 'code-2');
+      CheckEqual(Param(body, '&redirect_uri'), 'http://127.0.0.1:5000/callback');
+      CheckEqual(Param(body, '&client_id'), 'me.apps');
+      CheckEqual(Param(body, '&client_secret'), 'client-s3cret');
+      // who exchanges the code is who asked for it
+      verifier := Param(body, '&code_verifier');
+      Check(length(verifier) >= 43);
+      digest := Sha256Digest(verifier);
+      CheckEqual(BinToBase64uri(@digest, SizeOf(digest)), challenge);
+    end;
+    Check(vault.GetCredential('gmail', json, hosts));
+    Check(PosEx('"refreshToken":"refresh-new"', json) > 0);
+    CheckEqual(hosts, 'api.example.org');
+    Check(_Safe(_Safe(svc.Credentials)^.Values[0])^.B['renewable']);
+    // once
+    Refused(state, 'code-2', 'not expected');
+    CheckEqual(length(http.Calls), 1);
+    // a server which gives no refresh token is said so, and nothing changes
+    url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
+    http.TokenBody := '{"access_token":"at-2","expires_in":3600}';
+    Refused(Param(url, 'state'), 'code-3', 'no refresh token');
+    Check(vault.GetCredential('gmail', json, hosts));
+    Check(PosEx('"refreshToken":"refresh-new"', json) > 0);
+    // what it refuses is said, without what it sends back
+    url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
+    http.TokenStatus := 400;
+    http.TokenBody := '{"error":"invalid_grant","echo":"client-s3cret"}';
+    try
+      svc.ConsentCode(Param(url, 'state'), 'code-4');
+      Check(false, 'refused by the server');
+    except
+      on E: EGraph do
+      begin
+        Check(PosEx('400 invalid_grant', StringToUtf8(E.Message)) > 0,
+          StringToUtf8(E.Message));
+        Check(PosEx('s3cret', StringToUtf8(E.Message)) = 0);
+      end;
+    end;
+    http.TokenStatus := 200;
+    // an answer which comes too late is refused
+    impl.ConsentLifeMs := 1;
+    url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
+    SleepHiRes(30);
+    http.TokenBody := '{"access_token":"at-5","refresh_token":"refresh-late"}';
+    Refused(Param(url, 'state'), 'code-5', 'too late');
+    Check(vault.GetCredential('gmail', json, hosts));
+    Check(PosEx('refresh-late', json) = 0);
+    // an https address is where a server receives the answer
+    impl.ConsentLifeMs := 600000;
+    url := svc.ConsentUrl('gmail', 'https://graphs.example.org/consent');
+    CheckEqual(Param(url, 'redirect_uri'), 'https://graphs.example.org/consent');
+  finally
     svc := nil;
     keep := nil;
     port := nil;
