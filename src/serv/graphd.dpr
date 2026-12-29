@@ -15,6 +15,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.log,
   mormot.db.raw.sqlite3.static,
   harness.dom.graph,
   harness.app.graph,
@@ -76,9 +77,23 @@ begin
           [config.SecretsKeyEnv]);
         exit;
       end;
+      if config.Log <> '' then
+        with TSynLog.Family do
+        begin
+          // what failed and why, never what a request carries
+          DestinationPath := EnsureDirectoryExists(
+            ExtractFilePath(name) + Utf8ToString(config.Log));
+          PerThreadLog := ptIdentifiedInOneFile;
+          RotateFileCount := 4;
+          RotateFileSizeKB := 2048;
+          Level := [sllException, sllExceptionOS, sllError, sllWarning,
+            sllLastError];
+        end;
       daemon := TGraphDaemon.Create(config, ExtractFilePath(name));
       age := FileAgeToUnixTimeUtc(name);
       ticks := 0;
+      if config.Log <> '' then
+        TSynLog.Add.Log(sllWarning, 'graphd starts: %', [daemon.Describe]);
       ConsoleWrite(daemon.Describe);
       if config.Port <> 0 then
         ConsoleWrite('Editors: %:% as %', [config.Listen, config.Port,

@@ -55,7 +55,7 @@ type
   TGraphDaemonConfig = class(TSynPersistent)
   protected
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
-    fPasswordHash: RawUtf8;
+    fPasswordHash, fLog: RawUtf8;
     fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
     fMaxUsd: double;
@@ -91,6 +91,10 @@ type
     /// name of the environment variable which has its password
     property PasswordEnv: RawUtf8
       read fPasswordEnv write fPasswordEnv;
+    /// folder of the log files of the server, beside the configuration
+    // - errors, warnings and exceptions only: never a request nor its values
+    property Log: RawUtf8
+      read fLog write fLog;
     /// what GraphPasswordHash() gave for this user, in place of PasswordEnv
     property PasswordHash: RawUtf8
       read fPasswordHash write fPasswordHash;
