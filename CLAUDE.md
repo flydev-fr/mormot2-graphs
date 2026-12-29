@@ -11,7 +11,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
   a commit.
 - mORMot style: units `harness.<layer>.<name>.pas`, `///` doc comments in English, lower-case keywords, `RawUtf8`,
   `variant` documents (`_ObjFast`, `_Safe`). A comment says why, in the words of the domain.
-- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. The commits before 2026-12-30 are plain sentences: do not copy them. Scopes here: `graph`, `nodes`, `server`, `daemon`, `secrets`, `http`, `agent`, `tests`, `tools`.
+- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. Scopes here: `graph`, `nodes`, `triggers`, `server`, `daemon`, `secrets`, `http`, `agent`, `flow`, `job`, `store`, `tools`.
 - A secret is a name everywhere: a graph, its journal, an event, a log and an error never hold a value. `SpiUtf8`
   for what is secret, zeroed after use (`FillZero`). Nothing secret in a file of the repository or in a test.
 - `AllowRun` lets an agent run commands with the rights of the process, with no sandbox: a graph of someone else
