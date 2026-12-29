@@ -3660,6 +3660,20 @@ begin
     said := VariantSaveJson(svc.Run(_Safe(_Safe(runs)^.Values[0])^.I['id']));
     Check(PosEx('a2 Fresh ada@example.org', said) > 0, said);
     Check(PosEx('tok-1', said) = 0);
+    // started by a user, it gives the most recent mail to try the graph with
+    runs := _ObjFast([]);
+    Check(impl.WaitFor(svc.Start('mails', runs, 0), 10000));
+    runs := svc.Runs('mails', 5);
+    CheckEqual(_Safe(runs)^.Count, 2);
+    said := VariantSaveJson(svc.Run(_Safe(_Safe(runs)^.Values[0])^.I['id']));
+    Check(PosEx('a2 Fresh ada@example.org', said) > 0, said);
+    Check(PosEx('"state":"completed"', said) > 0, said);
+    http.Bodies[0] := '{}';
+    Check(impl.WaitFor(svc.Start('mails', runs, 0), 10000));
+    runs := svc.Runs('mails', 5);
+    said := VariantSaveJson(svc.Run(_Safe(_Safe(runs)^.Values[0])^.I['id']));
+    Check(PosEx('No mail matches the search', said) > 0, said);
+    http.Bodies[0] := '{"messages":[{"id":"a2"},{"id":"a1"}]}';
     // a credential which is not there is said, and asked again later
     svc.RemoveCredential('box');
     CheckEqual(triggers.PollTick(t0 + 34 * minute), 0);

@@ -114,6 +114,7 @@ type
   // - harness.serv.triggers asks the search every so often: as a node, it
   // gives the mail which started the run, as the gmail node describes it
   // - the mails which are there the first time start nothing
+  // - started by a user, it gives the most recent mail of the search
   TGmailTriggerNode = class(TNodeKind, IPollTrigger)
   protected
     fMail: TGmailNode;
@@ -1406,15 +1407,25 @@ end;
 
 procedure TGmailTriggerNode.Execute(aRun: TNodeRun);
 var
-  item: variant;
+  item, fields, found: variant;
+  name: RawUtf8;
+  access: SpiUtf8;
 begin
   if not TriggerFires(aRun) then
     exit;
-  // the mail which started the run, or nothing when a user started it
   if DocGet(aRun.RunInput, POLL_ITEM, item) then
-    aRun.Output := item
-  else
-    aRun.Output := _ObjFast([]);
+  begin
+    aRun.Output := item;
+    exit;
+  end;
+  // started by a user: the most recent mail, to try the graph with
+  name := TrimU(aRun.Param('credential'));
+  access := fMail.Open(aRun.Credentials, name, fields);
+  found := fMail.Search(aRun.Credentials, name, fields, access,
+    aRun.Param('query'), 1);
+  if _Safe(found)^.Count = 0 then
+    EGraph.RaiseU('No mail matches the search: nothing to try the graph with');
+  aRun.Output := _Safe(found)^.Values[0];
 end;
 
 function PollNumber(const aParams: variant; const aName: RawUtf8;
