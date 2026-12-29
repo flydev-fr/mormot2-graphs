@@ -164,6 +164,11 @@ of `graphd` names the environment variable which has it. `SetSecret`, `RemoveSec
 `SecretNames` of `IGraphService` write, remove and list them: nothing gives a value back. What
 is not stored is still asked to the environment. A lost master key loses the stored secrets.
 
+While a `graph.run` node executes, `Events` gives a `child` event for each node of the called
+graph when it starts and when it ends, with the `parent` node, the `graph`, the `item` when it is
+called for each item, its state and its error, but not its value. A graph called by the called
+graph has both nodes in `parent`, as `outer/inner`. These nodes are not nodes of the run.
+
 A stored secret can be kept for some servers: `SetSecretFor` gives them as `name`, `name:port` or
 `*.domain` separated by commas, and `SecretHosts` returns them. `http.request` then fails before
 it calls anything else with this secret, and the token of an `oauth2` authentication follows the
@@ -217,7 +222,7 @@ of the process: there is one user, and no isolation between the graphs.
 
 Not done: several users and their rights, TLS in the server itself, the consent screen of
 OAuth2, changing the master key of the secrets;
-the nodes of a called graph in the events of its caller; triggers which poll. An `agent` node
+an approval inside a called graph; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before
 the process ended is executed again: `email.send` may then send twice.

@@ -56,7 +56,8 @@ type
     function DeepStamp(const aName: RawUtf8; aDepth: integer): RawUtf8;
     function Loop(const aName: RawUtf8; var aChain: TRawUtf8DynArray): boolean;
     function RunOne(aRun: TNodeRun; aDef: TGraphDef;
-      const aGraph, aFlow: RawUtf8; const aInput: variant): variant;
+      const aGraph, aFlow: RawUtf8; const aInput: variant;
+      aFollow: TObject): variant;
   public
     /// aRegistry is not owned, and is the one this kind is registered to
     constructor Create(const aGraphs: IGraphRepository;
@@ -67,6 +68,30 @@ type
 
 
 implementation
+
+type
+  /// tells the owner of a run what the nodes of a called graph become
+  TSubFollower = class(TGraphOwner)
+  public
+    Owner: TGraphOwner;
+    Parent, Graph: RawUtf8;
+    Item: integer;
+    procedure Node(const aNode: TGraphNodeResult);
+    procedure ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
+      const aNode: TGraphNodeResult); override;
+  end;
+
+procedure TSubFollower.Node(const aNode: TGraphNodeResult);
+begin
+  Owner.ChildNode(Parent, Graph, Item, aNode);
+end;
+
+procedure TSubFollower.ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
+  const aNode: TGraphNodeResult);
+begin
+  // a graph called by the called graph: both nodes say where
+  Owner.ChildNode(Parent + '/' + aParent, aGraph, aItem, aNode);
+end;
 
 constructor TSubGraphNode.Create(const aGraphs: IGraphRepository;
   const aFlows: IFlowRepository; aRegistry: TNodeRegistry);
@@ -182,7 +207,8 @@ begin
 end;
 
 function TSubGraphNode.RunOne(aRun: TNodeRun; aDef: TGraphDef;
-  const aGraph, aFlow: RawUtf8; const aInput: variant): variant;
+  const aGraph, aFlow: RawUtf8; const aInput: variant;
+  aFollow: TObject): variant;
 var
   runner: TGraphRunner;
   flow: TFlow;
@@ -213,7 +239,11 @@ begin
       // its own limit counts what its previous executions cost
       flow.MaxUsd := flow.SpentUsd + left;
     end;
-    results := runner.Execute(aDef, flow, given);
+    if aFollow = nil then
+      results := runner.Execute(aDef, flow, given)
+    else
+      results := runner.Execute(aDef, flow, given, TSubFollower(aFollow).Node,
+        aFollow);
     for i := 0 to high(results) do
       if not results[i].Resumed then
       begin
@@ -264,6 +294,9 @@ var
   input: variant;
   items: PDocVariantData;
   i, depth: PtrInt;
+  owner: TObject;
+  id: RawUtf8;
+  follow: TSubFollower;
 begin
   name := TrimU(aRun.Param('graph'));
   if not (aRun.Host is TFlowContext) then
@@ -281,6 +314,17 @@ begin
   if Loop(name, chain) then
     EGraph.RaiseUtf8('[%] calls itself: %', [name,
       RawUtf8ArrayToCsv(chain, ' > ')]);
+  // who follows this run is told what the called graph does
+  follow := nil;
+  if CurrentGraphNode(owner, id) and
+     (owner is TGraphOwner) then
+  begin
+    follow := TSubFollower.Create;
+    follow.Owner := TGraphOwner(owner);
+    follow.Parent := id;
+    follow.Graph := name;
+    follow.Item := -1;
+  end;
   def := TGraphDef.Create;
   try
     def.FromJson(Definition(name));
@@ -300,13 +344,16 @@ begin
         if (aRun.Cancel <> nil) and
            aRun.Cancel.Cancelled then
           EGraph.RaiseU('cancelled');
+        if follow <> nil then
+          follow.Item := i;
         TDocVariantData(aRun.Output).AddItem(RunOne(aRun, def, name,
-          FormatUtf8('%/%', [base, i]), items^.Values[i]));
+          FormatUtf8('%/%', [base, i]), items^.Values[i], follow));
       end;
     end
     else
-      aRun.Output := RunOne(aRun, def, name, base, input);
+      aRun.Output := RunOne(aRun, def, name, base, input, follow);
   finally
+    follow.Free;
     def.Free;
   end;
 end;

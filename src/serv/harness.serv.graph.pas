@@ -78,7 +78,8 @@ type
     /// no new node is started - running ones are not interrupted
     procedure Stop(aRun: Int64);
     /// the events of a run of this process after a sequence number, as an
-    // array of objects with "seq" and "kind": "node", "agent" or "state"
+    // array of objects with "seq" and "kind": "node", "agent", "state",
+    // "approval", or "child" for a node of a graph called by the "parent" node
     function Events(aRun: Int64; aAfter: integer): variant;
     /// the state of a run and of its nodes, from the journal
     // - returns null if there is no such run
@@ -250,7 +251,7 @@ type
   end;
 
   /// one run in execution, or just finished
-  TGraphJob = class
+  TGraphJob = class(TGraphOwner)
   public
     Service: TGraphService;
     Run: Int64;
@@ -293,6 +294,8 @@ type
     procedure PushState(const aState, aError: RawUtf8; aFinal: boolean = false;
       aUnlessClosed: boolean = false);
     procedure Node(const aNode: TGraphNodeResult);
+    procedure ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
+      const aNode: TGraphNodeResult); override;
     /// true for a node which does nothing but wait
     function Waits(const aNode: RawUtf8): boolean;
     procedure Join;
@@ -434,6 +437,23 @@ begin
     'kind', 'state',
     'state', aState,
     'error', aError]), aFinal, aUnlessClosed);
+end;
+
+procedure TGraphJob.ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
+  const aNode: TGraphNodeResult);
+var
+  v: variant;
+begin
+  // an event only: the nodes of a run are those of its own graph, and what
+  // the called graph gives is the output of the node which called it
+  v := ToVariant(aNode);
+  TDocVariantData(v).Delete('output');
+  TDocVariantData(v).AddValue('kind', 'child');
+  TDocVariantData(v).AddValue('parent', aParent);
+  TDocVariantData(v).AddValue('graph', aGraph);
+  if aItem >= 0 then
+    TDocVariantData(v).AddValue('item', aItem);
+  Push(v);
 end;
 
 function TGraphJob.Waits(const aNode: RawUtf8): boolean;

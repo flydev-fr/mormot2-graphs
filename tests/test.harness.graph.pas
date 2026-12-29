@@ -128,6 +128,7 @@ type
     procedure Vault;
     procedure BoundSecrets;
     procedure Recovery;
+    procedure ChildEvents;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -2691,6 +2692,105 @@ begin
     Crash([ask]);
     CheckEqual(impl.Recover, 0);
     CheckEqual(_Safe(svc.Run(ask))^.U['error'], 'interrupted');
+  finally
+    g.Free;
+    svc := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.ChildEvents;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  events, input: variant;
+  id: Int64;
+
+  // how many events say this of a node of a called graph
+  function Said(const aParent, aGraph, aNode, aState: RawUtf8;
+    aItem: integer = -2): integer;
+  var
+    list, e: PDocVariantData;
+    n: PtrInt;
+  begin
+    result := 0;
+    list := _Safe(events);
+    for n := 0 to list^.Count - 1 do
+    begin
+      e := _Safe(list^.Values[n]);
+      if e^.U['kind'] = 'child' then
+        Check(e^.GetValueIndex('output') < 0, 'no value');
+      if (e^.U['kind'] = 'child') and
+         (e^.U['parent'] = aParent) and
+         (e^.U['graph'] = aGraph) and
+         (e^.U['id'] = aNode) and
+         (e^.U['state'] = aState) and
+         ((aItem = -2) or
+          (e^.GetValueOrDefault('item', -1) = aItem)) then
+        inc(result);
+    end;
+  end;
+
+begin
+  Open;
+  fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('say', 'test.echo', '{"text":"leaf {{in.n}}"}');
+    g.AddLink('t', 'out', 'say', 'in');
+    svc.Save('leaf', g.ToVariant);
+    g.Free;
+    g := TGraphDef.Create;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('down', 'graph.run', '{"graph":"leaf","input":"{{in}}"}');
+    g.AddNode('bad', 'test.echo', '{"text":"{{in.text}}"}');
+    g.AddLink('t', 'out', 'down', 'in');
+    g.AddLink('down', 'out', 'bad', 'in');
+    svc.Save('middle', g.ToVariant);
+    g.Free;
+    g := TGraphDef.Create;
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"list\":[{\"n\":1},{\"n\":2}]}"}');
+    g.AddNode('once', 'graph.run', '{"graph":"middle","input":"{\"n\":7}"}');
+    g.AddNode('each', 'graph.run',
+      '{"graph":"leaf","input":"{{$t.list}}","mode":"for each item"}');
+    g.AddLink('t', 'out', 'once', 'in');
+    g.AddLink('once', 'out', 'each', 'in');
+    svc.Save('top', g.ToVariant);
+    id := svc.Start('top', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed',
+      VariantSaveJson(svc.Run(id)));
+    events := svc.Events(id, 0);
+    // the nodes of a called graph are told with the node which called it
+    CheckEqual(Said('once', 'middle', 't', 'running'), 1);
+    CheckEqual(Said('once', 'middle', 't', 'completed'), 1);
+    CheckEqual(Said('once', 'middle', 'down', 'running'), 1);
+    CheckEqual(Said('once', 'middle', 'down', 'completed'), 1);
+    CheckEqual(Said('once', 'middle', 'bad', 'completed', -1), 1);
+    // and those of the graph it calls with both
+    CheckEqual(Said('once/down', 'leaf', 'say', 'running'), 1);
+    CheckEqual(Said('once/down', 'leaf', 'say', 'completed'), 1);
+    // each item says which one it is
+    CheckEqual(Said('each', 'leaf', 'say', 'completed', 0), 1);
+    CheckEqual(Said('each', 'leaf', 'say', 'completed', 1), 1);
+    CheckEqual(Said('each', 'leaf', 'say', 'completed'), 2);
+    // they are not nodes of the run, and carry no value
+    Check(PosEx('"say"', VariantSaveJson(_Safe(svc.Run(id))^.Value['nodes'])) = 0);
+    Check(PosEx('leaf 7', VariantSaveJson(events)) > 0, 'the caller has it');
+    CheckEqual(Said('once', 'middle', 'nothing', 'completed'), 0);
+    // a failure down there is seen where it happens
+    fEcho.FailText := 'leaf 7';
+    id := svc.Start('top', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc.Run(id))^.U['state'], 'failed');
+    events := svc.Events(id, 0);
+    CheckEqual(Said('once/down', 'leaf', 'say', 'failed'), 1);
+    CheckEqual(Said('once', 'middle', 'down', 'failed'), 1);
+    fEcho.FailText := '';
   finally
     g.Free;
     svc := nil;

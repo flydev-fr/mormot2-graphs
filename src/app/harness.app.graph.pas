@@ -74,6 +74,17 @@ type
   // - called from the thread of the node, and should not raise any exception
   TOnGraphNode = procedure(const aNode: TGraphNodeResult) of object;
 
+  /// the aOwner of TGraphRunner.Execute inherits from it to be told what the
+  // nodes of the graphs which its nodes call become
+  TGraphOwner = class
+  public
+    /// aParent is the node which called aGraph, or such nodes separated by /
+    // - aItem is -1 unless the graph is called for each item
+    // - called from the thread of the node, and should not raise any exception
+    procedure ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
+      const aNode: TGraphNodeResult); virtual; abstract;
+  end;
+
   /// executes graphs
   // - Execute can be called from several threads, with distinct flows
   TGraphRunner = class(TSynPersistent)
