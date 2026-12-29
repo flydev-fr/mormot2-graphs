@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure ApprovalInCalledGraph;
     procedure SharedBudget;
     procedure AgentLocalModels;
     procedure Trimming;
@@ -5108,6 +5109,104 @@ begin
     runner.Free;
     FreeAndNil(fRegistry);
     FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.ApprovalInCalledGraph;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  input, run: variant;
+  id: Int64;
+  asks: PDocVariantData;
+  first, events: RawUtf8;
+
+  function Asked(aRun: Int64; aCount: integer): boolean;
+  var
+    n: integer;
+  begin
+    for n := 1 to 100 do
+    begin
+      run := svc.Run(aRun);
+      asks := _Safe(_Safe(run)^.Value['approvals']);
+      result := asks^.Count = aCount;
+      if result then
+        exit;
+      SleepHiRes(50);
+    end;
+  end;
+
+begin
+  Open;
+  fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    // the graph which is called asks
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('ask', 'approval', '{"message":"Keep {{in.n}}?"}');
+    g.AddNode('yes', 'test.echo', '{"text":"kept {{in.value.n}}"}');
+    g.AddNode('no', 'test.echo', '{"text":"dropped {{in.value.n}}: {{in.note}}"}');
+    g.AddLink('t', 'out', 'ask', 'in');
+    g.AddLink('ask', 'approved', 'yes', 'in');
+    g.AddLink('ask', 'rejected', 'no', 'in');
+    svc.Save('kid', g.ToVariant);
+    // called once
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"n\":7}"}');
+    g.AddNode('call', 'graph.run', '{"graph":"kid","input":"{{in}}"}');
+    g.AddLink('t', 'out', 'call', 'in');
+    svc.Save('caller', g.ToVariant);
+    id := svc.Start('caller', input, 0);
+    Check(Asked(id, 1), 'the question went up to the run');
+    CheckEqual(_Safe(asks^.Values[0])^.U['id'], 'call/ask');
+    CheckEqual(_Safe(asks^.Values[0])^.U['message'], 'Keep 7?');
+    svc.Decide(id, 'call/ask', true, '');
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed', VariantSaveJson(run));
+    Check(PosEx('kept 7', VariantSaveJson(run)) > 0, VariantSaveJson(run));
+    events := VariantSaveJson(svc.Events(id, 0));
+    Check(PosEx('"id":"call/ask"', events) > 0, events);
+    // called for each item, one after the other: each one asks
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual',
+      '{"payload":"{\"list\":[{\"n\":1},{\"n\":2}]}"}');
+    g.AddNode('each', 'graph.run',
+      '{"graph":"kid","input":"{{in.list}}","mode":"for each item"}');
+    g.AddLink('t', 'out', 'each', 'in');
+    svc.Save('several', g.ToVariant);
+    impl.Concurrency := 1;
+    id := svc.Start('several', input, 0);
+    Check(Asked(id, 1));
+    first := _Safe(asks^.Values[0])^.U['id'];
+    CheckEqual(first, 'each#0/ask');
+    svc.Decide(id, first, true, '');
+    Check(Asked(id, 1));
+    if asks^.Count = 1 then
+    begin
+      CheckEqual(_Safe(asks^.Values[0])^.U['id'], 'each#1/ask');
+      svc.Decide(id, 'each#1/ask', false, 'too many');
+    end;
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'completed', VariantSaveJson(run));
+    Check(PosEx('kept 1', VariantSaveJson(run)) > 0, VariantSaveJson(run));
+    Check(PosEx('dropped 2: too many', VariantSaveJson(run)) > 0);
+    // a question which nobody answers stops with its run
+    id := svc.Start('caller', input, 0);
+    Check(Asked(id, 1));
+    svc.Stop(id);
+    Check(impl.WaitFor(id, 10000));
+    Check(_Safe(svc.Run(id))^.U['state'] <> 'completed');
+  finally
+    g.Free;
+    svc := nil;
+    Close;
   end;
 end;
 

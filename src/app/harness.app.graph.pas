@@ -88,6 +88,12 @@ type
     // - called from the thread of the node, and should not raise any exception
     procedure ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
       const aNode: TGraphNodeResult); virtual; abstract;
+    /// ask a user, and wait for the answer: true if it is a yes
+    // - aNode is the node which asks, after the nodes which called its graph,
+    // separated by / - with #index after one which calls for each item
+    // - raise EGraph where nobody can be asked, which is the default
+    function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
+      out aNote: RawUtf8): boolean; virtual;
   end;
 
   /// executes graphs
@@ -350,6 +356,13 @@ const
 
 threadvar
   CurrentStep: pointer;
+
+function TGraphOwner.AskUser(const aNode, aMessage: RawUtf8;
+  aTimeoutSeconds: integer; out aNote: RawUtf8): boolean;
+begin
+  result := false;
+  EGraph.RaiseUtf8('[%] can ask nobody here', [aNode]);
+end;
 
 function CurrentGraphNode(out aOwner: TObject; out aNodeId: RawUtf8): boolean;
 var

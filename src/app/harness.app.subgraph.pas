@@ -79,7 +79,22 @@ type
     procedure Node(const aNode: TGraphNodeResult);
     procedure ChildNode(const aParent, aGraph: RawUtf8; aItem: integer;
       const aNode: TGraphNodeResult); override;
+    function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
+      out aNote: RawUtf8): boolean; override;
   end;
+
+function TSubFollower.AskUser(const aNode, aMessage: RawUtf8;
+  aTimeoutSeconds: integer; out aNote: RawUtf8): boolean;
+var
+  where: RawUtf8;
+begin
+  // who follows the run is asked, and is told where the question comes from
+  if Item >= 0 then
+    FormatUtf8('%#%/%', [Parent, Item, aNode], where)
+  else
+    FormatUtf8('%/%', [Parent, aNode], where);
+  result := Owner.AskUser(where, aMessage, aTimeoutSeconds, aNote);
+end;
 
 procedure TSubFollower.Node(const aNode: TGraphNodeResult);
 begin

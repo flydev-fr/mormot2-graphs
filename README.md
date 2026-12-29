@@ -155,7 +155,7 @@ when its kind has several - `cache` set to `never`, or `cacheSeconds`. A disable
 several outputs, or a disabled trigger, follows none. A failure which continues stays a failure
 in the journal: the next execution of the run tries the node again.
 A graph which calls itself, directly or not, is refused before any of its nodes runs. A run
-which waits for an approval leaves its place to another run.
+which waits for an approval leaves its place to another run. An approval inside a graph which is called asks the run which called it: its name is then the calling node, `/`, and its own node (`call/ask`), with `#index` after a node which calls for each item (`each#0/ask`), and this is the name `Decide` takes.
 
 A graph may have `settings` too: `onFailure` names the graph started when one of its runs fails,
 and `maxUsd` is the budget of a run. Nodes which run at the same time share it as they spend: an agent tells each answer it paid, and stops once nothing is left for all; a program has what it may spend kept aside when it starts, since it tells its cost at its end; a graph which is called tells its caller as it goes. Two agents may each end the answer they were in, so a run can go over by one answer for each node in parallel.
@@ -255,9 +255,8 @@ of the process: there is one user, and no isolation between the graphs.
 
 Not done: several users and their rights, TLS in the server itself,
 changing the master key of the secrets;
-an approval inside a called graph; triggers which poll. An `agent` node
-reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
-starts, so nodes running together may exceed it. A node which sent or wrote something just before
+the events of an agent inside a called graph. An `agent` node
+reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.
 
 A run which the process left while it only waited - for an approval, or in a `wait` node - goes on

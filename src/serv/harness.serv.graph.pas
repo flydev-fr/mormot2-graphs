@@ -380,6 +380,8 @@ type
     procedure Join;
     function Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean;
+    function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
+      out aNote: RawUtf8): boolean; override;
     function Queue: boolean;
     procedure Park(aParked: boolean);
     procedure Execute;
@@ -402,11 +404,12 @@ var
   id, note: RawUtf8;
   input: variant;
 begin
+  // inside a graph which is called, the question goes up to the run
   if not CurrentGraphNode(owner, id) or
-     not (owner is TGraphJob) then
+     not (owner is TGraphOwner) then
     EGraph.RaiseUtf8('% needs a run which someone follows', [self]);
-  if TGraphJob(owner).Ask(id, aRun.Param('message'), aRun.ParamInt('timeout'),
-       note) then
+  if TGraphOwner(owner).AskUser(id, aRun.Param('message'),
+       aRun.ParamInt('timeout'), note) then
     aRun.Route := 'approved'
   else
     aRun.Route := 'rejected';
@@ -642,6 +645,12 @@ begin
     'id', aNode,
     'decided', true,
     'approved', result]));
+end;
+
+function TGraphJob.AskUser(const aNode, aMessage: RawUtf8;
+  aTimeoutSeconds: integer; out aNote: RawUtf8): boolean;
+begin
+  result := Ask(aNode, aMessage, aTimeoutSeconds, aNote);
 end;
 
 procedure TGraphJob.Park(aParked: boolean);
