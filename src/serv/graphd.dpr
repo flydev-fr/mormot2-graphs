@@ -16,13 +16,22 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.db.raw.sqlite3.static,
+  harness.dom.graph,
+  harness.app.graph,
+  harness.app.secrets,
+  harness.serv.remote,
   harness.serv.daemon;
 
 var
   config: TGraphDaemonConfig;
   daemon: TGraphDaemon;
   name: TFileName;
-  rekey: string;
+  rekey, hashOf, passwordEnv: string;
+  password: SpiUtf8;
+  fresh: TGraphDaemonConfig;
+  own: ISecretStore;
+  age, now: TUnixTime;
+  ticks: integer;
 begin
   daemon := nil;
   config := TGraphDaemonConfig.Create;
@@ -33,6 +42,10 @@ begin
         name := ArgFile(0, 'JSON #configuration of the server', false);
         rekey := ParamS('rekey', 'seal the stored secrets with the key of this ' +
           '#environment variable, then stop');
+        hashOf := ParamS('hash', 'write what to keep of the password of this ' +
+          '#user as its PasswordHash, then stop');
+        passwordEnv := ParamS('password', 'the #environment variable which has ' +
+          'the password for /hash');
         if ConsoleHelpFailed('Store, execute and publish graphs of nodes') then
         begin
           ExitCode := 2;
@@ -40,6 +53,19 @@ begin
         end;
       end;
       name := ExpandFileName(NormalizeFileName(name));
+      if hashOf <> '' then
+      begin
+        own := TEnvSecrets.Create('');
+        if not own.Get(StringToUtf8(passwordEnv), password) then
+          raise EGraphDaemon.CreateUtf8('/password should name an ' +
+            'environment variable which has the password of %', [hashOf]);
+        try
+          ConsoleWrite(GraphPasswordHash(StringToUtf8(hashOf), password));
+        finally
+          FillZero(password);
+        end;
+        exit;
+      end;
       LoadDaemonConfig(config, name);
       if rekey <> '' then
       begin
@@ -51,6 +77,8 @@ begin
         exit;
       end;
       daemon := TGraphDaemon.Create(config, ExtractFilePath(name));
+      age := FileAgeToUnixTimeUtc(name);
+      ticks := 0;
       ConsoleWrite(daemon.Describe);
       if config.Port <> 0 then
         ConsoleWrite('Editors: %:% as %', [config.Listen, config.Port,
@@ -69,6 +97,30 @@ begin
       begin
         SleepHiRes(200);
         daemon.Idle;
+        // the users of a configuration which was written again
+        inc(ticks);
+        if (config.Port = 0) or
+           (ticks mod 10 <> 0) then
+          continue;
+        now := FileAgeToUnixTimeUtc(name);
+        if (now = 0) or
+           (now = age) then
+          continue;
+        age := now;
+        fresh := TGraphDaemonConfig.Create;
+        try
+          try
+            LoadDaemonConfig(fresh, name);
+            ConsoleWrite('The configuration changed: % users now, who log ' +
+              'in again', [daemon.SetUsers(fresh)]);
+          except
+            on E: Exception do
+              ConsoleWrite('The configuration changed, and its users were ' +
+                'not taken: %', [E.Message], ccLightRed);
+          end;
+        finally
+          fresh.Free;
+        end;
       end;
       ConsoleWrite('Stopping: the runs which are executed end first');
     except

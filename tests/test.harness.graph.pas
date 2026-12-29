@@ -157,6 +157,7 @@ type
     procedure Rekey;
     procedure Roles;
     procedure Owners;
+    procedure UsersLive;
     procedure CredentialEdit;
     procedure PruneSessions;
     procedure ApprovalInCalledGraph;
@@ -6164,6 +6165,217 @@ begin
       svc[i] := nil;
       clients[i].Free;
     end;
+    server.Free;
+    g.Free;
+    own := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraph.UsersLive;
+const
+  PW = 'a long enough password';
+  PW2 = 'another long password';
+var
+  impl: TGraphService;
+  own: IGraphService;
+  server: TGraphServer;
+  users: TGraphUserDynArray;
+  adam, edith, nora: TGraphClient;
+  g: TGraphDef;
+  def: variant;
+  hash: RawUtf8;
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+
+  function Logs(const aName, aPassword: RawUtf8; aPort: integer = 18928): boolean;
+  var
+    c: TGraphClient;
+  begin
+    result := false;
+    try
+      c := TGraphClient.Create('127.0.0.1', aPort, aName, aPassword);
+      try
+        c.Service.Names;
+        result := true;
+      finally
+        c.Free;
+      end;
+    except
+      on Exception do
+        ;
+    end;
+  end;
+
+  function Saves(aClient: TGraphClient; const aName: RawUtf8): boolean;
+  begin
+    result := true;
+    try
+      aClient.Service.Save(aName, def);
+    except
+      result := false;
+    end;
+  end;
+
+  function Lists(aClient: TGraphClient): boolean;
+  begin
+    result := true;
+    try
+      aClient.Service.List;
+    except
+      result := false;
+    end;
+  end;
+
+  procedure Three;
+  begin
+    users := nil;
+    SetLength(users, 3);
+    users[0].Name := 'adam';
+    users[0].Password := PW;
+    users[0].Role := grAdmin;
+    users[1].Name := 'edith';
+    users[1].Password := PW;
+    users[1].Role := grViewer;
+    users[2].Name := 'nora';
+    users[2].Hash := hash;
+    users[2].Role := grEditor;
+  end;
+
+  function Refused: boolean;
+  begin
+    result := false;
+    try
+      server.SetUsers(users);
+    except
+      on EGraphRemote do
+        result := true;
+    end;
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  own := impl;
+  server := nil;
+  adam := nil;
+  edith := nil;
+  nora := nil;
+  d := nil;
+  config := TGraphDaemonConfig.Create;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    def := g.ToVariant;
+    // what is kept of a password is not the password, and is for one name
+    hash := GraphPasswordHash('nora', PW2);
+    Check(hash[1] = '#');
+    Check(PosEx(PW2, hash) = 0);
+    Check(GraphPasswordHash('nora', PW2) <> hash, 'salted');
+    try
+      GraphPasswordHash('nora', 'short');
+      Check(false, 'short');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    users := nil;
+    SetLength(users, 2);
+    users[0].Name := 'adam';
+    users[0].Password := PW;
+    users[0].Role := grAdmin;
+    users[1].Name := 'edith';
+    users[1].Password := PW;
+    users[1].Role := grEditor;
+    server := TGraphServer.CreateFor(impl, users, 18928);
+    adam := TGraphClient.Create('127.0.0.1', 18928, 'adam', PW);
+    edith := TGraphClient.Create('127.0.0.1', 18928, 'edith', PW);
+    Check(Saves(edith, 'e1'));
+    Check(not Logs('nora', PW2), 'not yet');
+    // the users every server of the framework starts with are not there
+    Check(not Logs('Admin', 'synopse'), 'Admin');
+    Check(not Logs('Supervisor', 'synopse'), 'Supervisor');
+    Check(not Logs('User', 'synopse'), 'User');
+    // a new user, and another role for one who is logged in
+    Three;
+    server.SetUsers(users);
+    Check(Lists(edith), 'logged in again by itself');
+    Check(not Saves(edith, 'e2'), 'a viewer now');
+    FreeAndNil(edith);
+    edith := TGraphClient.Create('127.0.0.1', 18928, 'edith', PW);
+    Check(not Saves(edith, 'e3'), 'a viewer who just logged in');
+    Check(Lists(adam));
+    Check(Saves(adam, 'a1'));
+    Check(Logs('nora', PW2), 'by what is kept of her password');
+    Check(not Logs('nora', PW), 'not by another password');
+    Check(not Logs('nora', hash), 'not by what is kept');
+    nora := TGraphClient.Create('127.0.0.1', 18928, 'nora', PW2);
+    Check(Saves(nora, 'n1'));
+    // what is wrong changes nothing
+    Three;
+    users[1].Password := 'short';
+    Check(Refused, 'short');
+    Three;
+    users[2].Hash := 'not what is kept of a password';
+    Check(Refused, 'not a hash');
+    Three;
+    users[2].Name := 'ADAM';
+    Check(Refused, 'twice');
+    users := nil;
+    Check(Refused, 'nobody');
+    Check(Saves(nora, 'n2'), 'still an editor');
+    Check(Lists(edith));
+    // a user who leaves is out at once
+    Three;
+    SetLength(users, 2);
+    server.SetUsers(users);
+    Check(not Lists(nora), 'gone');
+    Check(not Logs('nora', PW2));
+    Check(Lists(edith));
+    FreeAndNil(nora);
+    FreeAndNil(edith);
+    FreeAndNil(adam);
+    FreeAndNil(server);
+    // the same from the configuration of a daemon
+    config.Database := '';
+    config.Port := 18929;
+    config.User := 'me';
+    config.PasswordEnv := 'EDITOR_PW';
+    config.Users := _ObjFast([]);
+    config.Users := _Arr([_ObjFast(['Name', 'nora', 'PasswordHash', hash,
+      'Role', 'editor'])]);
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath,
+      TFakeSecrets.Create);
+    Check(Logs('nora', PW2, 18929));
+    nora := TGraphClient.Create('127.0.0.1', 18929, 'nora', PW2);
+    Check(Saves(nora, 'n3'));
+    config.Users := _Arr([_ObjFast(['Name', 'nora', 'PasswordHash', hash,
+      'Role', 'viewer']), _ObjFast(['Name', 'paul', 'PasswordHash',
+      GraphPasswordHash('paul', PW2), 'Role', 'operator'])]);
+    CheckEqual(d.SetUsers(config), 3);
+    Check(Lists(nora));
+    Check(not Saves(nora, 'n4'), 'a viewer now');
+    Check(Logs('paul', PW2, 18929));
+    Check(Logs('me', PW, 18929), 'the first user stays');
+    config.Users := _Arr([_ObjFast(['Name', 'nora', 'Role', 'viewer'])]);
+    try
+      d.SetUsers(config);
+      Check(false, 'no password');
+    except
+      on EGraphDaemon do
+        ;
+    end;
+    Check(Logs('paul', PW2, 18929), 'nothing changed');
+    config.Users := _Arr([]);
+    CheckEqual(d.SetUsers(config), 1);
+    Check(not Lists(nora));
+    Check(not Logs('paul', PW2, 18929));
+  finally
+    nora.Free;
+    edith.Free;
+    adam.Free;
+    d.Free;
+    config.Free;
     server.Free;
     g.Free;
     own := nil;

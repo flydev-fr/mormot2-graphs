@@ -147,6 +147,7 @@ type
     fKeepRuns: integer;
     fLastPrune: Int64;
     fRecovered: integer;
+    function UsersOf(aConfig: TGraphDaemonConfig): TGraphUserDynArray;
   public
     /// aRoot is the folder the file names of aConfig are relative to
     // - aSecrets is the environment variables by default
@@ -155,6 +156,12 @@ type
     destructor Destroy; override;
     /// to be called from time to time: forget the old runs
     procedure Idle;
+    /// the users become those of this configuration, while the server runs:
+    // returns how many - what else it says is not read
+    // - a user is given by its PasswordEnv, which this process already has, or
+    // by its PasswordHash: what GraphPasswordHash() gave for it
+    // - raise EGraphDaemon or EGraphRemote, and nothing is then changed
+    function SetUsers(aConfig: TGraphDaemonConfig): integer;
     /// what was started, for a log
     function Describe: RawUtf8;
     /// how many runs went on, which the previous process left while they
@@ -230,6 +237,63 @@ end;
 
 { TGraphDaemon }
 
+function TGraphDaemon.UsersOf(aConfig: TGraphDaemonConfig): TGraphUserDynArray;
+var
+  more, one: PDocVariantData;
+  i: PtrInt;
+begin
+  result := nil;
+  if aConfig.Port = 0 then
+    exit;
+  // the first user may do everything: the other ones have their role
+  SetLength(result, 1);
+  result[0].Name := aConfig.User;
+  result[0].Role := grAdmin;
+  if (aConfig.User = '') or
+     (aConfig.PasswordEnv = '') or
+     not fOwn.Get(aConfig.PasswordEnv, result[0].Password) then
+    EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
+      'which names an environment variable', [self]);
+  more := _Safe(aConfig.Users);
+  for i := 0 to more^.Count - 1 do
+  begin
+    one := _Safe(more^.Values[i]);
+    SetLength(result, length(result) + 1);
+    with result[high(result)] do
+    begin
+      Name := TrimU(one^.U['Name']);
+      Hash := TrimU(one^.U['PasswordHash']);
+      if (Name = '') or
+         ((Hash = '') and
+          ((one^.U['PasswordEnv'] = '') or
+           not fOwn.Get(one^.U['PasswordEnv'], Password))) then
+        EGraphDaemon.RaiseUtf8('%: each of the Users needs a Name, and a ' +
+          'PasswordHash or a PasswordEnv which names an environment variable',
+          [self]);
+      if not GraphRoleFromText(one^.U['Role'], Role) then
+        EGraphDaemon.RaiseUtf8('%: the Role of the user [%] is viewer, ' +
+          'operator, editor or admin', [self, Name]);
+    end;
+  end;
+end;
+
+function TGraphDaemon.SetUsers(aConfig: TGraphDaemonConfig): integer;
+var
+  users: TGraphUserDynArray;
+  i: PtrInt;
+begin
+  if fServer = nil then
+    EGraphDaemon.RaiseUtf8('%: no editor is listened to', [self]);
+  users := UsersOf(aConfig);
+  try
+    fServer.SetUsers(users);
+    result := length(users);
+  finally
+    for i := 0 to high(users) do
+      FillZero(users[i].Password);
+  end;
+end;
+
 constructor TGraphDaemon.Create(aConfig: TGraphDaemonConfig;
   const aRoot: TFileName; const aSecrets: ISecretStore);
 var
@@ -259,33 +323,7 @@ begin
        not fOwn.Get(aConfig.PasswordEnv, password) then
       EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
         'which names an environment variable', [self]);
-  // the first user may do everything: the other ones have their role
-  users := nil;
-  if aConfig.Port <> 0 then
-  begin
-    SetLength(users, 1);
-    users[0].Name := aConfig.User;
-    users[0].Password := password;
-    users[0].Role := grAdmin;
-    more := _Safe(aConfig.Users);
-    for i := 0 to more^.Count - 1 do
-    begin
-      one := _Safe(more^.Values[i]);
-      SetLength(users, length(users) + 1);
-      with users[high(users)] do
-      begin
-        Name := TrimU(one^.U['Name']);
-        if (Name = '') or
-           (one^.U['PasswordEnv'] = '') or
-           not fOwn.Get(one^.U['PasswordEnv'], Password) then
-          EGraphDaemon.RaiseUtf8('%: each of the Users needs a Name, and a ' +
-            'PasswordEnv which names an environment variable', [self]);
-        if not GraphRoleFromText(one^.U['Role'], Role) then
-          EGraphDaemon.RaiseUtf8('%: the Role of the user [%] is viewer, ' +
-            'operator, editor or admin', [self, Name]);
-      end;
-    end;
-  end;
+  users := UsersOf(aConfig);
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
      not fOwn.Get(aConfig.SecretsKeyEnv, master) then

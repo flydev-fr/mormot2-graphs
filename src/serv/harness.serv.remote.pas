@@ -9,8 +9,10 @@ unit harness.serv.remote;
     the same interface for another process: an editor does not know which one
     it talks to.
 
-    One user, with a password, may call the service. The server listens on
-    this machine only unless another address is given. The requests are
+    Its users, each with a password and a role, may call the service: what
+    is kept of a password does not give it back, and the users can change
+    while it runs. The server listens on this machine only unless another
+    address is given. The requests are
     signed but not encrypted: over a network, use a tunnel or a TLS proxy.
 
     A client is not woken up by the events of a run: it asks them.
@@ -31,6 +33,8 @@ uses
   mormot.core.text,
   mormot.core.variants,
   mormot.core.interfaces,
+  mormot.crypt.secure,
+  mormot.crypt.other,
   mormot.orm.base,
   mormot.orm.core,
   mormot.rest.core,
@@ -76,6 +80,9 @@ type
     Name: RawUtf8;
     Password: SpiUtf8;
     Role: TGraphRole;
+    /// what GraphPasswordHash() gave for this user: Password is then not
+    // needed, and is ignored
+    Hash: RawUtf8;
   end;
   TGraphUserDynArray = array of TGraphUser;
 
@@ -106,6 +113,8 @@ type
   public
     constructor Create(aService: TGraphService;
       const aUsers: TGraphUserDynArray); reintroduce;
+    /// who may call from now on
+    procedure SetUsers(const aUsers: TGraphUserDynArray);
     // IGraphService methods
     function Catalog: variant;
     function Validate(const aGraph: variant): TRawUtf8DynArray;
@@ -152,6 +161,10 @@ type
     fRest: TRestServerFullMemory;
     fHttp: TRestHttpServer;
     fGate: IGraphService;
+    fGateObj: TGraphGate;
+    fStored: TRawUtf8DynArray;
+    procedure Check(const aUsers: TGraphUserDynArray);
+    procedure Store(const aUsers: TGraphUserDynArray);
     function OnError(Ctxt: TRestServerUriContext; E: Exception): boolean;
   public
     /// aService is the service of this process, which should outlive this
@@ -169,6 +182,10 @@ type
       const aUsers: TGraphUserDynArray; aPort: integer;
       const aAddress: RawUtf8 = GRAPH_LOCAL);
     destructor Destroy; override;
+    /// the users become these ones, while the server runs
+    // - raise EGraphRemote as CreateFor does, and nothing is then changed
+    // - every user has to log in again: TGraphClient does it by itself
+    procedure SetUsers(const aUsers: TGraphUserDynArray);
   end;
 
   /// IGraphService over the calls to a server
@@ -225,6 +242,10 @@ type
   protected
     fClient: TRestHttpClientSocket;
     fService: IGraphService;
+    fUser: RawUtf8;
+    fPassword: SpiUtf8;
+    function Again(Retry: integer; var aUserName, aPassword: string;
+      out aPasswordHashed: boolean): boolean;
   public
     /// raise EGraphRemote if the server is not reached, or refuses this user
     constructor Create(const aHost: RawUtf8; aPort: integer;
@@ -235,6 +256,14 @@ type
       read fService;
   end;
 
+
+/// what a server keeps of the password of a user, for TGraphUser.Hash
+// - it does not give the password back, nor a way in: it only checks who
+// knows the password; it is made for this name of user, and for no other
+// - raise EGraphRemote without a name, or for a password of less than 12
+// characters
+function GraphPasswordHash(const aUser: RawUtf8;
+  const aPassword: SpiUtf8): RawUtf8;
 
 /// 'viewer', 'operator', 'editor' or 'admin'
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
@@ -292,6 +321,123 @@ begin
   CsvToRawUtf8DynArray(pointer(all), result);
 end;
 
+type
+  // SessionDeleteAll is for the classes which inherit
+  TRestServerSessions = class(TRestServer);
+  // and so is the user it remembers
+  TRestServerLastUser = class(TRestServerAuthentication);
+
+function GraphPasswordHash(const aUser: RawUtf8;
+  const aPassword: SpiUtf8): RawUtf8;
+var
+  user: TAuthUser;
+begin
+  if (aUser = '') or
+     (length(aPassword) < 12) then
+    EGraphRemote.RaiseU('A user name and a password of at least 12 ' +
+      'characters are required');
+  user := TAuthUser.Create;
+  try
+    user.LogonName := aUser;
+    user.SetPassword(aPassword, mcfBCryptSha256);
+    result := user.PasswordHashHexa;
+  finally
+    user.Free;
+  end;
+end;
+
+procedure TGraphServer.Check(const aUsers: TGraphUserDynArray);
+var
+  i, j: PtrInt;
+begin
+  if aUsers = nil then
+    EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
+      'characters are required', [self]);
+  for i := 0 to high(aUsers) do
+  begin
+    if (aUsers[i].Name = '') or
+       ((aUsers[i].Hash = '') and
+        (length(aUsers[i].Password) < 12)) then
+      EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
+        'characters are required', [self]);
+    if (aUsers[i].Hash <> '') and
+       ((aUsers[i].Hash[1] <> '#') or
+        (length(aUsers[i].Hash) < 40) or
+        (length(aUsers[i].Hash) > 190)) then
+      EGraphRemote.RaiseUtf8('%: what is kept of the password of [%] is ' +
+        'not what GraphPasswordHash gives', [self, aUsers[i].Name]);
+    for j := 0 to i - 1 do
+      if IdemPropNameU(aUsers[j].Name, aUsers[i].Name) then
+        EGraphRemote.RaiseUtf8('%: the user [%] is given twice', [self,
+          aUsers[i].Name]);
+  end;
+end;
+
+procedure TGraphServer.Store(const aUsers: TGraphUserDynArray);
+var
+  user: TAuthUser;
+  names: TRawUtf8DynArray;
+  i: PtrInt;
+begin
+  // those of before, and those every server of the framework starts with
+  names := fStored;
+  AddRawUtf8(names, 'Admin');
+  AddRawUtf8(names, 'Supervisor');
+  AddRawUtf8(names, 'User');
+  for i := 0 to high(aUsers) do
+    AddRawUtf8(names, aUsers[i].Name);
+  for i := 0 to high(names) do
+    while fRest.Orm.Delete(TAuthUser, 'LogonName=?', [names[i]]) and
+          (fRest.Orm.MainFieldID(TAuthUser, names[i]) <> 0) do
+      ;
+  fStored := nil;
+  for i := 0 to high(aUsers) do
+  begin
+    if fRest.Orm.MainFieldID(TAuthUser, aUsers[i].Name) <> 0 then
+      EGraphRemote.RaiseUtf8('%: the user [%] of before could not be ' +
+        'removed', [self, aUsers[i].Name]);
+    AddRawUtf8(fStored, aUsers[i].Name);
+    user := TAuthUser.Create;
+    try
+      user.LogonName := aUsers[i].Name;
+      user.DisplayName := aUsers[i].Name;
+      // what is kept of a password does not give it back, nor a way in
+      if aUsers[i].Hash <> '' then
+        user.PasswordHashHexa := aUsers[i].Hash
+      else
+        user.SetPassword(aUsers[i].Password, mcfBCryptSha256);
+      user.GroupRights := pointer(PtrInt(fRest.Orm.MainFieldID(TAuthGroup,
+        GROUP_NAME[aUsers[i].Role])));
+      if fRest.Orm.Add(user, {senddata=}true) = 0 then
+        EGraphRemote.RaiseUtf8('%: the user could not be stored', [self]);
+    finally
+      user.Free;
+    end;
+  end;
+end;
+
+procedure TGraphServer.SetUsers(const aUsers: TGraphUserDynArray);
+var
+  schemes: TRestServerAuthenticationDynArray;
+  i: PtrInt;
+begin
+  Check(aUsers);
+  Store(aUsers);
+  fGateObj.SetUsers(aUsers);
+  // the framework remembers for some seconds the last user who logged in,
+  // with its password and its role of before: it is forgotten
+  schemes := fRest.AuthenticationSchemes;
+  for i := 0 to high(schemes) do
+    with TRestServerLastUser(schemes[i]) do
+    begin
+      fLastUserSafe.Lock;
+      fLastUserName := '';
+      fLastUserTix := 0;
+      fLastUserSafe.UnLock;
+    end;
+  // a user who left, or whose role changed, has no session of before
+  TRestServerSessions(fRest).SessionDeleteAll;
+end;
 constructor TGraphServer.Create(aService: TGraphService; const aUser: RawUtf8;
   const aPassword: SpiUtf8; aPort: integer; const aAddress: RawUtf8);
 var
@@ -321,20 +467,7 @@ var
   factory: TServiceFactoryServerAbstract;
 begin
   inherited Create;
-  if aUsers = nil then
-    EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
-      'characters are required', [self]);
-  for i := 0 to high(aUsers) do
-  begin
-    if (aUsers[i].Name = '') or
-       (length(aUsers[i].Password) < 12) then
-      EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
-        'characters are required', [self]);
-    for j := 0 to i - 1 do
-      if IdemPropNameU(aUsers[j].Name, aUsers[i].Name) then
-        EGraphRemote.RaiseUtf8('%: the user [%] is given twice', [self,
-          aUsers[i].Name]);
-  end;
+  Check(aUsers);
   fRest := TRestServerFullMemory.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
   fRest.Server.CreateMissingTables;
@@ -358,24 +491,11 @@ begin
   finally
     group.Free;
   end;
-  for i := 0 to high(aUsers) do
-  begin
-    user := TAuthUser.Create;
-    try
-      user.LogonName := aUsers[i].Name;
-      user.DisplayName := aUsers[i].Name;
-      user.PasswordPlain := aUsers[i].Password;
-      user.GroupRights := pointer(PtrInt(fRest.Orm.MainFieldID(TAuthGroup,
-        GROUP_NAME[aUsers[i].Role])));
-      if fRest.Orm.Add(user, {senddata=}true) = 0 then
-        EGraphRemote.RaiseUtf8('%: the user could not be stored', [self]);
-    finally
-      user.Free;
-    end;
-  end;
+  Store(aUsers);
   // nothing is allowed which is not said here
   // each call is answered for its user
-  fGate := TGraphGate.Create(aService, aUsers);
+  fGateObj := TGraphGate.Create(aService, aUsers);
+  fGate := fGateObj;
   factory := fRest.ServiceDefine(fGate as TInterfacedObject, [IGraphService]);
   factory.DenyAll;
   factory.AllowAllByName([GROUP_NAME[grAdmin]]);
@@ -417,13 +537,28 @@ begin
   fService := aService;
   fKeep := aService;
   fGraphs := aService.Database.Graphs;
-  SetLength(fNames, length(aUsers));
-  SetLength(fRoles, length(aUsers));
+  SetUsers(aUsers);
+end;
+
+procedure TGraphGate.SetUsers(const aUsers: TGraphUserDynArray);
+var
+  names: TRawUtf8DynArray;
+  roles: array of TGraphRole;
+  i: PtrInt;
+begin
+  names := nil;
+  roles := nil;
+  SetLength(names, length(aUsers));
+  SetLength(roles, length(aUsers));
   for i := 0 to high(aUsers) do
   begin
-    fNames[i] := aUsers[i].Name;
-    fRoles[i] := aUsers[i].Role;
+    names[i] := aUsers[i].Name;
+    roles[i] := aUsers[i].Role;
   end;
+  fSafe.Lock;
+  fNames := names;
+  fRoles := roles;
+  fSafe.UnLock;
 end;
 
 procedure TGraphGate.Who(out aUser: RawUtf8; out aAdmin: boolean);
@@ -437,12 +572,18 @@ begin
   if (context <> nil) and
      (context^.Request <> nil) then
     aUser := context^.Request.SessionUserName;
+  fSafe.Lock;
   i := FindPropName(fNames, aUser);
+  if (aUser <> '') and
+     (i >= 0) then
+  begin
+    aUser := fNames[i];
+    aAdmin := fRoles[i] = grAdmin;
+  end;
+  fSafe.UnLock;
   if (aUser = '') or
      (i < 0) then
     EGraph.RaiseU('This call comes from no user of this server');
-  aUser := fNames[i];
-  aAdmin := fRoles[i] = grAdmin;
 end;
 
 function TGraphGate.Sees(const aUser: RawUtf8; aAdmin: boolean;
@@ -1221,16 +1362,33 @@ begin
     UInt32ToUtf8(aPort), GRAPH_ROOT, aHttps);
   if not fClient.SetUser(aUser, aPassword) then
     EGraphRemote.RaiseUtf8('% refused this user, or is not reached', [aHost]);
+  // a server whose users changed asks everyone to log in again
+  fUser := aUser;
+  fPassword := aPassword;
+  fClient.OnAuthentificationFailed := Again;
   fClient.ServiceDefine([IGraphService], sicShared);
   if not fClient.Services.Resolve(IGraphService, remote) then
     EGraphRemote.RaiseUtf8('% does not publish the graphs', [aHost]);
   fService := TGraphProxy.Create(remote);
 end;
 
+function TGraphClient.Again(Retry: integer; var aUserName, aPassword: string;
+  out aPasswordHashed: boolean): boolean;
+begin
+  aPasswordHashed := false;
+  result := Retry <= 1;
+  if result then
+  begin
+    Utf8ToStringVar(fUser, aUserName);
+    Utf8ToStringVar(fPassword, aPassword);
+  end;
+end;
+
 destructor TGraphClient.Destroy;
 begin
   fService := nil;
   fClient.Free;
+  FillZero(fPassword);
   inherited Destroy;
 end;
 
