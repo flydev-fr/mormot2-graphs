@@ -230,9 +230,11 @@ begin
     runner.Secrets := aRun.Secrets;
     // what is left of the budget of the caller is the budget of this graph
     parent := TFlowContext(aRun.Host).Flow;
-    if parent.MaxUsd > 0 then
+    left := parent.LeftUsd;
+    // what is spent here is told to the caller as it comes
+    flow.Outer := TFlowContext(aRun.Host);
+    if left < NO_FLOW_LIMIT then
     begin
-      left := parent.MaxUsd - parent.SpentUsd - aRun.Usd;
       if left <= 0 then
         EGraph.RaiseUtf8('[%] is not executed: the budget of % USD is spent',
           [aGraph, parent.MaxUsd]);

@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure SharedBudget;
     procedure AgentLocalModels;
     procedure Trimming;
     procedure Review;
@@ -5047,6 +5048,64 @@ begin
     runner.Free;
     clients.Free;
     models.Free;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.SharedBudget;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  g: TGraphDef;
+  input, res: variant;
+  id: Int64;
+  i: integer;
+  nodes: RawUtf8;
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  // 0.002 for each answer
+  runner.Prices.Add('*', 1, 10);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  RegisterBaseNodes(fRegistry, nil, stage);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    impl.Concurrency := 2;
+    // two agents at the same time, which would never stop by themselves
+    for i := 1 to 40 do
+      script.Call('list_files', '{}');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('a1', 'agent', '{"model":"m","prompt":"one","maxTurns":"20"}');
+    g.AddNode('a2', 'agent', '{"model":"m","prompt":"two","maxTurns":"20"}');
+    g.AddLink('t', 'out', 'a1', 'in');
+    g.AddLink('t', 'out', 'a2', 'in');
+    g.Settings := _JsonFast('{"maxUsd":0.005}');
+    svc.Save('pair', g.ToVariant);
+    id := svc.Start('pair', input, 0);
+    Check(impl.WaitFor(id, 20000));
+    res := svc.Run(id);
+    nodes := VariantSaveJson(res);
+    CheckEqual(_Safe(res)^.U['state'], 'failed', nodes);
+    Check(PosEx('budget', nodes) > 0, nodes);
+    // 0.005 is three answers: each agent may end the answer it was in
+    Check(script.Count >= 3, 'the budget was used');
+    Check(script.Count <= 4, 'and both agents stopped on it');
+    Check(_Safe(res)^.D['usd'] <= 0.008 + 1e-9, nodes);
+  finally
+    g.Free;
+    svc := nil;
+    stage.Free;
+    runner.Free;
     FreeAndNil(fRegistry);
     FreeAndNil(fDb);
   end;

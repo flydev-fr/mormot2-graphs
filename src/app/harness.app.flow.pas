@@ -32,6 +32,10 @@ uses
   harness.dom.agent,
   harness.dom.flow;
 
+const
+  /// TFlow.LeftUsd of a flow with no budget
+  NO_FLOW_LIMIT = 1e300;
+
 type
   TFlow = class;
 
@@ -43,6 +47,7 @@ type
     fKey, fPreviousError: RawUtf8;
     fIndex, fAttempt: integer;
     fCancel: ICancelToken;
+    fHeld: double;
   public
     /// the JSON result to be stored
     Output: variant;
@@ -68,6 +73,10 @@ type
     /// may be nil
     property Cancel: ICancelToken
       read fCancel;
+    /// tell what was spent so far, while the step is still running
+    // - it is counted against the budget of the flow at once, for the steps
+    // which run in parallel; Usd is still to be set, and replaces it at the end
+    procedure Spending(aUsd: double);
   end;
 
   /// the code of a step
@@ -115,15 +124,16 @@ type
     fSafe: TOSLightLock;
     fID: TID;
     fName: RawUtf8;
-    fSpent, fMaxUsd: double;
+    fSpent, fHeld, fMaxUsd: double;
     fUnpriced: boolean;
     fExecuted: integer;
     fActive: TRawUtf8DynArray;
     fOnJournal: TOnFlowJournal;
+    fOuter: TFlowContext;
     procedure Enter(const aKey: RawUtf8);
     procedure Leave(const aKey: RawUtf8);
     function CanStart(out aReason: RawUtf8): boolean;
-    procedure Spend(aUsd: double; aPriced: boolean);
+    procedure Spend(aUsd, aHeld: double; aPriced: boolean);
     function GetSpentUsd: double;
     function DoStep(const aStep: TFlowStep; aIndex: integer): TFlowResult;
   public
@@ -156,6 +166,12 @@ type
     // - previous executions of the same flow are included
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
+    /// what the steps which are running say they have spent so far
+    // - so that steps in parallel share one budget: see TFlowContext.Spending
+    procedure Hold(aUsd: double; aStep: TFlowContext = nil);
+    /// what may still be spent, the running steps included - NO_FLOW_LIMIT
+    // if MaxUsd is 0
+    function LeftUsd: double;
     /// total cost, previous executions and failed attempts included
     property SpentUsd: double
       read GetSpentUsd;
@@ -166,6 +182,11 @@ type
     // - stays 0 if the whole flow has been resumed from its journal
     property Executed: integer
       read fExecuted;
+    /// the step of another flow which executes this one, if any
+    // - what is spent here is told to it as it comes, and its budget is also
+    // the budget of this flow
+    property Outer: TFlowContext
+      read fOuter write fOuter;
     /// called each time an attempt is written to the journal
     // - a step read from the journal is not executed, so is not notified
     property OnJournal: TOnFlowJournal
@@ -297,6 +318,14 @@ begin
 end;
 
 
+{ TFlowContext }
+
+procedure TFlowContext.Spending(aUsd: double);
+begin
+  fFlow.Hold(aUsd, self);
+end;
+
+
 { TFlow }
 
 constructor TFlow.Create(const aRepository: IFlowRepository;
@@ -341,10 +370,53 @@ begin
   end;
 end;
 
-procedure TFlow.Spend(aUsd: double; aPriced: boolean);
+procedure TFlow.Hold(aUsd: double; aStep: TFlowContext);
 begin
   fSafe.Lock;
   try
+    fHeld := fHeld + aUsd;
+    // a step may be told from several threads
+    if aStep <> nil then
+      aStep.fHeld := aStep.fHeld + aUsd;
+  finally
+    fSafe.UnLock;
+  end;
+  if fOuter <> nil then
+    fOuter.Spending(aUsd);
+end;
+
+function TFlow.LeftUsd: double;
+var
+  outer: double;
+begin
+  if fMaxUsd <= 0 then
+  begin
+    if fOuter <> nil then
+      result := fOuter.Flow.LeftUsd
+    else
+      result := NO_FLOW_LIMIT;
+    exit;
+  end;
+  fSafe.Lock;
+  try
+    result := fMaxUsd - fSpent - fHeld;
+  finally
+    fSafe.UnLock;
+  end;
+  if fOuter <> nil then
+  begin
+    outer := fOuter.Flow.LeftUsd;
+    if outer < result then
+      result := outer;
+  end;
+end;
+
+procedure TFlow.Spend(aUsd, aHeld: double; aPriced: boolean);
+begin
+  fSafe.Lock;
+  try
+    // what the step held is now what it spent
+    fHeld := fHeld - aHeld;
     fSpent := fSpent + aUsd;
     if not aPriced then
       fUnpriced := true;
@@ -352,6 +424,10 @@ begin
   finally
     fSafe.UnLock;
   end;
+  // what was not told yet
+  if (fOuter <> nil) and
+     (aUsd <> aHeld) then
+    fOuter.Spending(aUsd - aHeld);
 end;
 
 function TFlow.GetSpentUsd: double;
@@ -370,8 +446,7 @@ begin
   if (fCancel <> nil) and
      fCancel.Cancelled then
     aReason := 'cancelled'
-  else if (fMaxUsd > 0) and
-          (SpentUsd >= fMaxUsd) then
+  else if LeftUsd <= 0 then
     aReason := 'budget exhausted'
   else if (fMaxUsd > 0) and
           fUnpriced then
@@ -459,7 +534,7 @@ begin
         rec.Usd := ctx.Usd;
         rec.Priced := ctx.Priced;
         rec.Session := ctx.Session;
-        Spend(ctx.Usd, ctx.Priced);
+        Spend(ctx.Usd, ctx.fHeld, ctx.Priced);
         fRepository.Save(rec);
         if Assigned(fOnJournal) then
           fOnJournal(self, rec);

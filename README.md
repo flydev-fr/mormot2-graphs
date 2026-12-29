@@ -158,7 +158,7 @@ A graph which calls itself, directly or not, is refused before any of its nodes 
 which waits for an approval leaves its place to another run.
 
 A graph may have `settings` too: `onFailure` names the graph started when one of its runs fails,
-and `maxUsd` is the budget of a run.
+and `maxUsd` is the budget of a run. Nodes which run at the same time share it as they spend: an agent tells each answer it paid, and stops once nothing is left for all; a program has what it may spend kept aside when it starts, since it tells its cost at its end; a graph which is called tells its caller as it goes. Two agents may each end the answer they were in, so a run can go over by one answer for each node in parallel.
 
 A secret is never written in a graph: a node has the name of a secret, which is asked to an
 `ISecretStore` when it runs - by default the environment variables whose name starts with

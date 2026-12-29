@@ -94,6 +94,18 @@ type
   TOnAgentPermission = function(const aAgent, aTool, aArgs: RawUtf8;
     out aReason: RawUtf8): boolean of object;
 
+  /// counts what a session costs against a budget which others share
+  // - e.g. the steps of a flow which run at the same time
+  // - should be thread-safe
+  IAgentMeter = interface
+    ['{6B0F0C5E-2B7C-4C55-9B0B-5B1B5B8E7A21}']
+    /// called after each answer which has a known cost
+    procedure Spent(aUsd: double);
+    /// what may still be spent by all: the session stops once it is not
+    // above zero
+    function Left: double;
+  end;
+
   /// execute some agents
   // - Run() can be called from several threads, if the client, the toolboxes
   // and the callbacks can
@@ -109,12 +121,12 @@ type
     procedure CheckAgent(aAgent: TAgent; aBudget: boolean);
     function Execute(aAgent: TAgent; const aPrompt: RawUtf8;
       const aCancel: ICancelToken; aDeadline: Int64;
-      aBudget: double): TOrmAgentSession;
+      aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
     function Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
       const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
     function CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
       const aCall: TLlmToolCall; const aCancel: ICancelToken;
-      aDeadline: Int64; aBudget: double): RawUtf8;
+      aDeadline: Int64; aBudget: double; const aMeter: IAgentMeter): RawUtf8;
   public
     constructor Create(const aClient: ILlmClient); reintroduce;
     destructor Destroy; override;
@@ -122,8 +134,11 @@ type
     // - the result is owned by the caller
     // - raise EAgent on invalid definition: anything happening during the
     // execution is reported in the Stop and Error properties
+    // - aMeter is told each cost as it comes, and stops the session once
+    // nothing is left of a budget which others share
     function Run(aAgent: TAgent; const aPrompt: RawUtf8;
-      const aCancel: ICancelToken = nil): TOrmAgentSession;
+      const aCancel: ICancelToken = nil;
+      const aMeter: IAgentMeter = nil): TOrmAgentSession;
     /// false if only an agent with its own client can be answered
     function HasClient: boolean;
     /// the models cost, needed for TAgentLimits.MaxUsd
@@ -325,10 +340,10 @@ begin
 end;
 
 function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
-  const aCancel: ICancelToken): TOrmAgentSession;
+  const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
   CheckAgent(aAgent, false);
-  result := Execute(aAgent, aPrompt, aCancel, 0, NO_BUDGET);
+  result := Execute(aAgent, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
 end;
 
 function TAgentRunner.Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
@@ -371,7 +386,7 @@ end;
 
 function TAgentRunner.CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
   const aCall: TLlmToolCall; const aCancel: ICancelToken; aDeadline: Int64;
-  aBudget: double): RawUtf8;
+  aBudget: double; const aMeter: IAgentMeter): RawUtf8;
 var
   reason: RawUtf8;
   args: TDocVariantData;
@@ -392,7 +407,7 @@ begin
       if sub = nil then
         EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
       child := Execute(sub, ToolArg(args, 'task'), aCancel, aDeadline,
-        aBudget - aSession.Usd);
+        aBudget - aSession.Usd, aMeter);
       n := length(aSession.Children);
       SetLength(aSession.Children, n + 1);
       aSession.Children[n] := child;
@@ -421,7 +436,7 @@ end;
 
 function TAgentRunner.Execute(aAgent: TAgent; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; aDeadline: Int64;
-  aBudget: double): TOrmAgentSession;
+  aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
 var
   req: TLlmChatRequest;
   resp: TLlmChatResponse;
@@ -437,7 +452,9 @@ var
       session.Stop := asCancelled
     else if Expired(aDeadline) then
       session.Stop := asTimeout
-    else if session.Usd >= aBudget then
+    else if (session.Usd >= aBudget) or
+            ((aMeter <> nil) and
+             (aMeter.Left <= 0)) then
       session.Stop := asBudget;
     result := session.Stop <> asNone;
   end;
@@ -494,7 +511,11 @@ begin
         session.CompletionTokens + resp.Usage.CompletionTokens;
       if fPrices.Cost(aAgent.Model, resp.Usage, usd) and
          (resp.Usage.PromptTokens + resp.Usage.CompletionTokens > 0) then
-        session.Usd := session.Usd + usd
+      begin
+        session.Usd := session.Usd + usd;
+        if aMeter <> nil then
+          aMeter.Spent(usd);
+      end
       else
       begin
         session.Priced := false;
@@ -536,7 +557,7 @@ begin
           msg := LlmMessage(lrTool, 'Error: not executed')
         else
           msg := LlmMessage(lrTool, CallTool(aAgent, session,
-            resp.ToolCalls[i], aCancel, aDeadline, aBudget));
+            resp.ToolCalls[i], aCancel, aDeadline, aBudget, aMeter));
         msg.ToolCallId := resp.ToolCalls[i].Id;
         msg.Name := resp.ToolCalls[i].Name;
         session.AddMessage(msg);

@@ -180,6 +180,33 @@ begin
   fProcess := aProcess;
 end;
 
+type
+  /// the budget of a flow, as a session sees it from one of its steps
+  TStepMeter = class(TInterfacedObject, IAgentMeter)
+  protected
+    fContext: TFlowContext;
+  public
+    constructor Create(aContext: TFlowContext);
+    procedure Spent(aUsd: double);
+    function Left: double;
+  end;
+
+constructor TStepMeter.Create(aContext: TFlowContext);
+begin
+  inherited Create;
+  fContext := aContext;
+end;
+
+procedure TStepMeter.Spent(aUsd: double);
+begin
+  fContext.Spending(aUsd);
+end;
+
+function TStepMeter.Left: double;
+begin
+  result := fContext.Flow.LeftUsd;
+end;
+
 function TAgentStage.Execute(aContext: TFlowContext;
   const aDef: TAgentStageDef; const aPrompt, aTree: RawUtf8): TAgentStageResult;
 var
@@ -207,7 +234,9 @@ begin
     agent := TAgent.Create(aDef.Name, aDef.Model, aDef.SystemPrompt, tools);
     agent.Limits := aDef.Limits;
     agent.Client := aDef.Client;
-    session := fRunner.Run(agent, aPrompt, aContext.Cancel);
+    // what it costs is known to the other steps as it comes
+    session := fRunner.Run(agent, aPrompt, aContext.Cancel,
+      TStepMeter.Create(aContext));
     aContext.Usd := aContext.Usd + session.Usd;
     aContext.Priced := aContext.Priced and
                        session.Priced;

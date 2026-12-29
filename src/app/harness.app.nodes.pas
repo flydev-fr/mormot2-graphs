@@ -1855,6 +1855,7 @@ var
   tree, prompt, txt, server, tools, prog, kind, address, sent: RawUtf8;
   key: SpiUtf8;
   err: integer;
+  cap, left: double;
 begin
   if not (aRun.Host is TFlowContext) then
     EGraph.RaiseUtf8('% needs a workflow step', [self]);
@@ -1997,9 +1998,23 @@ begin
     def.Tools := nil;
     if TrimU(def.SystemPrompt) <> '' then
       prompt := FormatUtf8('%'#10#10'%', [def.SystemPrompt, prompt]);
+    // a program tells its cost at its end: what it may spend is kept aside
+    // from now, for the nodes which run at the same time
+    cap := def.Limits.MaxUsd;
+    left := TFlowContext(aRun.Host).Flow.LeftUsd;
+    if left < NO_FLOW_LIMIT then
+    begin
+      if left <= 0 then
+        EGraph.RaiseUtf8('Node [%] is not executed: the budget is spent',
+          [aRun.NodeId]);
+      if (cap <= 0) or
+         (cap > left) then
+        cap := left;
+      TFlowContext(aRun.Host).Spending(cap);
+    end;
     res := fStage.ExecuteWith(TFlowContext(aRun.Host),
       fOnProgram(prog, def.Model, TrimU(aRun.Param('account')),
-        def.Limits.MaxUsd, server, tools),
+        cap, server, tools),
       aRun.NodeId, prompt, tree, aRun.ParamBool('write'));
     aRun.Output := _ObjFast([
       'answer', res.Answer,

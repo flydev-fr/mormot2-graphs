@@ -97,6 +97,7 @@ type
     procedure MaxTurns;
     procedure Timeout;
     procedure Budget;
+    procedure SharedBudget;
     procedure Cancellation;
     procedure Permissions;
     procedure Retries;
@@ -485,6 +486,49 @@ begin
     Check(s.Stop = asTimeout);
     CheckEqual(fScript.Count, 1);
     Check(s.ElapsedMs >= 30);
+  finally
+    s.Free;
+  end;
+end;
+
+type
+  TFakeMeter = class(TInterfacedObject, IAgentMeter)
+  public
+    Total, Others, Mine: double;
+    procedure Spent(aUsd: double);
+    function Left: double;
+  end;
+
+procedure TFakeMeter.Spent(aUsd: double);
+begin
+  Mine := Mine + aUsd;
+end;
+
+function TFakeMeter.Left: double;
+begin
+  result := Total - Others - Mine;
+end;
+procedure TTestSession.SharedBudget;
+var
+  s: TOrmAgentSession;
+  meter: TFakeMeter;
+  keep: IAgentMeter;
+begin
+  // another one already spent 0.002 of the 0.005 which they share
+  meter := TFakeMeter.Create;
+  keep := meter;
+  meter.Total := 0.005;
+  meter.Others := 0.002;
+  fScript.Call('list_files', '{}');
+  fScript.Call('list_files', '{}');
+  fScript.Call('list_files', '{}');
+  fScript.Say('too expensive');
+  s := fRunner.Run(fAgent, 'work', nil, keep);
+  try
+    Check(s.Stop = asBudget);
+    CheckSame(s.Usd, 0.004);
+    CheckSame(meter.Mine, 0.004, 1e-9, 'each answer was told');
+    CheckEqual(fScript.Count, 2);
   finally
     s.Free;
   end;
