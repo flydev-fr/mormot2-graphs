@@ -456,6 +456,7 @@ type
     /// returns false if there is no such graph
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
     /// forget the runs of a graph but its aKeep last ones, with their journal
+    // and the sessions of their agents: the files they stored stay
     // - a run in execution is kept - returns how many were forgotten
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
     /// the graphs which have runs, removed ones included

@@ -268,7 +268,7 @@ hand.
 A daily schedule which was missed by more than ten minutes waits for the next day, and the time
 of a schedule is the local time of the machine. The state of a run is stored at most five times
 a second while it runs: after a crash, the last nodes are known by their journal, and executed
-again only if they had not ended. `Prune` also forgets the runs of the graphs which were removed.
+again only if they had not ended. `Prune` also forgets the runs of the graphs which were removed, and with each run the sessions of its agents, those of the agents they called included. The files which agents stored are kept: they are shared by their content, and nothing says yet which ones are no longer used.
 
 Checked: the tests on Windows and on Linux (WSL) with Free Pascal; `graphd` started on both,
 listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C; a graph

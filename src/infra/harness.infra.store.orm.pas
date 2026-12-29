@@ -663,8 +663,11 @@ var
   runs: TOrmGraphRunObjArray;
   name: RawUtf8;
   i: PtrInt;
+  pruned: boolean;
+  left: Int64;
 begin
   result := 0;
+  pruned := false;
   if aKeep < 0 then
     aKeep := 0;
   runs := nil;
@@ -677,6 +680,12 @@ begin
         continue;
       // its journal, and the journals of the graphs it called
       FormatUtf8('graph/%/%', [aGraph, runs[i].IDValue], name);
+      // what its agents said, which nothing else shows
+      fOrm.ExecuteFmt('delete from AgentSession where RowID in (select Session ' +
+        'from FlowStep where Session<>0 and Flow in (select RowID from Flow ' +
+        'where Name=? or substr(Name,1,?)=?))', [],
+        [name, length(name) + 1, name + '/']);
+      pruned := true;
       fOrm.ExecuteFmt('delete from FlowStep where Flow in (select RowID ' +
         'from Flow where Name=? or substr(Name,1,?)=?)', [],
         [name, length(name) + 1, name + '/']);
@@ -685,6 +694,16 @@ begin
       if fOrm.Delete(TOrmGraphRun, runs[i].IDValue) then
         inc(result);
     end;
+    // and what the agents they called said, whatever the depth
+    if pruned then
+      for i := 1 to 8 do
+      begin
+        left := fOrm.TableRowCount(TOrmAgentSession);
+        fOrm.ExecuteFmt('delete from AgentSession where ParentSession<>0 and ' +
+          'ParentSession not in (select RowID from AgentSession)', [], []);
+        if fOrm.TableRowCount(TOrmAgentSession) = left then
+          break;
+      end;
   finally
     ObjArrayClear(runs);
   end;

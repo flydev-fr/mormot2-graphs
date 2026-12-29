@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure PruneSessions;
     procedure ApprovalInCalledGraph;
     procedure SharedBudget;
     procedure AgentLocalModels;
@@ -5291,6 +5292,81 @@ begin
     g.Free;
     svc := nil;
     Close;
+  end;
+end;
+
+procedure TTestGraph.PruneSessions;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  g: TGraphDef;
+  input: variant;
+  one, two: Int64;
+  s: TOrmAgentSession;
+
+  function SessionOf(aRun: Int64): Int64;
+  var
+    nodes: PDocVariantData;
+    n: integer;
+  begin
+    result := 0;
+    nodes := _Safe(_Safe(svc.Run(aRun))^.Value['nodes']);
+    for n := 0 to nodes^.Count - 1 do
+      if _Safe(nodes^.Values[n])^.U['id'] = 'a' then
+        result := _Safe(_Safe(nodes^.Values[n])^.Value['output'])^.I['session'];
+  end;
+
+  function Known(aSession: Int64): boolean;
+  begin
+    s := fDb.Sessions.Load(aSession);
+    result := s <> nil;
+    s.Free;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  RegisterBaseNodes(fRegistry, nil, stage);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('a', 'agent', '{"model":"m","prompt":"work"}');
+    g.AddLink('t', 'out', 'a', 'in');
+    svc.Save('talk', g.ToVariant);
+    script.Say('first');
+    one := svc.Start('talk', input, 0);
+    Check(impl.WaitFor(one, 10000));
+    script.Say('second');
+    two := svc.Start('talk', input, 0);
+    Check(impl.WaitFor(two, 10000));
+    one := SessionOf(one);
+    two := SessionOf(two);
+    Check(one <> 0);
+    Check(two <> 0);
+    Check(one <> two);
+    Check(Known(one));
+    Check(Known(two));
+    // the session of a run goes with it
+    CheckEqual(svc.Prune(1), 1);
+    Check(not Known(one), 'forgotten with its run');
+    Check(Known(two), 'the run which is kept keeps its own');
+  finally
+    g.Free;
+    svc := nil;
+    stage.Free;
+    runner.Free;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
   end;
 end;
 
