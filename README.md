@@ -236,7 +236,9 @@ again only if they had not ended. `Prune` also forgets the runs of the graphs wh
 Checked: the tests on Windows and on Linux (WSL) with Free Pascal; `graphd` started on both,
 listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C; a graph
 saved, run and followed on `graphd` under Linux by an editor on Windows, and a secret stored
-there, whose value is not found in the database files.
+there, whose value is not found in the database files; `graphd` under Linux killed while a run
+waited for an approval, then started again: the run went on, asked again, and completed once
+answered from the editor.
 
 Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
