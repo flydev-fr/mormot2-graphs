@@ -3406,6 +3406,21 @@ begin
     CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
       'completed', last);
     Check(PosEx('"html":"<p>Only</p>"', last) > 0, last);
+    Check(PosEx('"text":"Only"', last) > 0, last);
+    // a page is also given as what a reader sees of it
+    http.Bodies[1] := '{"id":"m1","snippet":"short","payload":{"mimeType":"text/html",' +
+      '"body":{"data":"' + BinToBase64uri('<html><style>p{color:red}</style>' +
+      '<p>Dear  Ada,</p><div>1 &lt; 2 &amp; <b>bold</b><br>next</div></html>') +
+      '"}}}';
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'completed', last);
+    Check(PosEx('"text":"Dear Ada,\n\n1 < 2 & bold\nnext"', last) > 0, last);
+    Check(PosEx('color:red', StringReplaceAll(last, '"html":', '')) > 0);
+    // a mail without any part has its first words
+    http.Bodies[1] := '{"id":"m1","snippet":"only a snippet","payload":{}}';
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'completed', last);
+    Check(PosEx('"text":"only a snippet"', last) > 0, last);
     CheckEqual(Call('{"operation":"read","credential":"box","id":"m1/../x"}'),
       'failed');
     CheckEqual(Call('{"operation":"read","credential":"box","id":""}'),
@@ -3640,12 +3655,12 @@ begin
     http.Bodies[1] := '{"id":"a1","payload":{"headers":[' +
       '{"name":"Subject","value":"Old"},{"name":"From","value":"x@example.org"}]}}';
     http.Parts[2] := 'messages/a2';
-    http.Bodies[2] := '{"id":"a2","payload":{"headers":[' +
+    http.Bodies[2] := '{"id":"a2","snippet":"the whole text","payload":{"headers":[' +
       '{"name":"Subject","value":"Fresh"},{"name":"From","value":"ada@example.org"}]}}';
     CheckEqual(triggers.PollTick(t0 + 30 * minute), 0);
     CheckEqual(triggers.PollError('mails', 'new'), '');
-    Check(length(http.Calls) >= 3);
-    if length(http.Calls) >= 3 then
+    CheckEqual(length(http.Calls), 2, 'the token, then the list only');
+    if length(http.Calls) >= 2 then
     begin
       CheckEqual(http.Calls[1].Url, 'https://gmail.googleapis.com/gmail/v1/' +
         'users/me/messages?maxResults=3&q=is%3Aunread');
@@ -3659,6 +3674,7 @@ begin
     Check(impl.WaitFor(_Safe(_Safe(runs)^.Values[0])^.I['id'], 10000));
     said := VariantSaveJson(svc.Run(_Safe(_Safe(runs)^.Values[0])^.I['id']));
     Check(PosEx('a2 Fresh ada@example.org', said) > 0, said);
+    Check(PosEx('"text":"the whole text"', said) > 0, said);
     Check(PosEx('tok-1', said) = 0);
     // started by a user, it gives the most recent mail to try the graph with
     runs := _ObjFast([]);
