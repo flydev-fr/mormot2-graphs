@@ -728,6 +728,7 @@ constructor TEmailNode.Create(const aMail: IMailPort);
 begin
   inherited Create('email.send', 'Send a mail', 'Sends a mail', 'Network',
     'mail-send-symbolic', 'orange');
+  Gives(['to', 'subject', 'sent']);
   fMail := aMail;
   AddInput('in', 'Value');
   AddOutput('out', 'Sent');
@@ -785,6 +786,7 @@ begin
   inherited Create('file.read', 'Read a file',
     'The text of a file of the folder of the graphs', 'Files',
     'document-open-symbolic', 'slate');
+  Gives(['path', 'text', 'bytes']);
   fRoot := aRoot;
   AddInput('in', 'Value');
   AddOutput('out', 'File');
@@ -820,6 +822,7 @@ begin
   inherited Create('file.write', 'Write a file',
     'Writes a text into the folder of the graphs', 'Files',
     'document-save-symbolic', 'slate');
+  Gives(['path', 'bytes']);
   fRoot := aRoot;
   AddInput('in', 'Value');
   AddOutput('out', 'File');
@@ -859,6 +862,7 @@ begin
   inherited Create('speech', 'Speech',
     'Says a text into a sound file, with a server of voices', 'Network',
     'audio-speakers-symbolic', 'orange');
+  Gives(['path', 'bytes', 'type']);
   fHttp := aHttp;
   fRoot := aRoot;
   AddInput('in', 'Text');
@@ -982,6 +986,7 @@ begin
   inherited Create('http.request', 'HTTP request',
     'Calls a server and returns its answer', 'Network',
     'network-transmit-receive-symbolic', 'orange');
+  Gives(['status', 'body', 'headers']);
   fHttp := aHttp;
   fRenewLock.Init;
   AddInput('in', 'Call');
@@ -1841,6 +1846,7 @@ constructor TAgentNode.Create(aStage: TAgentStage);
 begin
   inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
     'avatar-default-symbolic', 'blue');
+  Gives(['answer', 'tree', 'session']);
   fStage := aStage;
   AddInput('in', 'Task');
   AddInput('files', 'Files', 'files');

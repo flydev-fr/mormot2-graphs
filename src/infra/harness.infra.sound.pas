@@ -112,6 +112,7 @@ begin
   inherited Create('sound.play', 'Play a sound',
     'Plays a WAV file of the graphs on this computer', 'Files',
     'audio-volume-high-symbolic', 'slate');
+  Gives(['path', 'seconds']);
   fRoot := aRoot;
   fSafe.Init;
   AddInput('in', 'File');

@@ -6905,6 +6905,9 @@ begin
     e := _Safe(_Safe(catalog)^.Values[3]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');
+    // what a kind always gives is told before any run, and nothing when it varies
+    CheckEqual(_Safe(_Safe(catalog)^.Values[1])^.A['gives']^.ToCsv, 'status,body,headers');
+    CheckEqual(_Safe(e^.Value['gives'])^.Count, 0);
     // a draft can be stored, even if it can not be executed yet
     g.AddNode('x', 'unknown.kind');
     errors := svc.Validate(g.ToVariant);

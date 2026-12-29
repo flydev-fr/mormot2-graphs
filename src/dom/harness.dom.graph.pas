@@ -131,6 +131,9 @@ type
     Inputs: TNodePortDynArray;
     Outputs: TNodePortDynArray;
     Fields: TNodeFieldDynArray;
+    /// the members of what this kind gives, when they are always the same
+    // - an editor offers them before the node ever ran
+    Gives: TRawUtf8DynArray;
   end;
   TNodeKindInfoDynArray = array of TNodeKindInfo;
 
@@ -227,6 +230,7 @@ type
     procedure AddInput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json'; aMany: boolean = false);
     procedure Required(const aFields: array of RawUtf8);
+    procedure Gives(const aNames: array of RawUtf8);
     procedure AddOutput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json');
     procedure AddField(const aName, aCaption: RawUtf8;
@@ -1152,6 +1156,14 @@ begin
   fInfo.Version := 1;
 end;
 
+procedure TNodeKind.Gives(const aNames: array of RawUtf8);
+var
+  i: PtrInt;
+begin
+  for i := 0 to high(aNames) do
+    AddRawUtf8(fInfo.Gives, aNames[i]);
+end;
+
 procedure TNodeKind.Required(const aFields: array of RawUtf8);
 var
   i, f: PtrInt;
@@ -1271,9 +1283,12 @@ end;
 
 function ToVariant(const aInfo: TNodeKindInfo): variant;
 var
-  fields, choices: variant;
+  fields, choices, gives: variant;
   i, j: PtrInt;
 begin
+  TDocVariantData(gives).InitFast(dvArray);
+  for i := 0 to high(aInfo.Gives) do
+    TDocVariantData(gives).AddItemText(aInfo.Gives[i]);
   TDocVariantData(fields).InitFast(length(aInfo.Fields), dvArray);
   for i := 0 to high(aInfo.Fields) do
   begin
@@ -1298,6 +1313,7 @@ begin
     'accent', aInfo.Accent,
     'inputs', PortsToVariant(aInfo.Inputs),
     'outputs', PortsToVariant(aInfo.Outputs),
+    'gives', gives,
     'fields', fields]);
 end;
 
