@@ -15,6 +15,11 @@ uses
   mormot.net.sock,
   mormot.net.http,
   mormot.net.client,
+  {$ifdef OSPOSIX}
+  // without it no https address is reached out of Windows
+  mormot.lib.openssl11,
+  mormot.crypt.openssl,
+  {$endif OSPOSIX}
   harness.dom.graph;
 
 type
