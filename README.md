@@ -261,7 +261,7 @@ the process ended is executed again: `email.send` and `gmail` may then send twic
 
 A run which the process left while it only waited - for an approval, or in a `wait` node - goes on
 when `graphd` starts again: `TGraphService.Recover` executes it again, where what was done is
-reused, the approval asks again and the wait starts from its beginning. A run which was executing
+reused, the approval asks again and the wait goes on from where it was: what was waited before the process left is not waited again, and a wait which is over is given at once. A wait which was stopped by hand, then started again, starts from its beginning. A run which was executing
 anything else stays interrupted, since what its node did is not known: it is started again by
 hand.
 

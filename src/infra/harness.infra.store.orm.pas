@@ -63,6 +63,8 @@ type
     procedure Save(aStep: TOrmFlowStep);
     function FindCompleted(aFlow: TID; const aKey, aFingerprint: RawUtf8;
       aStep: TOrmFlowStep): boolean;
+    function InterruptedSince(aFlow: TID; const aKey, aFingerprint: RawUtf8;
+      aBefore: TID): Int64;
     function Steps(aFlow: TID): TOrmFlowStepObjArray;
     function Spent(aFlow: TID): double;
   end;
@@ -331,6 +333,28 @@ begin
   result := fOrm.Retrieve(
     'Flow=? and Key=? and Fingerprint=? and State=? order by RowID desc limit 1',
     [], [aFlow, aKey, aFingerprint, ord(fsCompleted)], aStep);
+end;
+
+function TFlowRepositoryOrm.InterruptedSince(aFlow: TID;
+  const aKey, aFingerprint: RawUtf8; aBefore: TID): Int64;
+var
+  list: TOrmFlowStepObjArray;
+  i: PtrInt;
+begin
+  result := 0;
+  list := nil;
+  fOrm.RetrieveListObjArray(list, TOrmFlowStep,
+    'Flow=? and Key=? and Fingerprint=? and RowID<? order by RowID desc limit 50',
+    [aFlow, aKey, aFingerprint, aBefore]);
+  try
+    for i := 0 to high(list) do
+      if list[i].State = fsInterrupted then
+        result := list[i].StartedAt
+      else
+        break;
+  finally
+    ObjArrayClear(list);
+  end;
 end;
 
 function TFlowRepositoryOrm.Steps(aFlow: TID): TOrmFlowStepObjArray;

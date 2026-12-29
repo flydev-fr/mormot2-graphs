@@ -2102,7 +2102,7 @@ end;
 
 procedure TWaitNode.Execute(aRun: TNodeRun);
 var
-  left: Int64;
+  left, since: Int64;
   err: integer;
 begin
   left := Round(GetExtended(pointer(TrimU(aRun.Param('seconds'))), err) * 1000);
@@ -2111,6 +2111,17 @@ begin
      (left > 24 * 3600 * 1000) then
     EGraph.RaiseUtf8('[%] is not a number of seconds, up to one day',
       [aRun.Param('seconds')]);
+  // what was waited before the process left is not waited again
+  if aRun.Host is TFlowContext then
+  begin
+    since := TFlowContext(aRun.Host).InterruptedSince;
+    if since > 0 then
+    begin
+      since := UnixMSTimeUtc - since;
+      if since > 0 then
+        dec(left, since);
+    end;
+  end;
   left := GetTickCount64 + left;
   while GetTickCount64 < left do
   begin

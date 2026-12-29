@@ -112,6 +112,12 @@ type
     /// last completed step with those inputs - returns false if none
     function FindCompleted(aFlow: TID; const aKey, aFingerprint: RawUtf8;
       aStep: TOrmFlowStep): boolean;
+    /// when a step first started, if the process left it while it ran
+    // - looks at the attempts with those inputs before aBefore, from the last
+    // one, as long as they are fsInterrupted: 0 if the last one is not
+    // - as UnixMSTimeUtc
+    function InterruptedSince(aFlow: TID; const aKey, aFingerprint: RawUtf8;
+      aBefore: TID): Int64;
     /// all steps in execution order, to be freed by ObjArrayClear()
     function Steps(aFlow: TID): TOrmFlowStepObjArray;
     /// total cost of all attempts

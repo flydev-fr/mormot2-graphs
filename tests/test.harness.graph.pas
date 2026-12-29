@@ -2596,8 +2596,10 @@ var
   svc: IGraphService;
   g: TGraphDef;
   res, input: variant;
-  ask, waited, busy: Int64;
+  ask, waited, busy, tix: Int64;
   before: integer;
+  rec: TOrmGraphRun;
+  steps: TOrmFlowStepObjArray;
 
   function Stored(aRun: Int64; const aNode: RawUtf8): RawUtf8;
   var
@@ -2726,6 +2728,55 @@ begin
     CheckEqual(_Safe(svc.Run(waited))^.U['state'], 'completed');
     // "first" was done before: only "yes" and "after" were executed
     CheckEqual(fEcho.Count, before + 2);
+    // a wait which the process left goes on from where it was
+    g.Free;
+    g := TGraphDef.Create;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('w', 'wait', '{"seconds":"2"}');
+    g.AddLink('t', 'out', 'w', 'in');
+    svc.Save('long', g.ToVariant);
+    waited := svc.Start('long', input, 0);
+    Check(Reaches(waited, 'w', 'running'));
+    SleepHiRes(1200);
+    Crash([waited]);
+    // as the journal is when the process ends without a word
+    rec := TOrmGraphRun.Create;
+    try
+      Check(fDb.Graphs.LoadRun(waited, rec));
+      steps := fDb.Flows.Steps(rec.Flow);
+      try
+        for before := 0 to high(steps) do
+          if steps[before].State <> fsCompleted then
+          begin
+            steps[before].State := fsInterrupted;
+            steps[before].Error := '';
+            fDb.Flows.Save(steps[before]);
+          end;
+      finally
+        ObjArrayClear(steps);
+      end;
+    finally
+      rec.Free;
+    end;
+    tix := GetTickCount64;
+    CheckEqual(impl.Recover, 1);
+    Check(impl.WaitFor(waited, 10000));
+    tix := GetTickCount64 - tix;
+    CheckEqual(_Safe(svc.Run(waited))^.U['state'], 'completed');
+    Check(tix < 1500, 'what was waited is not waited again');
+    Check(tix > 300, 'and the rest is');
+    // started again by hand, it waits from its beginning
+    waited := svc.Start('long', input, 0);
+    Check(Reaches(waited, 'w', 'running'));
+    svc.Stop(waited);
+    Check(impl.WaitFor(waited, 10000));
+    SleepHiRes(300);
+    tix := GetTickCount64;
+    svc.Start('', input, waited);
+    Check(impl.WaitFor(waited, 10000));
+    tix := GetTickCount64 - tix;
+    CheckEqual(_Safe(svc.Run(waited))^.U['state'], 'completed');
+    Check(tix >= 1900, 'a stopped wait is a new one');
     // a graph which was removed meanwhile leaves its run as it is
     ask := svc.Start('ask', input, 0);
     Check(Asked(ask));

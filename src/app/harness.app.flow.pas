@@ -48,6 +48,8 @@ type
     fIndex, fAttempt: integer;
     fCancel: ICancelToken;
     fHeld: double;
+    fStep: TID;
+    fFingerprint: RawUtf8;
   public
     /// the JSON result to be stored
     Output: variant;
@@ -73,6 +75,10 @@ type
     /// may be nil
     property Cancel: ICancelToken
       read fCancel;
+    /// when this step first started, if the process left while it ran and
+    // it is now executed again - 0 otherwise, as UnixMSTimeUtc
+    // - so that a step which only waits does not wait from its beginning
+    function InterruptedSince: Int64;
     /// tell what was spent so far, while the step is still running
     // - it is counted against the budget of the flow at once, for the steps
     // which run in parallel; Usd is still to be set, and replaces it at the end
@@ -320,6 +326,12 @@ end;
 
 { TFlowContext }
 
+function TFlowContext.InterruptedSince: Int64;
+begin
+  result := fFlow.fRepository.InterruptedSince(fFlow.fID, fKey, fFingerprint,
+    fStep);
+end;
+
 procedure TFlowContext.Spending(aUsd: double);
 begin
   fFlow.Hold(aUsd, self);
@@ -514,6 +526,8 @@ begin
         rec.State := fsRunning;
         rec.StartedAt := UnixMSTimeUtc;
         fRepository.Save(rec);
+        ctx.fStep := rec.IDValue;
+        ctx.fFingerprint := aStep.Fingerprint;
         if Assigned(fOnJournal) then
           fOnJournal(self, rec);
         start := GetTickCount64;
