@@ -271,7 +271,7 @@ credential and its consent were executed against the scripted server of the test
 provider on the same machine, never a real one, and two nodes renewing
 the same token at once were not tested.
 
-Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending, and `trigger.gmail` starting a graph which sent back the text of each new mail. Not checked: `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
+Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending, and `trigger.gmail` starting a graph which sent back the text of each new mail. `mcp.call` was executed against the MCP server of mormot2-ai for the revision of 2026-07-28, and against the scripted server of the tests for the other one. Not checked: `mcp.call` with a server of someone else, `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a
