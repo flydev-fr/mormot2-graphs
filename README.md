@@ -127,6 +127,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 |---|---|
 | `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called |
 | `http.request` | calls a server, with a bearer, basic or header authentication from a secret, or OAuth2 |
+| `gmail` | sends, searches or reads the mails of a Google account, with an `oauth2` credential kept for `gmail.googleapis.com`; scopes `gmail.send` to send, `gmail.readonly` to search and read |
 | `agent` | a model working on a prompt, with stored files |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
@@ -244,7 +245,7 @@ changing the master key of the secrets;
 an approval inside a called graph; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before
-the process ended is executed again: `email.send` may then send twice.
+the process ended is executed again: `email.send` and `gmail` may then send twice.
 
 A run which the process left while it only waited - for an approval, or in a `wait` node - goes on
 when `graphd` starts again: `TGraphService.Recover` executes it again, where what was done is
@@ -268,7 +269,7 @@ credential and its consent were executed against the scripted server of the test
 provider on the same machine, never a real one, and two nodes renewing
 the same token at once were not tested.
 
-Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
+Not checked: `gmail` with Google (only the scripted server of the tests answered it), `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a

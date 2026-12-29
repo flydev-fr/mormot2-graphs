@@ -71,6 +71,8 @@ type
     TokenStatus: integer;
     TokenBody: RawUtf8;
     Refuse: integer;
+    /// what an URL with one of these texts answers
+    Parts, Bodies: TRawUtf8DynArray;
     Safe: TLightLock;
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
   end;
@@ -132,6 +134,7 @@ type
     procedure ChildEvents;
     procedure Credentials;
     procedure Consent;
+    procedure Gmail;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -219,6 +222,12 @@ begin
     aReply.Status := Status;
     aReply.Body := Body;
     aReply.Headers := 'Content-Type: application/json';
+    for n := 0 to high(Parts) do
+      if PosEx(Parts[n], aCall.Url) > 0 then
+      begin
+        aReply.Body := Bodies[n];
+        break;
+      end;
     if PosEx('/token', aCall.Url) > 0 then
     begin
       aReply.Status := TokenStatus;
@@ -3222,6 +3231,226 @@ begin
     fSlowService.Events(aRun, 0);
 end;
 
+procedure TTestGraph.Gmail;
+var
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  impl: TGraphService;
+  svc: IGraphService;
+  http: TFakeHttp;
+  port: IHttpPort;
+  g: TGraphDef;
+  input: variant;
+  last, mime, meta: RawUtf8;
+  before: PtrInt;
+
+  function Call(const aParams: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+    all: RawUtf8;
+  begin
+    before := length(http.Calls);
+    g.Nodes[1].Params := _JsonFast(aParams);
+    svc.Save('mail', g.ToVariant);
+    id := svc.Start('mail', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    res := svc.Run(id);
+    last := VariantSaveJson(res);
+    all := last + VariantSaveJson(svc.Events(id, 0));
+    Check(PosEx('s3cret', all) = 0, 'no secret of a client');
+    Check(PosEx('refresh-', all) = 0, 'no refresh token');
+    Check(PosEx('tok-', all) = 0, 'no token');
+    if _Safe(res)^.U['state'] <> 'completed' then
+      result := 'failed'
+    else
+      result := 'completed';
+  end;
+
+  function Raw(aCall: PtrInt): RawUtf8;
+  begin
+    result := '';
+    if aCall < length(http.Calls) then
+      result := Base64uriToBin(
+        _Safe(_JsonFast(http.Calls[aCall].Body))^.U['raw']);
+  end;
+
+  procedure Route(const aPart, aBody: RawUtf8);
+  var
+    n: PtrInt;
+  begin
+    n := length(http.Parts);
+    SetLength(http.Parts, n + 1);
+    SetLength(http.Bodies, n + 1);
+    http.Parts[n] := aPart;
+    http.Bodies[n] := aBody;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{"id":"m9","threadId":"t9"}';
+  http.TokenStatus := 200;
+  http.TokenBody := '{"access_token":"tok-1","expires_in":3600}';
+  RegisterBaseNodes(fRegistry, port, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    svc.SetCredential('box', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://oauth2.example.org/token","clientId":"me.apps",' +
+      '"clientSecret":"client-s3cret","refreshToken":"refresh-1"}',
+      'gmail.googleapis.com');
+    svc.SetCredential('other', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://oauth2.example.org/token","clientId":"me.apps",' +
+      '"refreshToken":"refresh-2"}', 'api.example.org');
+    svc.SetCredential('key', '{"kind":"bearer","token":"tok-key"}', '');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('m', 'gmail');
+    g.AddLink('t', 'out', 'm', 'in');
+    // a mail is sent as the account of the credential
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"ada@example.org, bob@example.org",' +
+      '"subject":"R\u00e9sum\u00e9 of the week, with a subject which is long ' +
+      'enough to need more than one word","body":"Bonjour \u00e9t\u00e9"}'),
+      'completed', last);
+    CheckEqual(length(http.Calls), 2);
+    if length(http.Calls) = 2 then
+    begin
+      CheckEqual(http.Calls[0].Url, 'https://oauth2.example.org/token');
+      CheckEqual(http.Calls[1].Method, 'POST');
+      CheckEqual(http.Calls[1].Url,
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+      Check(PosEx('Authorization: Bearer tok-1', http.Calls[1].Headers) > 0);
+      Check(PosEx('Content-Type: application/json', http.Calls[1].Headers) > 0);
+      mime := Raw(1);
+      Check(PosEx('To: ada@example.org, bob@example.org'#13#10, mime) = 1, mime);
+      Check(PosEx(#13#10'Subject: =?UTF-8?B?', mime) > 0, mime);
+      Check(PosEx('?='#13#10' =?UTF-8?B?', mime) > 0, 'several words');
+      Check(PosEx(#13#10'Content-Type: text/plain; charset=UTF-8'#13#10, mime) > 0);
+      Check(PosEx(#13#10#13#10 + BinToBase64('Bonjour ' + #$c3#$a9't'#$c3#$a9) +
+        #13#10, mime) > 0, mime);
+      Check(PosEx('From:', mime) = 0);
+    end;
+    Check(PosEx('"id":"m9"', last) > 0, last);
+    Check(PosEx('"sent":true', last) > 0);
+    // the token is kept, a plain subject stays as it is
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"ada@example.org","subject":"Plain","body":"<b>x</b>",' +
+      '"html":"true"}'), 'completed', last);
+    CheckEqual(length(http.Calls), 3);
+    mime := Raw(2);
+    Check(PosEx(#13#10'Subject: Plain'#13#10, mime) > 0, mime);
+    Check(PosEx('Content-Type: text/html; charset=UTF-8', mime) > 0);
+    // a value adds no recipient and no header
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"ada@example.org\r\nBcc: eve@example.org","subject":"x"}'),
+      'failed');
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"ada@example.org","subject":"x\nBcc: eve@example.org"}'),
+      'failed');
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"not an address","subject":"x"}'), 'failed');
+    CheckEqual(Call('{"operation":"send","credential":"box",' +
+      '"to":"ada@example.org","subject":""}'), 'failed');
+    CheckEqual(length(http.Calls), 3, 'nothing was sent');
+    // a search gives the headers of each mail
+    meta := '{"id":"m1","threadId":"t1","snippet":"Hello there",' +
+      '"payload":{"headers":[{"name":"from","value":"Ada <ada@example.org>"},' +
+      '{"name":"Subject","value":"Weekly"},{"name":"Date","value":"Mon"}]}}';
+    Route('messages?', '{"messages":[{"id":"m1"},{"id":"m2"},{"id":"m3"}]}');
+    Route('messages/m', meta);
+    CheckEqual(Call('{"operation":"search","credential":"box",' +
+      '"query":"from:ada is:unread","max":"2"}'), 'completed', last);
+    CheckEqual(length(http.Calls) - before, 3, 'the list, then two mails');
+    if length(http.Calls) - before = 3 then
+    begin
+      CheckEqual(http.Calls[before].Url, 'https://gmail.googleapis.com/gmail/' +
+        'v1/users/me/messages?maxResults=2&q=from%3Aada+is%3Aunread');
+      CheckEqual(http.Calls[before].Method, 'GET');
+      Check(PosEx('/messages/m1?format=metadata', http.Calls[before + 1].Url) > 0);
+      Check(PosEx('/messages/m2?format=metadata', http.Calls[before + 2].Url) > 0);
+    end;
+    Check(PosEx('"count":2', last) > 0, last);
+    Check(PosEx('"from":"Ada <ada@example.org>"', last) > 0, last);
+    Check(PosEx('"subject":"Weekly"', last) > 0);
+    Check(PosEx('"snippet":"Hello there"', last) > 0);
+    // an identifier given by the server is not a path
+    http.Bodies[0] := '{"messages":[{"id":"../../drafts"}]}';
+    CheckEqual(Call('{"operation":"search","credential":"box"}'), 'failed');
+    CheckEqual(length(http.Calls) - before, 1, 'the list only');
+    Check(PosEx('is not the identifier of a mail', last) > 0, last);
+    // a mail is read with its text, found among its parts
+    http.Bodies[1] := '{"id":"m1","threadId":"t1","snippet":"Hello",' +
+      '"payload":{"mimeType":"multipart/alternative","headers":[' +
+      '{"name":"Subject","value":"Weekly"}],"parts":[' +
+      '{"mimeType":"text/html","body":{"data":"' +
+      BinToBase64uri('<p>Hello</p>') + '"}},' +
+      '{"mimeType":"text/plain","body":{"data":"' +
+      BinToBase64uri('Hello from the plain part') + '"}}]}}';
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'completed', last);
+    CheckEqual(length(http.Calls) - before, 1);
+    Check(PosEx('/messages/m1?format=full', http.Calls[before].Url) > 0);
+    Check(PosEx('"text":"Hello from the plain part"', last) > 0, last);
+    Check(PosEx('"html"', last) = 0);
+    http.Bodies[1] := '{"id":"m1","payload":{"mimeType":"text/html",' +
+      '"body":{"data":"' + BinToBase64uri('<p>Only</p>') + '"}}}';
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'completed', last);
+    Check(PosEx('"html":"<p>Only</p>"', last) > 0, last);
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1/../x"}'),
+      'failed');
+    CheckEqual(Call('{"operation":"read","credential":"box","id":""}'),
+      'failed');
+    CheckEqual(length(http.Calls) - before, 0);
+    // a token which is refused is asked again, once
+    http.TokenBody := '{"access_token":"tok-2","expires_in":3600}';
+    http.Refuse := 1;
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'completed', last);
+    CheckEqual(length(http.Calls) - before, 3);
+    if length(http.Calls) - before = 3 then
+    begin
+      Check(PosEx('Bearer tok-1', http.Calls[before].Headers) > 0);
+      CheckEqual(http.Calls[before + 1].Url, 'https://oauth2.example.org/token');
+      Check(PosEx('Bearer tok-2', http.Calls[before + 2].Headers) > 0);
+    end;
+    // what Google says of an error, and nothing more
+    http.Status := 403;
+    http.Bodies[1] := '{"error":{"code":403,"message":"Insufficient ' +
+      'Permission for tok-2","details":"refresh-1"}}';
+    CheckEqual(Call('{"operation":"read","credential":"box","id":"m1"}'),
+      'failed');
+    Check(PosEx('Gmail returned 403: Insufficient Permission', last) > 0, last);
+    http.Status := 200;
+    // a credential kept for another server, or of another kind, or none
+    CheckEqual(Call('{"operation":"read","credential":"other","id":"m1"}'),
+      'failed');
+    Check(PosEx('may not be sent', last) > 0, last);
+    CheckEqual(Call('{"operation":"read","credential":"key","id":"m1"}'),
+      'failed');
+    Check(PosEx('is not an OAuth2 one', last) > 0, last);
+    CheckEqual(Call('{"operation":"read","credential":"nobody","id":"m1"}'),
+      'failed');
+    CheckEqual(length(http.Calls) - before, 0);
+    CheckEqual(Call('{"operation":"erase","credential":"box"}'), 'failed');
+  finally
+    g.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
 procedure TTestGraph.Trimming;
 var
   impl: TGraphService;
@@ -3730,14 +3959,14 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 14);
+    CheckEqual(_Safe(catalog)^.Count, 15);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
-    CheckEqual(kinds, 'trigger.manual http.request condition compose switch ' +
+    CheckEqual(kinds, 'trigger.manual http.request gmail condition compose switch ' +
       'merge map filter wait stop trigger.schedule trigger.webhook test.echo ' +
       'approval ');
-    e := _Safe(_Safe(catalog)^.Values[2]);
+    e := _Safe(_Safe(catalog)^.Values[3]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);
     CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[1])^.U['kind'], 'choice');
     // a draft can be stored, even if it can not be executed yet

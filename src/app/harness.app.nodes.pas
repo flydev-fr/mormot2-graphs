@@ -10,6 +10,7 @@ unit harness.app.nodes;
     - agent: a model working on a prompt, and optionally on some stored files
     - condition: follow its "true" or its "false" output
     - compose: build a text or a JSON value from a template
+    - gmail: send, search or read the mails of a Google account
 
   *****************************************************************************
 }
@@ -70,11 +71,33 @@ type
       const aSecret, aRefresh: SpiUtf8; out aLife: Int64;
       out aRenewed: SpiUtf8): SpiUtf8;
     function Token(aRun: TNodeRun; aFresh: boolean): SpiUtf8;
-    function CredentialToken(aRun: TNodeRun; const aName: RawUtf8;
-      const aFields: variant; const aStale: SpiUtf8): SpiUtf8;
   public
     constructor Create(const aHttp: IHttpPort); reintroduce;
     destructor Destroy; override;
+    /// the token of an oauth2 credential: kept, or asked to its server
+    // - aStale is a token which was refused: another one is asked
+    function CredentialToken(aRun: TNodeRun; const aName: RawUtf8;
+      const aFields: variant; const aStale: SpiUtf8): SpiUtf8;
+    procedure Execute(aRun: TNodeRun); override;
+  end;
+
+  /// gmail: send, search or read the mails of a Google account
+  // - its credential is an oauth2 one, signed in with a scope of Gmail
+  // - "send" gives {"id":"...","threadId":"...","to":"...","subject":"..."},
+  // "search" gives {"count":2,"messages":[...]} and "read" one message with
+  // its "text" or its "html"
+  // - what a mail says comes from anyone: it is a value for the next nodes,
+  // never an instruction
+  TGmailNode = class(TNodeKind)
+  protected
+    fHttp: IHttpPort;
+    fTokens: THttpRequestNode;
+    function Ask(aRun: TNodeRun; const aName: RawUtf8; const aFields: variant;
+      var aAccess: SpiUtf8; const aMethod, aPath, aBody: RawUtf8): variant;
+  public
+    /// aTokens is not owned: it asks and keeps the tokens of the credentials
+    constructor Create(const aHttp: IHttpPort;
+      aTokens: THttpRequestNode); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
   end;
 
@@ -251,10 +274,16 @@ const
 
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
   aStage: TAgentStage);
+var
+  http: THttpRequestNode;
 begin
   aRegistry.Register(TManualTriggerNode.Create);
   if aHttp <> nil then
-    aRegistry.Register(THttpRequestNode.Create(aHttp));
+  begin
+    http := THttpRequestNode.Create(aHttp);
+    aRegistry.Register(http);
+    aRegistry.Register(TGmailNode.Create(aHttp, http));
+  end;
   if aStage <> nil then
     aRegistry.Register(TAgentNode.Create(aStage));
   aRegistry.Register(TConditionNode.Create);
@@ -531,21 +560,17 @@ begin
   Required(['to', 'subject']);
 end;
 
-procedure TEmailNode.Execute(aRun: TNodeRun);
+/// refuse what could add a recipient or a header to a mail
+procedure CheckMailHead(const aRecipients, aSubject: RawUtf8);
 var
-  mail: TMailMessage;
   one: RawUtf8;
   p: PUtf8Char;
 begin
-  mail.Recipients := TrimU(aRun.Param('to'));
-  mail.Subject := TrimU(aRun.Param('subject'));
-  mail.Text := aRun.Param('body');
-  mail.Html := aRun.ParamBool('html');
   // a value can not add a recipient, nor a header
-  if (PosExChar(#13, mail.Recipients + mail.Subject) > 0) or
-     (PosExChar(#10, mail.Recipients + mail.Subject) > 0) then
+  if (PosExChar(#13, aRecipients + aSubject) > 0) or
+     (PosExChar(#10, aRecipients + aSubject) > 0) then
     EGraph.RaiseU('A line feed in the recipients or in the subject');
-  p := pointer(mail.Recipients);
+  p := pointer(aRecipients);
   if p = nil then
     EGraph.RaiseU('No recipient');
   while p <> nil do
@@ -556,6 +581,17 @@ begin
        (PosExChar('<', one) > 0) then
       EGraph.RaiseUtf8('[%] is not a mail address', [one]);
   end;
+end;
+
+procedure TEmailNode.Execute(aRun: TNodeRun);
+var
+  mail: TMailMessage;
+begin
+  mail.Recipients := TrimU(aRun.Param('to'));
+  mail.Subject := TrimU(aRun.Param('subject'));
+  mail.Text := aRun.Param('body');
+  mail.Html := aRun.ParamBool('html');
+  CheckMailHead(mail.Recipients, mail.Subject);
   fMail.Send(mail);
   aRun.Output := _ObjFast([
     'to', mail.Recipients,
@@ -994,6 +1030,296 @@ begin
     'status', reply.Status,
     'body', body,
     'headers', reply.Headers]);
+end;
+
+
+{ TGmailNode }
+
+const
+  GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+  /// "search" gives at most so many mails
+  GMAIL_SEARCH_MAX = 50;
+  /// "read" gives at most so many bytes of the text of a mail
+  GMAIL_TEXT_MAX = 200000;
+  /// "send" refuses a larger text
+  GMAIL_SEND_MAX = 1 shl 20;
+
+constructor TGmailNode.Create(const aHttp: IHttpPort;
+  aTokens: THttpRequestNode);
+begin
+  inherited Create('gmail', 'Gmail',
+    'Sends, searches or reads the mails of a Google account', 'Network',
+    'mail-unread-symbolic', 'orange');
+  fHttp := aHttp;
+  fTokens := aTokens;
+  AddInput('in', 'Value');
+  AddOutput('out', 'Result');
+  AddField('operation', 'Operation', nfChoice, 'send', 'send,search,read');
+  AddField('credential', 'Credential', nfCredential);
+  AddField('to', 'Send: to');
+  AddField('subject', 'Send: subject');
+  AddField('body', 'Send: text', nfMultiline, '{{in}}');
+  AddField('html', 'Send: the text is HTML', nfBoolean, 'false');
+  AddField('query', 'Search: as in the search box of Gmail');
+  AddField('max', 'Search: at most', nfNumber, '10');
+  AddField('id', 'Read: identifier of the mail');
+  Required(['credential']);
+end;
+
+function GmailId(const aId: RawUtf8): RawUtf8;
+var
+  i: PtrInt;
+begin
+  result := TrimU(aId);
+  if result = '' then
+    EGraph.RaiseU('No identifier of a mail');
+  // it becomes a part of the address which is called
+  for i := 1 to length(result) do
+    if (i > 64) or
+       not (result[i] in ['0'..'9', 'a'..'z', 'A'..'Z', '-', '_']) then
+      EGraph.RaiseUtf8('[%] is not the identifier of a mail', [result]);
+end;
+
+function MimeWord(const aText: RawUtf8): RawUtf8;
+var
+  i, from, cut: PtrInt;
+  plain: boolean;
+begin
+  plain := true;
+  for i := 1 to length(aText) do
+    if (aText[i] < ' ') or
+       (aText[i] > '~') then
+      plain := false;
+  result := aText;
+  if plain then
+    exit;
+  // encoded words of 75 characters at most, cut between two characters
+  result := '';
+  from := 1;
+  while from <= length(aText) do
+  begin
+    cut := from + 45;
+    if cut > length(aText) then
+      cut := length(aText) + 1
+    else
+      while (cut > from) and
+            (ord(aText[cut]) and $c0 = $80) do
+        dec(cut);
+    if cut = from then
+      cut := from + 45;
+    if result <> '' then
+      result := result + #13#10' ';
+    result := result + '=?UTF-8?B?' +
+      BinToBase64(copy(aText, from, cut - from)) + '?=';
+    from := cut;
+  end;
+end;
+
+function MimeLines(const aText: RawUtf8): RawUtf8;
+var
+  from: PtrInt;
+begin
+  result := '';
+  from := 1;
+  while from <= length(aText) do
+  begin
+    result := result + BinToBase64(copy(aText, from, 57)) + #13#10;
+    inc(from, 57);
+  end;
+end;
+
+function MailHeader(aPayload: PDocVariantData; const aName: RawUtf8): RawUtf8;
+var
+  list, one: PDocVariantData;
+  i: PtrInt;
+begin
+  result := '';
+  list := aPayload^.A['headers'];
+  for i := 0 to list^.Count - 1 do
+  begin
+    one := _Safe(list^.Values[i]);
+    if PropNameEquals(one^.U['name'], aName) then
+    begin
+      result := one^.U['value'];
+      exit;
+    end;
+  end;
+end;
+
+function MailPart(aPart: PDocVariantData; const aType: RawUtf8;
+  aDepth: integer): RawUtf8;
+var
+  parts: PDocVariantData;
+  bin: RawByteString;
+  i: PtrInt;
+begin
+  result := '';
+  if aDepth > 8 then
+    exit;
+  if PropNameEquals(aPart^.U['mimeType'], aType) then
+  begin
+    bin := Base64uriToBin(aPart^.O['body']^.U['data']);
+    if IsValidUtf8(bin) then
+      result := RawUtf8(bin)
+    else
+      result := WinAnsiToUtf8(WinAnsiString(bin));
+    if result <> '' then
+      exit;
+  end;
+  parts := aPart^.A['parts'];
+  for i := 0 to parts^.Count - 1 do
+  begin
+    result := MailPart(_Safe(parts^.Values[i]), aType, aDepth + 1);
+    if result <> '' then
+      exit;
+  end;
+end;
+
+function MailSummary(const aMail: variant): variant;
+var
+  doc, payload: PDocVariantData;
+begin
+  doc := _Safe(aMail);
+  payload := doc^.O['payload'];
+  result := _ObjFast([
+    'id', doc^.U['id'],
+    'threadId', doc^.U['threadId'],
+    'from', MailHeader(payload, 'From'),
+    'to', MailHeader(payload, 'To'),
+    'subject', MailHeader(payload, 'Subject'),
+    'date', MailHeader(payload, 'Date'),
+    'snippet', doc^.U['snippet']]);
+end;
+
+function TGmailNode.Ask(aRun: TNodeRun; const aName: RawUtf8;
+  const aFields: variant; var aAccess: SpiUtf8;
+  const aMethod, aPath, aBody: RawUtf8): variant;
+var
+  call: THttpCall;
+  reply: THttpReply;
+  head, said: RawUtf8;
+begin
+  call.Method := aMethod;
+  call.Url := GMAIL_API + aPath;
+  call.Body := aBody;
+  head := 'Accept: application/json';
+  if aBody <> '' then
+    head := head + #13#10'Content-Type: application/json';
+  call.Headers := head + #13#10'Authorization: Bearer ' + aAccess;
+  fHttp.Call(call, reply);
+  if reply.Status = 401 then
+  begin
+    // the token was revoked before its time: once more with a new one
+    aAccess := fTokens.CredentialToken(aRun, aName, aFields, aAccess);
+    call.Headers := head + #13#10'Authorization: Bearer ' + aAccess;
+    fHttp.Call(call, reply);
+  end;
+  result := _Json(reply.Body, JSON_FAST);
+  if (reply.Status < 200) or
+     (reply.Status >= 300) then
+  begin
+    // only what Google says of the error: never the whole answer
+    said := _Safe(result)^.O['error']^.U['message'];
+    Mask(said, aAccess);
+    Utf8TruncateToLength(said, 300);
+    EGraph.RaiseUtf8('Gmail returned %: %', [reply.Status, said]);
+  end;
+end;
+
+procedure TGmailNode.Execute(aRun: TNodeRun);
+var
+  name, operation, recipients, subject, text, mime, path, kind: RawUtf8;
+  access: SpiUtf8;
+  fields, answer, one, list: variant;
+  ids: PDocVariantData;
+  max, i: PtrInt;
+begin
+  if not aRun.Credential('credential', GMAIL_API, name, fields) then
+    EGraph.RaiseU('The Gmail node needs a credential');
+  if _Safe(fields)^.U['kind'] <> 'oauth2' then
+    EGraph.RaiseUtf8('The credential [%] is not an OAuth2 one', [name]);
+  access := fTokens.CredentialToken(aRun, name, fields, '');
+  operation := aRun.Param('operation');
+  if operation = 'send' then
+  begin
+    recipients := TrimU(aRun.Param('to'));
+    subject := TrimU(aRun.Param('subject'));
+    text := aRun.Param('body');
+    CheckMailHead(recipients, subject);
+    if subject = '' then
+      EGraph.RaiseU('No subject');
+    if length(text) > GMAIL_SEND_MAX then
+      EGraph.RaiseUtf8('The text of the mail is larger than % bytes',
+        [GMAIL_SEND_MAX]);
+    if aRun.ParamBool('html') then
+      kind := 'text/html'
+    else
+      kind := 'text/plain';
+    // the sender is the account of the credential: Google writes it
+    mime := 'To: ' + recipients + #13#10 +
+      'Subject: ' + MimeWord(subject) + #13#10 +
+      'MIME-Version: 1.0'#13#10 +
+      'Content-Type: ' + kind + '; charset=UTF-8'#13#10 +
+      'Content-Transfer-Encoding: base64'#13#10#13#10 +
+      MimeLines(text);
+    answer := Ask(aRun, name, fields, access, 'POST', 'messages/send',
+      '{"raw":"' + BinToBase64uri(mime) + '"}');
+    aRun.Output := _ObjFast([
+      'id', _Safe(answer)^.U['id'],
+      'threadId', _Safe(answer)^.U['threadId'],
+      'to', recipients,
+      'subject', subject,
+      'sent', true]);
+  end
+  else if operation = 'search' then
+  begin
+    max := aRun.ParamInt('max', 10);
+    if max < 1 then
+      max := 1
+    else if max > GMAIL_SEARCH_MAX then
+      max := GMAIL_SEARCH_MAX;
+    path := FormatUtf8('messages?maxResults=%', [max]);
+    if TrimU(aRun.Param('query')) <> '' then
+      path := path + '&q=' + UrlEncode(TrimU(aRun.Param('query')));
+    answer := Ask(aRun, name, fields, access, 'GET', path, '');
+    // the list has identifiers only: the headers of each mail are asked
+    ids := _Safe(answer)^.A['messages'];
+    TDocVariant.NewFast(list, dvArray);
+    for i := 0 to ids^.Count - 1 do
+    begin
+      if i >= max then
+        break;
+      one := Ask(aRun, name, fields, access, 'GET',
+        'messages/' + GmailId(_Safe(ids^.Values[i])^.U['id']) +
+        '?format=metadata&metadataHeaders=From&metadataHeaders=To' +
+        '&metadataHeaders=Subject&metadataHeaders=Date', '');
+      _Safe(list)^.AddItem(MailSummary(one));
+    end;
+    aRun.Output := _ObjFast([
+      'count', _Safe(list)^.Count,
+      'messages', list]);
+  end
+  else if operation = 'read' then
+  begin
+    answer := Ask(aRun, name, fields, access, 'GET',
+      'messages/' + GmailId(aRun.Param('id')) + '?format=full', '');
+    one := MailSummary(answer);
+    text := MailPart(_Safe(answer)^.O['payload'], 'text/plain', 0);
+    if text <> '' then
+    begin
+      Utf8TruncateToLength(text, GMAIL_TEXT_MAX);
+      _Safe(one)^.AddValueFromText('text', text);
+    end
+    else
+    begin
+      text := MailPart(_Safe(answer)^.O['payload'], 'text/html', 0);
+      Utf8TruncateToLength(text, GMAIL_TEXT_MAX);
+      _Safe(one)^.AddValueFromText('html', text);
+    end;
+    aRun.Output := one;
+  end
+  else
+    EGraph.RaiseUtf8('[%] is not an operation of the Gmail node', [operation]);
 end;
 
 
