@@ -123,6 +123,8 @@ type
     fRegistry: TNodeRegistry;
     fRunner: TAgentRunner;
     fStage: TAgentStage;
+    fClients: TLlmClients;
+    fHttp: IHttpPort;
     fSecrets, fOwn: ISecretStore;
     fImpl: TGraphService;
     fService: IGraphService;
@@ -261,7 +263,11 @@ begin
     fRunner := TAgentRunner.Create(NewLlmClient(aConfig.Provider));
     fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
   end;
-  RegisterBaseNodes(fRegistry, port, fStage);
+  // an agent may name another provider, which Reach allows or not
+  fHttp := port;
+  fClients := TLlmClients.Create;
+  fClients.OnUrl := http.Check;
+  RegisterBaseNodes(fRegistry, port, fStage, nil, fClients.Client);
   files := '';
   if aConfig.Files <> '' then
   begin
@@ -314,6 +320,8 @@ begin
   fImpl := nil;
   fService := nil;
   fRegistry.Free;
+  fClients.Free;
+  fHttp := nil;
   fStage.Free;
   fRunner.Free;
   // the stored secrets are read from the database

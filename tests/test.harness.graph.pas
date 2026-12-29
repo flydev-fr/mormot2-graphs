@@ -41,6 +41,7 @@ uses
   harness.app.subgraph,
   harness.app.secrets,
   harness.infra.mail,
+  harness.serv.host,
   harness.serv.triggers,
   harness.serv.remote,
   harness.serv.daemon,
@@ -148,6 +149,7 @@ type
     procedure AgentPrograms;
     procedure FailureKinds;
     procedure Drafts;
+    procedure AgentProviders;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4608,6 +4610,175 @@ begin
   finally
     svc := nil;
     FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+type
+  /// stands for who reaches the providers of models
+  TFakeProviders = class
+  public
+    Script: ILlmClient;
+    Asked: integer;
+    Kind, Url: RawUtf8;
+    Key: SpiUtf8;
+    function Client(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8): ILlmClient;
+  end;
+
+function TFakeProviders.Client(const aKind, aUrl: RawUtf8;
+  const aKey: SpiUtf8): ILlmClient;
+begin
+  inc(Asked);
+  Kind := aKind;
+  Url := aUrl;
+  Key := aKey;
+  result := Script;
+end;
+
+procedure TTestGraph.AgentProviders;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  own, usual: TScriptedClient;
+  ownRef, usualRef: ILlmClient;
+  providers: TFakeProviders;
+  clients: TLlmClients;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  real: THttpPort;
+  port: IHttpPort;
+  g: TGraphDef;
+  input: variant;
+  last: RawUtf8;
+
+  function Run(const aParams: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    svc.Save('a', g.ToVariant);
+    id := svc.Start('a', input, 0);
+    Check(impl.WaitFor(id, 15000));
+    res := svc.Run(id);
+    last := VariantSaveJson(res);
+    Check(PosEx('sk-secret', last + VariantSaveJson(svc.Events(id, 0))) = 0,
+      'the key is not told');
+    result := _Safe(res)^.U['state'];
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  own := TScriptedClient.Create;
+  ownRef := own;
+  usual := TScriptedClient.Create;
+  usualRef := usual;
+  providers := TFakeProviders.Create;
+  providers.Script := ownRef;
+  runner := TAgentRunner.Create(usualRef);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  RegisterBaseNodes(fRegistry, nil, stage, nil, providers.Client);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    svc.SetSecretFor('paid', 'sk-secret-1', 'api.anthropic.com');
+    svc.SetSecret('free', 'sk-secret-2');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('a', 'agent');
+    g.AddLink('t', 'out', 'a', 'in');
+    // the provider of the program, as before
+    usual.Say('usual');
+    CheckEqual(Run('{"model":"m","prompt":"one"}'), 'completed', last);
+    CheckEqual(usual.Count, 1);
+    CheckEqual(providers.Asked, 0);
+    // a model on this computer: an address, and no key
+    own.Say('local');
+    CheckEqual(Run('{"model":"llama","prompt":"two",' +
+      '"provider":"openai compatible",' +
+      '"providerUrl":"http://127.0.0.1:11434/v1"}'), 'completed', last);
+    CheckEqual(providers.Asked, 1);
+    CheckEqual(providers.Kind, 'openai');
+    CheckEqual(providers.Url, 'http://127.0.0.1:11434/v1');
+    CheckEqual(providers.Key, '');
+    CheckEqual(own.Count, 1);
+    CheckEqual(usual.Count, 1, 'not the usual one');
+    Check(PosEx('"answer":"local"', last) > 0, last);
+    // the official address, with a key kept for it
+    own.Say('paid');
+    CheckEqual(Run('{"model":"big","prompt":"three","provider":"anthropic",' +
+      '"providerKey":"paid"}'), 'completed', last);
+    CheckEqual(providers.Kind, 'anthropic');
+    CheckEqual(providers.Url, '');
+    CheckEqual(providers.Key, 'sk-secret-1');
+    // a key which is kept for another server is not given to this one
+    CheckEqual(Run('{"model":"big","prompt":"four",' +
+      '"provider":"openai compatible","providerUrl":"https://elsewhere.test/v1",' +
+      '"providerKey":"paid"}'), 'failed', last);
+    Check(PosEx('may not be sent', last) > 0, last);
+    CheckEqual(providers.Asked, 2, 'nobody was asked');
+    CheckEqual(Run('{"model":"big","prompt":"five",' +
+      '"provider":"openai compatible","providerKey":"paid"}'), 'failed', last);
+    CheckEqual(providers.Asked, 2);
+    // what is not said, or said twice
+    CheckEqual(Run('{"model":"m","prompt":"six",' +
+      '"providerUrl":"http://127.0.0.1:1/v1"}'), 'failed', last);
+    Check(PosEx('does not say which', last) > 0, last);
+    CheckEqual(Run('{"model":"m","prompt":"seven","provider":"anthropic",' +
+      '"program":"claude"}'), 'failed', last);
+    Check(PosEx('it has no provider', last) > 0, last);
+    CheckEqual(Run('{"model":"m","prompt":"eight",' +
+      '"provider":"openai compatible","providerUrl":"file:///etc/passwd"}'),
+      'failed', last);
+    CheckEqual(own.Count, 2);
+    CheckEqual(usual.Count, 1);
+    // who makes the clients: the same one for the same provider, and an
+    // address which may not be called is refused
+    clients := TLlmClients.Create;
+    real := THttpPort.Create(5000);
+    port := real;
+    try
+      clients.OnUrl := real.Check;
+      Check(clients.Client('openai', '', 'k1') =
+        clients.Client('openai', '', 'k1'));
+      Check(clients.Client('openai', '', 'k1') <>
+        clients.Client('openai', '', 'k2'));
+      Check(clients.Client('anthropic', '', 'k1') <>
+        clients.Client('openai', '', 'k1'));
+      try
+        clients.Client('openai', 'http://127.0.0.1:11434/v1', '');
+        Check(false, 'a local address is not allowed by default');
+      except
+        on E: Exception do
+          Check(PosEx('local address', StringToUtf8(E.Message)) > 0);
+      end;
+      real.Reach := hrLocal;
+      Check(clients.Client('openai', 'http://127.0.0.1:11434/v1', '') <> nil);
+      try
+        clients.Client('other', '', '');
+        Check(false, 'an unknown kind');
+      except
+        on E: Exception do
+          ;
+      end;
+    finally
+      clients.Free;
+      port := nil;
+    end;
+  finally
+    g.Free;
+    svc := nil;
+    keep := nil;
+    FreeAndNil(fRegistry);
+    stage.Free;
+    runner.Free;
+    providers.Free;
     FreeAndNil(fDb);
   end;
 end;

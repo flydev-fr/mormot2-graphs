@@ -25,6 +25,7 @@ uses
   mormot.core.rtti,
   mormot.core.json,
   mormot.core.variants,
+  mormot.crypt.core,
   mormot.ai.llm,
   mormot.ai.llm.openai,
   mormot.ai.llm.anthropic,
@@ -256,6 +257,36 @@ type
 
 /// the client of a provider
 // - raise EHarnessConfig if its kind is unknown, or its key is not set
+type
+  /// called before a provider is reached - should raise if it may not be
+  TOnProviderUrl = procedure(const aUrl: RawUtf8) of object;
+
+  /// makes and keeps the clients of the providers which agents name
+  // - thread-safe
+  TLlmClients = class
+  protected
+    fSafe: TOSLock;
+    fKeys: TRawUtf8DynArray;
+    fClients: array of ILlmClient;
+    fOnUrl: TOnProviderUrl;
+    fTimeoutSeconds: integer;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    /// aKind is 'openai' for any compatible server, or 'anthropic' - aUrl is
+    // '' for the official one, and aKey '' for a server which asks none
+    function Client(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8): ILlmClient;
+    /// e.g. THttpPort.Check: an address which is given is checked first
+    property OnUrl: TOnProviderUrl
+      read fOnUrl write fOnUrl;
+    /// 300 by default
+    property TimeoutSeconds: integer
+      read fTimeoutSeconds write fTimeoutSeconds;
+  end;
+
+/// the client of a provider, from its kind, its address and its key
+function NewLlmClientOf(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8;
+  aTimeoutSeconds: integer): ILlmClient;
 function NewLlmClient(aProvider: TProviderConfig): ILlmClient;
 
 /// raise EHarnessConfig if this folder contains any file
@@ -336,6 +367,76 @@ end;
 
 { THarnessHost }
 
+function NewLlmClientOf(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8;
+  aTimeoutSeconds: integer): ILlmClient;
+var
+  c: TLlmProviderConfig;
+begin
+  if aKind = 'anthropic' then
+    c := AnthropicConfig(aKey)
+  else if aKind = 'openai' then
+  begin
+    c := OpenAIConfig(aKey);
+    if aKey = '' then
+      c.AuthScheme := lasNone;
+  end
+  else
+    EHarnessConfig.RaiseUtf8('Unknown provider kind [%]', [aKind]);
+  if aUrl <> '' then
+    c.BaseUrl := aUrl;
+  c.TimeoutMs := aTimeoutSeconds * 1000;
+  if aKind = 'anthropic' then
+    result := TAnthropicClient.Create(c)
+  else
+    result := TLlmClient.Create(c);
+end;
+
+
+{ TLlmClients }
+
+constructor TLlmClients.Create;
+begin
+  inherited Create;
+  fSafe.Init;
+  fTimeoutSeconds := 300;
+end;
+
+destructor TLlmClients.Destroy;
+begin
+  fClients := nil;
+  fSafe.Done;
+  inherited Destroy;
+end;
+
+function TLlmClients.Client(const aKind, aUrl: RawUtf8;
+  const aKey: SpiUtf8): ILlmClient;
+var
+  key: RawUtf8;
+  i: PtrInt;
+begin
+  if (aUrl <> '') and
+     Assigned(fOnUrl) then
+    fOnUrl(aUrl);
+  // the key itself is not kept as such
+  key := FormatUtf8('%|%|%', [aKind, aUrl, Sha256(aKey)]);
+  fSafe.Lock;
+  try
+    for i := 0 to high(fKeys) do
+      if fKeys[i] = key then
+      begin
+        result := fClients[i];
+        exit;
+      end;
+    result := NewLlmClientOf(aKind, aUrl, aKey, fTimeoutSeconds);
+    i := length(fKeys);
+    SetLength(fKeys, i + 1);
+    SetLength(fClients, i + 1);
+    fKeys[i] := key;
+    fClients[i] := result;
+  finally
+    fSafe.UnLock;
+  end;
+end;
 function NewLlmClient(aProvider: TProviderConfig): ILlmClient;
 var
   c: TLlmProviderConfig;

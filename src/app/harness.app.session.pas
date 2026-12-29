@@ -50,6 +50,8 @@ type
     Model: RawUtf8;
     /// tells a parent agent when to delegate some work to this one
     Description: RawUtf8;
+    /// who answers this agent, when it is not the client of the runner
+    Client: ILlmClient;
     /// aToolbox may be nil
     constructor Create(const aName, aModel, aSystemPrompt: RawUtf8;
       const aToolbox: ILlmToolbox);
@@ -122,6 +124,8 @@ type
     // execution is reported in the Stop and Error properties
     function Run(aAgent: TAgent; const aPrompt: RawUtf8;
       const aCancel: ICancelToken = nil): TOrmAgentSession;
+    /// false if only an agent with its own client can be answered
+    function HasClient: boolean;
     /// the models cost, needed for TAgentLimits.MaxUsd
     property Prices: TModelPrices
       read fPrices;
@@ -268,6 +272,11 @@ begin
   fRetryDelayMs := 1000;
 end;
 
+function TAgentRunner.HasClient: boolean;
+begin
+  result := fClient <> nil;
+end;
+
 destructor TAgentRunner.Destroy;
 begin
   fPrices.Free;
@@ -332,7 +341,12 @@ begin
   delay := fRetryDelayMs;
   repeat
     try
-      result := fClient.ChatComplete(aRequest);
+      if aAgent.Client <> nil then
+        result := aAgent.Client.ChatComplete(aRequest)
+      else if fClient <> nil then
+        result := fClient.ChatComplete(aRequest)
+      else
+        EAgent.RaiseU('No provider of models is set up');
       exit;
     except
       on E: Exception do

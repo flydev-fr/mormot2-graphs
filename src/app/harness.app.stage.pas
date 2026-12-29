@@ -13,6 +13,7 @@ uses
   mormot.core.variants,
   mormot.orm.core,
   mormot.ai.llm.types,
+  mormot.ai.llm,
   mormot.ai.agent,
   harness.dom.tree,
   harness.dom.store,
@@ -35,6 +36,8 @@ type
     Limits: TAgentLimits;
     /// more tools than the ones of the files, or nil
     Tools: ILlmToolbox;
+    /// who answers, when it is not the provider of the runner
+    Client: ILlmClient;
   end;
 
   /// result of TAgentStage.Execute
@@ -189,6 +192,9 @@ begin
   session := nil;
   if fRunner = nil then
     EAgentStage.RaiseU('No provider of models is set up');
+  if (aDef.Client = nil) and
+     not fRunner.HasClient then
+    EAgentStage.RaiseU('No provider of models is set up');
   tree := TFileTree.Create;
   try
     if (aTree <> '') and
@@ -200,6 +206,7 @@ begin
       tools := TJoinedToolbox.Create(tools, aDef.Tools);
     agent := TAgent.Create(aDef.Name, aDef.Model, aDef.SystemPrompt, tools);
     agent.Limits := aDef.Limits;
+    agent.Client := aDef.Client;
     session := fRunner.Run(agent, aPrompt, aContext.Cancel);
     aContext.Usd := aContext.Usd + session.Usd;
     aContext.Priced := aContext.Priced and

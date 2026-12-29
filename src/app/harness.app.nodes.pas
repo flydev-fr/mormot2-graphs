@@ -32,6 +32,7 @@ uses
   mormot.core.json,
   mormot.core.variants,
   mormot.orm.core,
+  mormot.ai.llm,
   mormot.ai.agent,
   harness.dom.agent,
   harness.dom.bench,
@@ -149,6 +150,10 @@ type
   /// who runs an agent through a program: as TCliPrograms.Proposer
   TOnAgentProgram = function(const aProgram, aModel, aAccount: RawUtf8;
     aMaxUsd: double; const aMcpUrl, aMcpTools: RawUtf8): IProposer of object;
+  /// who makes the client of a provider of models: 'openai' for any
+  // compatible server, or 'anthropic' - aUrl is '' for the official one
+  TOnAgentClient = function(const aKind, aUrl: RawUtf8;
+    const aKey: SpiUtf8): ILlmClient of object;
   /// who says which tools a server has: as IFieldChoices.Choices
   TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
     const aCredentials: ICredentialStore): variant of object;
@@ -159,6 +164,7 @@ type
     fOnTools: TOnAgentTools;
     fOnChoices: TOnAgentChoices;
     fOnProgram: TOnAgentProgram;
+    fOnClient: TOnAgentClient;
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
@@ -177,6 +183,10 @@ type
     // fails
     property OnProgram: TOnAgentProgram
       read fOnProgram write fOnProgram;
+    /// set by who can reach providers - without it, an agent which names
+    // one fails
+    property OnClient: TOnAgentClient
+      read fOnClient write fOnClient;
   end;
 
   /// condition
@@ -328,8 +338,10 @@ function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
 /// register the kinds of this unit
 // - aHttp or aStage may be nil: their kind is then not available
 // - aPrograms lets the agent kind run through a program
+// - aClients lets an agent node name its own provider of models
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
-  aStage: TAgentStage; const aPrograms: TOnAgentProgram = nil);
+  aStage: TAgentStage; const aPrograms: TOnAgentProgram = nil;
+  const aClients: TOnAgentClient = nil);
 
 
 implementation
@@ -342,7 +354,8 @@ const
     'is not empty,greater than,less than';
 
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
-  aStage: TAgentStage; const aPrograms: TOnAgentProgram);
+  aStage: TAgentStage; const aPrograms: TOnAgentProgram;
+  const aClients: TOnAgentClient);
 var
   http: THttpRequestNode;
   mail: TGmailNode;
@@ -363,6 +376,7 @@ begin
   begin
     agent := TAgentNode.Create(aStage);
     agent.OnProgram := aPrograms;
+    agent.OnClient := aClients;
     aRegistry.Register(agent);
   end;
   aRegistry.Register(TConditionNode.Create);
@@ -1644,6 +1658,10 @@ begin
   AddField('program', 'Runs through', nfChoice, 'the provider',
     'the provider,claude,codex,agy');
   AddField('account', 'Program: folder of its account');
+  AddField('provider', 'Provider', nfChoice, 'the default one',
+    'the default one,openai compatible,anthropic');
+  AddField('providerUrl', 'Provider: address (empty: the official one)');
+  AddField('providerKey', 'Provider: its key', nfSecret);
   AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
   AddField('mcpCredential', 'Tools: credential', nfCredential);
   AddField('mcpTools', 'Tools: the ones it may call', nfLookups);
@@ -1665,7 +1683,8 @@ var
   def: TAgentStageDef;
   res: TAgentStageResult;
   files: variant;
-  tree, prompt, txt, server, tools, prog: RawUtf8;
+  tree, prompt, txt, server, tools, prog, kind, address, sent: RawUtf8;
+  key: SpiUtf8;
   err: integer;
 begin
   if not (aRun.Host is TFlowContext) then
@@ -1720,6 +1739,46 @@ begin
         [aRun.NodeId]);
     def.Tools := fOnTools(aRun.Credentials, server,
       TrimU(aRun.Param('mcpCredential')), tools, '');
+  end;
+  // a provider of its own, e.g. a model on this computer
+  kind := aRun.Param('provider');
+  if kind = 'openai compatible' then
+    kind := 'openai'
+  else if kind <> 'anthropic' then
+    kind := '';
+  address := TrimU(aRun.Param('providerUrl'));
+  if (kind = '') and
+     ((address <> '') or
+      (TrimU(aRun.Param('providerKey')) <> '')) then
+    EGraph.RaiseUtf8('Node [%] gives the address or the key of a provider, ' +
+      'and does not say which', [aRun.NodeId]);
+  if kind <> '' then
+  begin
+    if prog <> '' then
+      EGraph.RaiseUtf8('Node [%] runs through a program: it has no provider',
+        [aRun.NodeId]);
+    if not Assigned(fOnClient) then
+      EGraph.RaiseUtf8('Node [%]: nobody here reaches a provider',
+        [aRun.NodeId]);
+    if (address <> '') and
+       not IdemPChar(pointer(address), 'HTTP://') and
+       not IdemPChar(pointer(address), 'HTTPS://') then
+      EGraph.RaiseUtf8('[%] is not an http or https URL', [address]);
+    // the key is only given for the server it is kept for
+    sent := address;
+    if sent = '' then
+      if kind = 'anthropic' then
+        sent := 'https://api.anthropic.com'
+      else
+        sent := 'https://api.openai.com';
+    key := '';
+    if TrimU(aRun.Param('providerKey')) <> '' then
+      key := aRun.Secret('providerKey', sent);
+    try
+      def.Client := fOnClient(kind, address, key);
+    finally
+      FillZero(key);
+    end;
   end;
   if prog <> '' then
   begin
