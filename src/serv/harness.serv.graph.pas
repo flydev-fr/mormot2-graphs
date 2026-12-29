@@ -62,6 +62,10 @@ type
     // - a graph which is not active any more has no draft: what was written
     // of it is what it is
     procedure Activate(const aName: RawUtf8; aActive: boolean);
+    /// let the other users of a server see and use a graph, or keep it to
+    // its owner and to the administrators
+    // - raise EGraph where the graphs have no owner: a program with no user
+    procedure Share(const aName: RawUtf8; aShared: boolean);
     /// what was written of an active graph becomes what it executes
     // - raise EGraph if it has no draft, or if its draft is not valid
     procedure Publish(const aName: RawUtf8);
@@ -198,6 +202,11 @@ type
     destructor Destroy; override;
     /// to be set to TAgentRunner.OnEvent, to follow what the agents do
     procedure AgentEvent(const aEvent: TAgentEvent);
+    /// the graph of a run - '' if there is no such run
+    function GraphOf(aRun: Int64): RawUtf8;
+    /// where the graphs are stored
+    property Database: THarnessDatabase
+      read fDatabase;
     /// go on with the runs which the previous process left while they only
     // waited, for an approval or in a wait node - returns how many
     // - what they had done is not executed again, an approval asks again, and
@@ -217,6 +226,7 @@ type
     function Remove(const aName: RawUtf8): boolean;
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
+    procedure Share(const aName: RawUtf8; aShared: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
     function StartDraft(const aName: RawUtf8; const aInput: variant;
@@ -1371,6 +1381,13 @@ begin
         'draft', graphs[g].Draft <> '',
         'updatedAt', graphs[g].UpdatedAt,
         'triggers', triggers]));
+      if graphs[g].Owner <> '' then
+        with _Safe(TDocVariantData(result).Values[
+               TDocVariantData(result).Count - 1])^ do
+        begin
+          AddValue('owner', RawUtf8ToVariant(graphs[g].Owner));
+          AddValue('shared', graphs[g].Shared);
+        end;
       VarClear(triggers);
     end;
   finally
@@ -1379,6 +1396,25 @@ begin
   end;
 end;
 
+procedure TGraphService.Share(const aName: RawUtf8; aShared: boolean);
+begin
+  EGraph.RaiseU('The graphs of this program have no owner: there is nobody ' +
+    'to share them with');
+end;
+
+function TGraphService.GraphOf(aRun: Int64): RawUtf8;
+var
+  rec: TOrmGraphRun;
+begin
+  result := '';
+  rec := TOrmGraphRun.Create;
+  try
+    if fDatabase.Graphs.LoadRun(aRun, rec) then
+      result := rec.Graph;
+  finally
+    rec.Free;
+  end;
+end;
 procedure TGraphService.Activate(const aName: RawUtf8; aActive: boolean);
 var
   draft: RawUtf8;

@@ -261,7 +261,9 @@ A stored secret is written again without its value to send it to fewer servers: 
 
 `THttpPort.Limit` changes which servers may be reached while runs call them: a program lets its user choose it.
 
-Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
+A graph of a server belongs to who wrote it first, when this user is not an administrator: the other users do not see it, nor its runs, its name is not listed, and it is answered as an unknown graph; its name is refused to them as taken. Its owner or an administrator shares it (`Share`), and the other users then have it for what their role allows. An administrator sees every graph, and what it writes first belongs to nobody: everyone has it, as what was stored before there were users. Who is not an administrator can not store a graph whose `graph.run` node names a graph it does not see, or computes this name. The limits: the stored secrets and credentials are those of the server, so the graph of any editor may use them where they may be sent; a webhook address starts its graph whoever calls it; and a graph which stops being shared is still called by the graphs which already named it.
+
+Not done: users which are added while the server runs, TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.
 

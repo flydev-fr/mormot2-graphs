@@ -156,6 +156,7 @@ type
     procedure Sound;
     procedure Rekey;
     procedure Roles;
+    procedure Owners;
     procedure CredentialEdit;
     procedure PruneSessions;
     procedure ApprovalInCalledGraph;
@@ -5941,6 +5942,232 @@ begin
   finally
     Close;
     DirectoryDelete(root, FILES_ALL, true);
+  end;
+end;
+
+procedure TTestGraph.Owners;
+const
+  PW = 'a long enough password';
+  NAMES: array[0 .. 4] of RawUtf8 = ('adam', 'edith', 'eric', 'omar', 'vera');
+  ROLES: array[0 .. 4] of TGraphRole = (grAdmin, grEditor, grEditor,
+    grOperator, grViewer);
+  ADAM = 0;
+  EDITH = 1;
+  ERIC = 2;
+  OMAR = 3;
+  VERA = 4;
+var
+  impl: TGraphService;
+  own: IGraphService;
+  server: TGraphServer;
+  users: TGraphUserDynArray;
+  clients: array[0 .. 4] of TGraphClient;
+  svc: array[0 .. 4] of IGraphService;
+  g: TGraphDef;
+  def, input, calls: variant;
+  id: Int64;
+  i: PtrInt;
+
+  function Listed(aWho: integer; const aName: RawUtf8): PDocVariantData;
+  var
+    all: variant;
+    n: PtrInt;
+  begin
+    all := svc[aWho].List;
+    for n := 0 to _Safe(all)^.Count - 1 do
+    begin
+      result := _Safe(_Safe(all)^.Values[n]);
+      if result^.U['name'] = aName then
+      begin
+        // kept while it is looked at
+        calls := _Safe(all)^.Values[n];
+        result := _Safe(calls);
+        exit;
+      end;
+    end;
+    result := nil;
+  end;
+
+  function Refused(aWho, aCall: integer; const aName: RawUtf8;
+    const aSaid: RawUtf8 = ''): boolean;
+  begin
+    result := false;
+    try
+      case aCall of
+        0:
+          svc[aWho].Start(aName, input, 0);
+        1:
+          svc[aWho].Save(aName, def);
+        2:
+          svc[aWho].Activate(aName, true);
+        3:
+          svc[aWho].Share(aName, true);
+        4:
+          svc[aWho].Events(id, 0);
+        5:
+          svc[aWho].Stop(id);
+        6:
+          svc[aWho].Save(aName, calls);
+        7:
+          svc[aWho].StartDraft(aName, input, 0);
+        8:
+          svc[aWho].Publish(aName);
+        9:
+          svc[aWho].Start('legacy', input, id);
+      end;
+    except
+      on E: Exception do
+        result := (aSaid = '') or
+                  (PosEx(aSaid, StringToUtf8(E.Message)) > 0);
+    end;
+  end;
+
+  function Calling(const aGraph: RawUtf8): variant;
+  var
+    c: TGraphDef;
+  begin
+    c := TGraphDef.Create;
+    try
+      c.AddNode('t', 'trigger.manual');
+      c.AddNode('call', 'graph.run', JsonEncode(['graph', aGraph]));
+      c.AddLink('t', 'out', 'call', 'in');
+      result := c.ToVariant;
+    finally
+      c.Free;
+    end;
+  end;
+
+begin
+  Open;
+  fRegistry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, fRegistry));
+  impl := TGraphService.Create(fDb, fRegistry);
+  own := impl;
+  server := nil;
+  FillCharFast(clients, SizeOf(clients), 0);
+  g := TGraphDef.Create;
+  try
+    users := nil;
+    SetLength(users, length(NAMES));
+    for i := 0 to high(NAMES) do
+    begin
+      users[i].Name := NAMES[i];
+      users[i].Password := PW;
+      users[i].Role := ROLES[i];
+    end;
+    server := TGraphServer.CreateFor(impl, users, 18927);
+    for i := 0 to high(NAMES) do
+    begin
+      clients[i] := TGraphClient.Create('127.0.0.1', 18927, NAMES[i], PW);
+      svc[i] := clients[i].Service;
+    end;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"x"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    def := g.ToVariant;
+    // what was there before the users, and what an administrator writes
+    impl.Save('legacy', def);
+    svc[ADAM].Save('common', def);
+    for i := 0 to high(NAMES) do
+    begin
+      Check(Listed(i, 'legacy') <> nil, 'legacy');
+      Check(Listed(i, 'common') <> nil, 'common');
+      Check(Listed(i, 'common')^.B['shared']);
+      Check(Listed(i, 'common')^.B['canShare'] = (i = ADAM));
+    end;
+    // what an editor writes is its own
+    svc[EDITH].Save('hers', def);
+    Check(Listed(EDITH, 'hers') <> nil);
+    CheckEqual(Listed(EDITH, 'hers')^.U['owner'], 'edith');
+    Check(not Listed(EDITH, 'hers')^.B['shared']);
+    Check(Listed(EDITH, 'hers')^.B['canShare']);
+    Check(Listed(ADAM, 'hers') <> nil, 'an administrator sees everything');
+    Check(Listed(ADAM, 'hers')^.B['canShare']);
+    for i := ERIC to VERA do
+    begin
+      Check(Listed(i, 'hers') = nil, NAMES[i]);
+      Check(PosEx('hers', RawUtf8ArrayToCsv(svc[i].Names)) = 0);
+      Check(VarIsEmptyOrNull(svc[i].Load('hers')));
+      CheckEqual(_Safe(svc[i].Runs('hers', 10))^.Count, 0);
+      Check(VarIsEmptyOrNull(svc[i].TriggerStates('hers')));
+    end;
+    Check(not VarIsEmptyOrNull(svc[EDITH].Load('hers')));
+    Check(Refused(ERIC, 0, 'hers', 'Unknown graph'), 'start');
+    Check(Refused(OMAR, 0, 'hers', 'Unknown graph'), 'start as an operator');
+    Check(Refused(ERIC, 1, 'hers', 'is taken'), 'save');
+    Check(Refused(ERIC, 2, 'hers', 'Unknown graph'), 'activate');
+    Check(Refused(ERIC, 3, 'hers', 'Unknown graph'), 'share');
+    Check(Refused(ERIC, 7, 'hers', 'Unknown graph'), 'start a draft');
+    Check(Refused(ERIC, 8, 'hers', 'Unknown graph'), 'publish');
+    Check(not svc[ERIC].Remove('hers'), 'remove');
+    Check(not VarIsEmptyOrNull(impl.Load('hers')), 'it is still there');
+    // and so are its runs
+    id := svc[EDITH].Start('hers', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    CheckEqual(_Safe(svc[EDITH].Run(id))^.U['state'], 'completed');
+    CheckEqual(_Safe(svc[ADAM].Run(id))^.U['state'], 'completed');
+    Check(_Safe(svc[EDITH].Events(id, 0))^.Count >= 0);
+    CheckEqual(_Safe(svc[EDITH].Runs('hers', 10))^.Count, 1);
+    for i := ERIC to VERA do
+      Check(VarIsEmptyOrNull(svc[i].Run(id)), NAMES[i]);
+    Check(Refused(ERIC, 4, '', 'Unknown run'), 'events');
+    Check(Refused(OMAR, 5, '', 'Unknown run'), 'stop');
+    Check(Refused(ERIC, 9, '', 'Unknown run'), 'a run of hers again');
+    // a graph does not execute what its writer does not see
+    calls := Calling('hers');
+    Check(Refused(ERIC, 6, 'his', 'calls an unknown graph'), 'call');
+    calls := Calling('{{in.name}}');
+    Check(Refused(ERIC, 6, 'his', 'should name the graph'), 'a computed name');
+    svc[ADAM].Save('any', calls);
+    calls := Calling('legacy');
+    Check(not Refused(ERIC, 6, 'his'), 'what everyone sees is called');
+    calls := Calling('hers');
+    Check(not Refused(EDITH, 6, 'hers-too'), 'its own is called');
+    // shared, the other users have it for what their role allows
+    Check(Refused(ERIC, 3, 'legacy', 'is not yours'), 'not his to share');
+    svc[EDITH].Share('hers', true);
+    for i := ERIC to VERA do
+    begin
+      Check(Listed(i, 'hers') <> nil, NAMES[i]);
+      CheckEqual(Listed(i, 'hers')^.U['owner'], 'edith');
+      Check(Listed(i, 'hers')^.B['shared']);
+      Check(not Listed(i, 'hers')^.B['canShare']);
+      CheckEqual(_Safe(svc[i].Run(id))^.U['state'], 'completed');
+    end;
+    Check(not Refused(OMAR, 0, 'hers'), 'an operator starts it');
+    Check(Refused(VERA, 0, 'hers'), 'a viewer still starts nothing');
+    Check(Refused(ERIC, 3, 'hers', 'is not yours'), 'its owner shares it');
+    svc[EDITH].Share('hers', false);
+    Check(Listed(ERIC, 'hers') = nil, 'kept again');
+    Check(VarIsEmptyOrNull(svc[ERIC].Run(id)));
+    // an administrator keeps for itself what belonged to nobody
+    svc[ADAM].Share('legacy', false);
+    Check(Listed(EDITH, 'legacy') = nil);
+    CheckEqual(Listed(ADAM, 'legacy')^.U['owner'], 'adam');
+    svc[ADAM].Share('legacy', true);
+    Check(Listed(EDITH, 'legacy') <> nil);
+    // a name is free again once its graph is removed
+    Check(svc[EDITH].Remove('hers'));
+    Check(not Refused(ERIC, 1, 'hers'), 'the name is free');
+    CheckEqual(Listed(ERIC, 'hers')^.U['owner'], 'eric');
+    Check(Listed(EDITH, 'hers') = nil);
+    // a program with no user has nothing to share
+    try
+      impl.Share('legacy', true);
+      Check(false, 'no user');
+    except
+      on EGraph do
+        ;
+    end;
+  finally
+    for i := 0 to high(NAMES) do
+    begin
+      svc[i] := nil;
+      clients[i].Free;
+    end;
+    server.Free;
+    g.Free;
+    own := nil;
+    Close;
   end;
 end;
 

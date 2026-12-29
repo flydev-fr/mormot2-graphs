@@ -339,6 +339,8 @@ type
     fDraft: RawUtf8;
     fUpdatedAt: TUnixMSTime;
     fActive: boolean;
+    fOwner: RawUtf8;
+    fShared: boolean;
   published
     property Name: RawUtf8 index 250
       read fName write fName stored AS_UNIQUE;
@@ -354,6 +356,13 @@ type
     /// its triggers start it
     property Active: boolean
       read fActive write fActive;
+    /// the user of a server it belongs to - '' when it belongs to nobody,
+    // and every user sees it
+    property Owner: RawUtf8 index 100
+      read fOwner write fOwner;
+    /// the other users see it as well
+    property Shared: boolean
+      read fShared write fShared;
   end;
   TOrmGraphObjArray = array of TOrmGraph;
 
@@ -455,6 +464,11 @@ type
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
     /// returns false if there is no such graph
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
+    /// who a graph belongs to - false if there is no such graph
+    function GraphOwner(const aName: RawUtf8; out aOwner: RawUtf8;
+      out aShared: boolean): boolean;
+    function SetGraphOwner(const aName, aOwner: RawUtf8;
+      aShared: boolean): boolean;
     /// forget the runs of a graph but its aKeep last ones, with their journal
     // and the sessions of their agents: the files they stored stay
     // - a run in execution is kept - returns how many were forgotten

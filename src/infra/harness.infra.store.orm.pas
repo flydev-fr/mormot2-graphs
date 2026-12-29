@@ -89,6 +89,10 @@ type
     procedure CloseRuns;
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
+    function GraphOwner(const aName: RawUtf8; out aOwner: RawUtf8;
+      out aShared: boolean): boolean;
+    function SetGraphOwner(const aName, aOwner: RawUtf8;
+      aShared: boolean): boolean;
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
     function RunGraphs: TRawUtf8DynArray;
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
@@ -681,6 +685,44 @@ begin
   end;
 end;
 
+function TGraphRepositoryOrm.GraphOwner(const aName: RawUtf8;
+  out aOwner: RawUtf8; out aShared: boolean): boolean;
+var
+  rec: TOrmGraph;
+begin
+  aOwner := '';
+  aShared := true;
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec, 'Owner,Shared');
+    if not result then
+      exit;
+    aOwner := rec.Owner;
+    // what belongs to nobody is for everyone
+    aShared := rec.Shared or
+               (rec.Owner = '');
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.SetGraphOwner(const aName, aOwner: RawUtf8;
+  aShared: boolean): boolean;
+var
+  rec: TOrmGraph;
+begin
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec);
+    if not result then
+      exit;
+    rec.Owner := aOwner;
+    rec.Shared := aShared;
+    result := fOrm.Update(rec, 'Owner,Shared');
+  finally
+    rec.Free;
+  end;
+end;
 function TGraphRepositoryOrm.PruneRuns(const aGraph: RawUtf8;
   aKeep: integer): integer;
 var
