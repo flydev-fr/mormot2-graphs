@@ -510,11 +510,28 @@ begin
 end;
 function TGraphServer.OnError(Ctxt: TRestServerUriContext;
   E: Exception): boolean;
+var
+  said: RawUtf8;
+  i: PtrInt;
 begin
-  // what a graph did wrong is said to its user, and nothing else
-  result := not (E is EGraph);
-  if not result then
-    Ctxt.Error('%', [E.Message], HTTP_BADREQUEST);
+  // what a graph did wrong is said to its user
+  result := false;
+  if E is EGraph then
+    Ctxt.Error('%', [E.Message], HTTP_BADREQUEST)
+  else if E.ClassNameIs('EHttpPort') then
+  begin
+    // which server was not reached, without what its address carries
+    StringToUtf8(E.Message, said);
+    i := PosExChar('?', said);
+    if i > 0 then
+      SetLength(said, i - 1);
+    Ctxt.Error('The server of the graphs could not do it: %', [said],
+      HTTP_SERVERERROR);
+  end
+  else
+    // anything else is in the log of the server, and only there
+    Ctxt.Error('The server of the graphs failed (%): its log has the reason',
+      [E.ClassType], HTTP_SERVERERROR);
 end;
 
 destructor TGraphServer.Destroy;
