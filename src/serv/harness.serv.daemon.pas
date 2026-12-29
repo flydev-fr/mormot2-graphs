@@ -291,6 +291,7 @@ begin
   fKeepRuns := aConfig.KeepRuns;
   fTriggers := TGraphTriggers.Create(fService, fDatabase.Graphs, fSecrets);
   fTriggers.Kinds := fRegistry;
+  fImpl.OnTriggerStates := fTriggers.States;
   // before anything new comes in
   fRecovered := fImpl.Recover;
   fTriggers.StartSchedules;
@@ -305,6 +306,8 @@ destructor TGraphDaemon.Destroy;
 begin
   // nothing new comes in, then the runs end
   fServer.Free;
+  if fImpl <> nil then
+    fImpl.OnTriggerStates := nil;
   fTriggers.Free;
   if fRunner <> nil then
     fRunner.OnEvent := nil;

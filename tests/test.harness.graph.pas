@@ -3618,6 +3618,14 @@ begin
     fake.Items := '[{"id":"m5","subject":"five"}]';
     CheckEqual(triggers.PollTick(t0 + 4 * minute), 0);
     CheckEqual(triggers.PollError('polled', 'new'), 'the server is away');
+    CheckEqual(_Safe(svc.TriggerStates('polled'))^.Count, 0, 'nobody to ask');
+    impl.OnTriggerStates := triggers.States;
+    said := VariantSaveJson(svc.TriggerStates('polled'));
+    Check(PosEx('"node":"new"', said) > 0, said);
+    Check(PosEx('"error":"the server is away"', said) > 0, said);
+    Check(PosEx('"ready":true', said) > 0, said);
+    Check(PosEx('"askedAt":"2026-03-02T07:04:00"', said) > 0, said);
+    CheckEqual(_Safe(svc.TriggerStates('pol'))^.Count, 0, 'another graph');
     fake.Fail := false;
     CheckEqual(triggers.PollTick(t0 + 5 * minute), 1);
     CheckEqual(triggers.PollError('polled', 'new'), '');
@@ -3705,6 +3713,7 @@ begin
     Check(PosEx('is unknown', triggers.PollError('mails', 'new')) > 0);
   finally
     g.Free;
+    impl.OnTriggerStates := nil;
     triggers.Free;
     svc := nil;
     keep := nil;

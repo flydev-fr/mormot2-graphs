@@ -68,6 +68,7 @@ type
     /// what it was asked: started again from scratch when this changes
     Params: RawUtf8;
     Next: TDateTime;
+    Asked: TDateTime;
     /// the identifiers which were already there
     Known: TRawUtf8DynArray;
     Primed: boolean;
@@ -113,6 +114,9 @@ type
     // came while the process was not running
     // - called every second once StartSchedules was called, if Kinds is set
     function PollTick(aNow: TDateTime): integer;
+    /// what the IPollTrigger nodes of a graph say of themselves: see
+    // IGraphService.TriggerStates
+    function States(const aGraph: RawUtf8): variant;
     /// why the last question of a node failed - '' if it was answered
     function PollError(const aGraph, aNode: RawUtf8): RawUtf8;
     procedure StartSchedules;
@@ -348,6 +352,28 @@ begin
   end;
 end;
 
+function TGraphTriggers.States(const aGraph: RawUtf8): variant;
+var
+  s: PtrInt;
+  prefix: RawUtf8;
+begin
+  TDocVariantData(result).InitFast(dvArray);
+  prefix := aGraph + '/';
+  fPollLock.Lock;
+  try
+    for s := 0 to high(fPolls) do
+      if (length(fPolls[s].Key) > length(prefix)) and
+         (copy(fPolls[s].Key, 1, length(prefix)) = prefix) then
+        TDocVariantData(result).AddItem(_ObjFast([
+          'node', copy(fPolls[s].Key, length(prefix) + 1, maxInt),
+          'askedAt', DateTimeToIso8601Text(fPolls[s].Asked),
+          'error', fPolls[s].Error,
+          'ready', fPolls[s].Primed]));
+  finally
+    fPollLock.UnLock;
+  end;
+end;
+
 function TGraphTriggers.PollTick(aNow: TDateTime): integer;
 var
   graphs: TOrmGraphObjArray;
@@ -415,6 +441,7 @@ begin
         if aNow + 0.5 / SecsPerDay < fPolls[s].Next then
           continue;
         fPolls[s].Next := aNow + poll.PollEvery(def.Nodes[i].Params) / SecsPerDay;
+        fPolls[s].Asked := aNow;
         try
           items := poll.Poll(def.Nodes[i].Params, creds);
           fPolls[s].Error := '';

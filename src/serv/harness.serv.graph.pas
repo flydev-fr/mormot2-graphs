@@ -102,6 +102,10 @@ type
     // again can not send it elsewhere
     procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
       const aHosts: RawUtf8);
+    /// what the triggers of a graph which ask a server say of themselves: an
+    // array of {"node":"..","askedAt":"..","error":"..","ready":true}
+    // - ready is false until the first answer, which starts nothing
+    function TriggerStates(const aGraph: RawUtf8): variant;
     /// the servers a stored secret is kept for - '' for any
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
@@ -132,6 +136,8 @@ type
 
   /// TGraphService.OnWake callback
   TOnGraphWake = procedure(aRun: Int64) of object;
+  /// who knows what the triggers of a graph say of themselves
+  TOnTriggerStates = function(const aGraph: RawUtf8): variant of object;
 
   /// IGraphService in the current process
   TGraphService = class(TInterfacedObject, IGraphService)
@@ -146,6 +152,7 @@ type
     fClosing: boolean;
     fVault: TStoredSecrets;
     fOnWake: TOnGraphWake;
+    fOnTriggerStates: TOnTriggerStates;
     fWaited: TInt64DynArray;
     fHttp: IHttpPort;
     fConsents: TConsents;
@@ -208,6 +215,7 @@ type
     procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
     procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
       const aHosts: RawUtf8);
+    function TriggerStates(const aGraph: RawUtf8): variant;
     function SecretHosts(const aName: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
     function Credentials: variant;
@@ -244,6 +252,9 @@ type
     /// called from a background thread each time an event is queued
     property OnWake: TOnGraphWake
       read fOnWake write fOnWake;
+    /// set by who fires the triggers, and unset before it is freed
+    property OnTriggerStates: TOnTriggerStates
+      read fOnTriggerStates write fOnTriggerStates;
   end;
 
 /// name of the flow which is the journal of a run
@@ -979,6 +990,17 @@ begin
   if fVault = nil then
     EGraph.RaiseU('No secret can be stored: this process has no key for them');
   fVault.Put(aName, aValue, aHosts);
+end;
+
+function TGraphService.TriggerStates(const aGraph: RawUtf8): variant;
+var
+  ask: TOnTriggerStates;
+begin
+  ask := fOnTriggerStates;
+  if Assigned(ask) then
+    result := ask(aGraph)
+  else
+    TDocVariantData(result).InitFast(dvArray);
 end;
 
 function TGraphService.SecretHosts(const aName: RawUtf8): RawUtf8;
