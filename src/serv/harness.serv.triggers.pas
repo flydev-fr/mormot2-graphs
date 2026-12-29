@@ -46,6 +46,8 @@ const
   WEBHOOK_ALL = '0.0.0.0';
   /// how many keys of requests are remembered, until the process ends
   KEPT_KEYS = 500;
+  /// how many identifiers a IPollTrigger node remembers
+  POLL_KNOWN = 1000;
   /// the header which says that a request was already sent
   WEBHOOK_KEY_HEADER = 'Idempotency-Key';
   /// the header which carries the secret of a webhook
@@ -61,7 +63,19 @@ type
     Seen: boolean;
   end;
 
-  /// fires the schedules and the webhooks of the active graphs
+  TPollSlot = record
+    Key: RawUtf8;
+    /// what it was asked: started again from scratch when this changes
+    Params: RawUtf8;
+    Next: TDateTime;
+    /// the identifiers which were already there
+    Known: TRawUtf8DynArray;
+    Primed: boolean;
+    Seen: boolean;
+    Error: RawUtf8;
+  end;
+
+  /// fires the schedules, the webhooks and the questions of the active graphs
   TGraphTriggers = class
   protected
     fService: IGraphService;
@@ -77,7 +91,12 @@ type
     fServer: THttpServer;
     fFired: integer;
     fMaxBody: integer;
+    fKinds: TNodeRegistry;
+    fPollLock: TOSLock;
+    fPolls: array of TPollSlot;
+    fPollThread: TThread;
     function Slot(const aKey: RawUtf8): PtrInt;
+    function PollSlot(const aKey: RawUtf8): PtrInt;
     function OnRequest(Ctxt: THttpServerRequestAbstract): cardinal;
     procedure SetMaxBody(aValue: integer);
   public
@@ -88,6 +107,14 @@ type
     /// start what is due at this local time, and return how many runs
     // - called every second once StartSchedules was called
     function Tick(aNow: TDateTime): integer;
+    /// ask the IPollTrigger nodes which are due, and start one run for each
+    // item which was not there the time before - return how many runs
+    // - what is there the first time starts nothing, and neither does what
+    // came while the process was not running
+    // - called every second once StartSchedules was called, if Kinds is set
+    function PollTick(aNow: TDateTime): integer;
+    /// why the last question of a node failed - '' if it was answered
+    function PollError(const aGraph, aNode: RawUtf8): RawUtf8;
     procedure StartSchedules;
     /// listen for POST or GET on /hook/<graph>/<path of its webhook node>
     // - aAddress is WEBHOOK_LOCAL by default, WEBHOOK_ALL, or one address of
@@ -95,6 +122,10 @@ type
     // - the answer is 202 with {"run":..}, the graph being executed later
     procedure StartWebhooks(aPort: integer;
       const aAddress: RawUtf8 = WEBHOOK_LOCAL);
+    /// where the kinds of the nodes are: needed by the IPollTrigger nodes
+    // - not owned
+    property Kinds: TNodeRegistry
+      read fKinds write fKinds;
     /// how many runs were started
     property Fired: integer
       read fFired;
@@ -137,6 +168,30 @@ begin
   end;
 end;
 
+type
+  TPollThread = class(TThread)
+  protected
+    fOwner: TGraphTriggers;
+    procedure Execute; override;
+  end;
+
+procedure TPollThread.Execute;
+var
+  i: integer;
+begin
+  while not Terminated do
+  begin
+    try
+      fOwner.PollTick(Now);
+    except
+      // a graph which can not be read should not stop the others
+    end;
+    for i := 1 to 10 do
+      if not Terminated then
+        SleepHiRes(100);
+  end;
+end;
+
 function SameSecret(const a, b: RawUtf8): boolean;
 var
   i: PtrInt;
@@ -158,6 +213,7 @@ constructor TGraphTriggers.Create(const aService: IGraphService;
 begin
   inherited Create;
   fLock.Init;
+  fPollLock.Init;
   fService := aService;
   fGraphs := aGraphs;
   fSecrets := aSecrets;
@@ -173,7 +229,14 @@ begin
     fThread.WaitFor;
     fThread.Free;
   end;
+  if fPollThread <> nil then
+  begin
+    fPollThread.Terminate;
+    fPollThread.WaitFor;
+    fPollThread.Free;
+  end;
   fServer.Free;
+  fPollLock.Done;
   fLock.Done;
   inherited Destroy;
 end;
@@ -260,6 +323,158 @@ begin
   end;
 end;
 
+function TGraphTriggers.PollSlot(const aKey: RawUtf8): PtrInt;
+begin
+  for result := 0 to high(fPolls) do
+    if fPolls[result].Key = aKey then
+      exit;
+  result := length(fPolls);
+  SetLength(fPolls, result + 1);
+  fPolls[result].Key := aKey;
+end;
+
+function TGraphTriggers.PollError(const aGraph, aNode: RawUtf8): RawUtf8;
+var
+  s: PtrInt;
+begin
+  result := '';
+  fPollLock.Lock;
+  try
+    for s := 0 to high(fPolls) do
+      if fPolls[s].Key = aGraph + '/' + aNode then
+        result := fPolls[s].Error;
+  finally
+    fPollLock.UnLock;
+  end;
+end;
+
+function TGraphTriggers.PollTick(aNow: TDateTime): integer;
+var
+  graphs: TOrmGraphObjArray;
+  def: TGraphDef;
+  kind: INodeKind;
+  poll: IPollTrigger;
+  creds: ICredentialStore;
+  key, params, id: RawUtf8;
+  items: variant;
+  list: PDocVariantData;
+  g, i, s, n, k: PtrInt;
+
+  procedure Know(const aId: RawUtf8);
+  begin
+    if (aId = '') or
+       (FindRawUtf8(fPolls[s].Known, aId) >= 0) then
+      exit;
+    if length(fPolls[s].Known) >= POLL_KNOWN then
+      DeleteRawUtf8(fPolls[s].Known, 0);
+    AddRawUtf8(fPolls[s].Known, aId);
+  end;
+
+begin
+  result := 0;
+  if fKinds = nil then
+    exit;
+  creds := nil;
+  if fSecrets <> nil then
+    Supports(fSecrets, ICredentialStore, creds);
+  graphs := fGraphs.Graphs({activeonly=}true);
+  def := TGraphDef.Create;
+  // not the lock of the schedules: a server may take its time to answer
+  fPollLock.Lock;
+  try
+    for s := 0 to high(fPolls) do
+      fPolls[s].Seen := false;
+    for g := 0 to high(graphs) do
+    begin
+      try
+        def.FromJson(graphs[g].Definition);
+      except
+        continue;
+      end;
+      for i := 0 to high(def.Nodes) do
+      begin
+        if IdemPropNameU(NodeSetting(def.Nodes[i], SETTING_DISABLED), 'true') then
+          continue;
+        kind := fKinds.Find(def.Nodes[i].Kind);
+        if (kind = nil) or
+           not Supports(kind, IPollTrigger, poll) then
+          continue;
+        FormatUtf8('%/%', [graphs[g].Name, def.Nodes[i].Id], key);
+        s := PollSlot(key);
+        fPolls[s].Seen := true;
+        params := VariantSaveJson(def.Nodes[i].Params);
+        if fPolls[s].Params <> params then
+        begin
+          // another question: what it finds the first time starts nothing
+          fPolls[s].Params := params;
+          fPolls[s].Primed := false;
+          fPolls[s].Known := nil;
+          fPolls[s].Next := 0;
+        end;
+        // half a second early is not waited for another second
+        if aNow + 0.5 / SecsPerDay < fPolls[s].Next then
+          continue;
+        fPolls[s].Next := aNow + poll.PollEvery(def.Nodes[i].Params) / SecsPerDay;
+        try
+          items := poll.Poll(def.Nodes[i].Params, creds);
+          fPolls[s].Error := '';
+        except
+          on E: Exception do
+          begin
+            // asked again the next time
+            StringToUtf8(E.Message, fPolls[s].Error);
+            continue;
+          end;
+        end;
+        list := _Safe(items);
+        if not fPolls[s].Primed then
+        begin
+          for k := 0 to list^.Count - 1 do
+            Know(_Safe(list^.Values[k])^.U['id']);
+          fPolls[s].Primed := true;
+          continue;
+        end;
+        // the oldest first
+        for k := list^.Count - 1 downto 0 do
+        begin
+          id := _Safe(list^.Values[k])^.U['id'];
+          if (id = '') or
+             (FindRawUtf8(fPolls[s].Known, id) >= 0) then
+            continue;
+          // too many runs are not finished: it is found again the next time
+          if (fMaxActive > 0) and
+             (length(fService.Active) >= fMaxActive) then
+            break;
+          Know(id);
+          try
+            fService.Start(graphs[g].Name, _ObjFast([
+              TRIGGER_MEMBER, def.Nodes[i].Id,
+              POLL_ITEM, list^.Values[k],
+              'firedAt', DateTimeToIso8601Text(aNow)]), 0);
+            inc(result);
+            LockedInc32(@fFired);
+          except
+            // an invalid graph is not started
+          end;
+        end;
+      end;
+    end;
+    n := 0;
+    for s := 0 to high(fPolls) do
+      if fPolls[s].Seen then
+      begin
+        if n <> s then
+          fPolls[n] := fPolls[s];
+        inc(n);
+      end;
+    SetLength(fPolls, n);
+  finally
+    fPollLock.UnLock;
+    def.Free;
+    ObjArrayClear(graphs);
+  end;
+end;
+
 procedure TGraphTriggers.StartSchedules;
 begin
   if fThread <> nil then
@@ -267,6 +482,9 @@ begin
   fThread := TTickThread.Create({suspended=}true);
   TTickThread(fThread).fOwner := self;
   fThread.Start;
+  fPollThread := TPollThread.Create({suspended=}true);
+  TPollThread(fPollThread).fOwner := self;
+  fPollThread.Start;
 end;
 
 procedure TGraphTriggers.SetMaxBody(aValue: integer);

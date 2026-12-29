@@ -290,6 +290,7 @@ begin
     fRunner.OnEvent := fImpl.AgentEvent;
   fKeepRuns := aConfig.KeepRuns;
   fTriggers := TGraphTriggers.Create(fService, fDatabase.Graphs, fSecrets);
+  fTriggers.Kinds := fRegistry;
   // before anything new comes in
   fRecovered := fImpl.Recover;
   fTriggers.StartSchedules;

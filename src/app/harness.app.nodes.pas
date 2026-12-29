@@ -11,6 +11,7 @@ unit harness.app.nodes;
     - condition: follow its "true" or its "false" output
     - compose: build a text or a JSON value from a template
     - gmail: send, search or read the mails of a Google account
+    - trigger.gmail: where a graph started by a new mail begins
 
   *****************************************************************************
 }
@@ -76,7 +77,7 @@ type
     destructor Destroy; override;
     /// the token of an oauth2 credential: kept, or asked to its server
     // - aStale is a token which was refused: another one is asked
-    function CredentialToken(aRun: TNodeRun; const aName: RawUtf8;
+    function CredentialToken(const aStore: ICredentialStore; const aName: RawUtf8;
       const aFields: variant; const aStale: SpiUtf8): SpiUtf8;
     procedure Execute(aRun: TNodeRun); override;
   end;
@@ -92,13 +93,38 @@ type
   protected
     fHttp: IHttpPort;
     fTokens: THttpRequestNode;
-    function Ask(aRun: TNodeRun; const aName: RawUtf8; const aFields: variant;
-      var aAccess: SpiUtf8; const aMethod, aPath, aBody: RawUtf8): variant;
+    function Ask(const aStore: ICredentialStore; const aName: RawUtf8;
+      const aFields: variant; var aAccess: SpiUtf8;
+      const aMethod, aPath, aBody: RawUtf8): variant;
   public
     /// aTokens is not owned: it asks and keeps the tokens of the credentials
     constructor Create(const aHttp: IHttpPort;
       aTokens: THttpRequestNode); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
+    /// the token of an oauth2 credential which may be sent to Gmail
+    function Open(const aStore: ICredentialStore; const aName: RawUtf8;
+      out aFields: variant): SpiUtf8;
+    /// the mails of a search, the most recent first, as an array
+    function Search(const aStore: ICredentialStore; const aName: RawUtf8;
+      const aFields: variant; var aAccess: SpiUtf8; const aQuery: RawUtf8;
+      aMax: PtrInt): variant;
+  end;
+
+  /// trigger.gmail: starts its graph for each new mail of a search
+  // - harness.serv.triggers asks the search every so often: as a node, it
+  // gives the mail which started the run, as the gmail node describes it
+  // - the mails which are there the first time start nothing
+  TGmailTriggerNode = class(TNodeKind, IPollTrigger)
+  protected
+    fMail: TGmailNode;
+  public
+    /// aMail is not owned
+    constructor Create(aMail: TGmailNode); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+    // IPollTrigger methods
+    function PollEvery(const aParams: variant): integer;
+    function Poll(const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
   end;
 
   /// agent
@@ -276,13 +302,16 @@ procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
   aStage: TAgentStage);
 var
   http: THttpRequestNode;
+  mail: TGmailNode;
 begin
+  mail := nil;
   aRegistry.Register(TManualTriggerNode.Create);
   if aHttp <> nil then
   begin
     http := THttpRequestNode.Create(aHttp);
     aRegistry.Register(http);
-    aRegistry.Register(TGmailNode.Create(aHttp, http));
+    mail := TGmailNode.Create(aHttp, http);
+    aRegistry.Register(mail);
   end;
   if aStage <> nil then
     aRegistry.Register(TAgentNode.Create(aStage));
@@ -296,6 +325,8 @@ begin
   aRegistry.Register(TStopNode.Create);
   aRegistry.Register(TScheduleTriggerNode.Create);
   aRegistry.Register(TWebhookTriggerNode.Create);
+  if mail <> nil then
+    aRegistry.Register(TGmailTriggerNode.Create(mail));
 end;
 
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
@@ -858,7 +889,7 @@ begin
   Keep(key, result, life);
 end;
 
-function THttpRequestNode.CredentialToken(aRun: TNodeRun;
+function THttpRequestNode.CredentialToken(const aStore: ICredentialStore;
   const aName: RawUtf8; const aFields: variant;
   const aStale: SpiUtf8): SpiUtf8;
 var
@@ -882,8 +913,8 @@ begin
        (result <> aStale) then
       exit;
     // with the refresh token as it is now
-    if (aRun.Credentials = nil) or
-       not aRun.Credentials.GetCredential(aName, json, hosts) then
+    if (aStore = nil) or
+       not aStore.GetCredential(aName, json, hosts) then
       EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
     fields := _Json(json, JSON_FAST);
     FillZero(json);
@@ -893,7 +924,7 @@ begin
       doc^.U['scope'], doc^.U['clientSecret'], refresh, life, renewed);
     if (renewed <> '') and
        (renewed <> refresh) then
-      aRun.Credentials.RenewCredential(aName, 'refreshToken', renewed);
+      aStore.RenewCredential(aName, 'refreshToken', renewed);
     Keep(key, result, life);
   finally
     fRenewLock.UnLock;
@@ -946,7 +977,7 @@ begin
     end
     else if kind = 'oauth2' then
     begin
-      access := CredentialToken(aRun, name, fields, '');
+      access := CredentialToken(aRun.Credentials, name, fields, '');
       renewable := true;
     end
     else
@@ -996,7 +1027,7 @@ begin
   begin
     // the token was revoked before its time: once more with a new one
     if auth = 'credential' then
-      access := CredentialToken(aRun, name, fields, access)
+      access := CredentialToken(aRun.Credentials, name, fields, access)
     else
       access := Token(aRun, {fresh=}true);
     call.Headers := bare;
@@ -1191,7 +1222,7 @@ begin
     'snippet', doc^.U['snippet']]);
 end;
 
-function TGmailNode.Ask(aRun: TNodeRun; const aName: RawUtf8;
+function TGmailNode.Ask(const aStore: ICredentialStore; const aName: RawUtf8;
   const aFields: variant; var aAccess: SpiUtf8;
   const aMethod, aPath, aBody: RawUtf8): variant;
 var
@@ -1210,7 +1241,7 @@ begin
   if reply.Status = 401 then
   begin
     // the token was revoked before its time: once more with a new one
-    aAccess := fTokens.CredentialToken(aRun, aName, aFields, aAccess);
+    aAccess := fTokens.CredentialToken(aStore, aName, aFields, aAccess);
     call.Headers := head + #13#10'Authorization: Bearer ' + aAccess;
     fHttp.Call(call, reply);
   end;
@@ -1228,17 +1259,15 @@ end;
 
 procedure TGmailNode.Execute(aRun: TNodeRun);
 var
-  name, operation, recipients, subject, text, mime, path, kind: RawUtf8;
+  name, operation, recipients, subject, text, mime, kind: RawUtf8;
   access: SpiUtf8;
   fields, answer, one, list: variant;
-  ids: PDocVariantData;
-  max, i: PtrInt;
 begin
   if not aRun.Credential('credential', GMAIL_API, name, fields) then
     EGraph.RaiseU('The Gmail node needs a credential');
   if _Safe(fields)^.U['kind'] <> 'oauth2' then
     EGraph.RaiseUtf8('The credential [%] is not an OAuth2 one', [name]);
-  access := fTokens.CredentialToken(aRun, name, fields, '');
+  access := fTokens.CredentialToken(aRun.Credentials, name, fields, '');
   operation := aRun.Param('operation');
   if operation = 'send' then
   begin
@@ -1262,7 +1291,7 @@ begin
       'Content-Type: ' + kind + '; charset=UTF-8'#13#10 +
       'Content-Transfer-Encoding: base64'#13#10#13#10 +
       MimeLines(text);
-    answer := Ask(aRun, name, fields, access, 'POST', 'messages/send',
+    answer := Ask(aRun.Credentials, name, fields, access, 'POST', 'messages/send',
       '{"raw":"' + BinToBase64uri(mime) + '"}');
     aRun.Output := _ObjFast([
       'id', _Safe(answer)^.U['id'],
@@ -1273,35 +1302,15 @@ begin
   end
   else if operation = 'search' then
   begin
-    max := aRun.ParamInt('max', 10);
-    if max < 1 then
-      max := 1
-    else if max > GMAIL_SEARCH_MAX then
-      max := GMAIL_SEARCH_MAX;
-    path := FormatUtf8('messages?maxResults=%', [max]);
-    if TrimU(aRun.Param('query')) <> '' then
-      path := path + '&q=' + UrlEncode(TrimU(aRun.Param('query')));
-    answer := Ask(aRun, name, fields, access, 'GET', path, '');
-    // the list has identifiers only: the headers of each mail are asked
-    ids := _Safe(answer)^.A['messages'];
-    TDocVariant.NewFast(list, dvArray);
-    for i := 0 to ids^.Count - 1 do
-    begin
-      if i >= max then
-        break;
-      one := Ask(aRun, name, fields, access, 'GET',
-        'messages/' + GmailId(_Safe(ids^.Values[i])^.U['id']) +
-        '?format=metadata&metadataHeaders=From&metadataHeaders=To' +
-        '&metadataHeaders=Subject&metadataHeaders=Date', '');
-      _Safe(list)^.AddItem(MailSummary(one));
-    end;
+    list := Search(aRun.Credentials, name, fields, access,
+      aRun.Param('query'), aRun.ParamInt('max', 10));
     aRun.Output := _ObjFast([
       'count', _Safe(list)^.Count,
       'messages', list]);
   end
   else if operation = 'read' then
   begin
-    answer := Ask(aRun, name, fields, access, 'GET',
+    answer := Ask(aRun.Credentials, name, fields, access, 'GET',
       'messages/' + GmailId(aRun.Param('id')) + '?format=full', '');
     one := MailSummary(answer);
     text := MailPart(_Safe(answer)^.O['payload'], 'text/plain', 0);
@@ -1320,6 +1329,127 @@ begin
   end
   else
     EGraph.RaiseUtf8('[%] is not an operation of the Gmail node', [operation]);
+end;
+
+
+function TGmailNode.Open(const aStore: ICredentialStore; const aName: RawUtf8;
+  out aFields: variant): SpiUtf8;
+var
+  json: SpiUtf8;
+  hosts: RawUtf8;
+begin
+  if aName = '' then
+    EGraph.RaiseU('The Gmail node needs a credential');
+  if (aStore = nil) or
+     not aStore.GetCredential(aName, json, hosts) then
+    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+  try
+    KeptFor('credential', aName, hosts, GMAIL_API);
+    aFields := _Json(json, JSON_FAST);
+  finally
+    FillZero(json);
+  end;
+  if _Safe(aFields)^.U['kind'] <> 'oauth2' then
+    EGraph.RaiseUtf8('The credential [%] is not an OAuth2 one', [aName]);
+  result := fTokens.CredentialToken(aStore, aName, aFields, '');
+end;
+
+function TGmailNode.Search(const aStore: ICredentialStore;
+  const aName: RawUtf8; const aFields: variant; var aAccess: SpiUtf8;
+  const aQuery: RawUtf8; aMax: PtrInt): variant;
+var
+  path: RawUtf8;
+  answer, one: variant;
+  ids: PDocVariantData;
+  i: PtrInt;
+begin
+  if aMax < 1 then
+    aMax := 1
+  else if aMax > GMAIL_SEARCH_MAX then
+    aMax := GMAIL_SEARCH_MAX;
+  path := FormatUtf8('messages?maxResults=%', [aMax]);
+  if TrimU(aQuery) <> '' then
+    path := path + '&q=' + UrlEncode(TrimU(aQuery));
+  answer := Ask(aStore, aName, aFields, aAccess, 'GET', path, '');
+  // the list has identifiers only: the headers of each mail are asked
+  ids := _Safe(answer)^.A['messages'];
+  TDocVariant.NewFast(result, dvArray);
+  for i := 0 to ids^.Count - 1 do
+  begin
+    if i >= aMax then
+      break;
+    one := Ask(aStore, aName, aFields, aAccess, 'GET',
+      'messages/' + GmailId(_Safe(ids^.Values[i])^.U['id']) +
+      '?format=metadata&metadataHeaders=From&metadataHeaders=To' +
+      '&metadataHeaders=Subject&metadataHeaders=Date', '');
+    _Safe(result)^.AddItem(MailSummary(one));
+  end;
+end;
+
+
+{ TGmailTriggerNode }
+
+constructor TGmailTriggerNode.Create(aMail: TGmailNode);
+begin
+  inherited Create('trigger.gmail', 'New mail',
+    'Starts for each new mail of a Google account', 'Triggers',
+    'mail-unread-symbolic', 'green');
+  fMail := aMail;
+  AddOutput('out', 'Mail');
+  AddField('credential', 'Credential', nfCredential);
+  AddField('query', 'Which mails, as in the search box of Gmail', nfText,
+    'in:inbox');
+  AddField('every', 'Asked every (minutes)', nfNumber, '5');
+  AddField('max', 'At most, each time', nfNumber, '10');
+  Required(['credential']);
+end;
+
+procedure TGmailTriggerNode.Execute(aRun: TNodeRun);
+var
+  item: variant;
+begin
+  if not TriggerFires(aRun) then
+    exit;
+  // the mail which started the run, or nothing when a user started it
+  if DocGet(aRun.RunInput, POLL_ITEM, item) then
+    aRun.Output := item
+  else
+    aRun.Output := _ObjFast([]);
+end;
+
+function PollNumber(const aParams: variant; const aName: RawUtf8;
+  aDefault: integer): integer;
+var
+  v: variant;
+begin
+  result := aDefault;
+  if DocGet(aParams, aName, v) then
+    result := GetIntegerDef(pointer(TrimU(VariantToUtf8(v))), aDefault);
+end;
+
+function TGmailTriggerNode.PollEvery(const aParams: variant): integer;
+begin
+  result := PollNumber(aParams, 'every', 5);
+  if result < 1 then
+    result := 1;
+  result := result * 60;
+end;
+
+function TGmailTriggerNode.Poll(const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+var
+  name: RawUtf8;
+  access: SpiUtf8;
+  fields: variant;
+  query: RawUtf8;
+begin
+  name := TrimU(_Safe(aParams)^.U['credential']);
+  access := fMail.Open(aCredentials, name, fields);
+  query := 'in:inbox';
+  if _Safe(aParams)^.GetValueIndex('query') >= 0 then
+    query := _Safe(aParams)^.U['query'];
+  result := fMail.Search(aCredentials, name, fields, access, query,
+    PollNumber(aParams, 'max', 10));
 end;
 
 

@@ -135,6 +135,7 @@ type
     procedure Credentials;
     procedure Consent;
     procedure Gmail;
+    procedure Polling;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -3451,6 +3452,230 @@ begin
   end;
 end;
 
+type
+  /// IPollTrigger which gives what the test wrote in it
+  TFakePoll = class(TNodeKind, IPollTrigger)
+  public
+    Items: RawUtf8;
+    Fail: boolean;
+    Asked: integer;
+    constructor Create; reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+    function PollEvery(const aParams: variant): integer;
+    function Poll(const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
+  end;
+
+constructor TFakePoll.Create;
+begin
+  inherited Create('trigger.fake', 'Fake', 'Asks the test', 'Triggers', '', '');
+  AddOutput('out', 'Item');
+  AddField('what', 'What');
+end;
+
+procedure TFakePoll.Execute(aRun: TNodeRun);
+var
+  item: variant;
+begin
+  if not TriggerFires(aRun) then
+    exit;
+  if DocGet(aRun.RunInput, POLL_ITEM, item) then
+    aRun.Output := item
+  else
+    aRun.Output := _ObjFast([]);
+end;
+
+function TFakePoll.PollEvery(const aParams: variant): integer;
+begin
+  result := 60;
+end;
+
+function TFakePoll.Poll(const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+begin
+  inc(Asked);
+  if Fail then
+    EGraph.RaiseU('the server is away');
+  result := _Json(Items, JSON_FAST);
+end;
+
+procedure TTestGraph.Polling;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  triggers: TGraphTriggers;
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  http: TFakeHttp;
+  port: IHttpPort;
+  fake: TFakePoll;
+  g: TGraphDef;
+  t0, minute: TDateTime;
+  runs: variant;
+  said: RawUtf8;
+
+  function Texts: RawUtf8;
+  var
+    list, one: PDocVariantData;
+    nodes: PDocVariantData;
+    i, n: PtrInt;
+    id: Int64;
+  begin
+    // what the node after the trigger wrote, for each run, the first one first
+    result := '';
+    runs := svc.Runs('polled', 50);
+    list := _Safe(runs);
+    for i := list^.Count - 1 downto 0 do
+    begin
+      id := _Safe(list^.Values[i])^.I['id'];
+      Check(impl.WaitFor(id, 10000));
+      one := _Safe(svc.Run(id));
+      nodes := _Safe(one^.Value['nodes']);
+      for n := 0 to nodes^.Count - 1 do
+        if _Safe(nodes^.Values[n])^.U['id'] = 'say' then
+          result := result + _Safe(_Safe(nodes^.Values[n])^.Value['output'])^.U['text'] + '|';
+    end;
+  end;
+
+begin
+  minute := 1 / 1440;
+  t0 := EncodeDate(2026, 3, 2) + EncodeTime(7, 0, 0, 0);
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  http := TFakeHttp.Create;
+  port := http;
+  http.Status := 200;
+  http.Body := '{}';
+  http.TokenStatus := 200;
+  http.TokenBody := '{"access_token":"tok-1","expires_in":3600}';
+  RegisterBaseNodes(fRegistry, port, nil);
+  fEcho := TEchoNode.Create;
+  fRegistry.Register(fEcho);
+  fake := TFakePoll.Create;
+  fRegistry.Register(fake);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+  keep := vault;
+  impl.UseVault(vault);
+  triggers := TGraphTriggers.Create(svc, fDb.Graphs, keep);
+  g := TGraphDef.Create;
+  try
+    g.AddNode('new', 'trigger.fake', '{"what":"a"}');
+    g.AddNode('say', 'test.echo', '{"text":"{{in.id}} {{in.subject}}"}');
+    g.AddLink('new', 'out', 'say', 'in');
+    svc.Save('polled', g.ToVariant);
+    svc.Activate('polled', true);
+    fake.Items := '[{"id":"m2","subject":"two"},{"id":"m1","subject":"one"}]';
+    // without the kinds of the nodes nothing is asked
+    CheckEqual(triggers.PollTick(t0), 0);
+    CheckEqual(fake.Asked, 0);
+    triggers.Kinds := fRegistry;
+    // what is there the first time starts nothing
+    CheckEqual(triggers.PollTick(t0), 0);
+    CheckEqual(fake.Asked, 1);
+    // not asked again before its time
+    fake.Items := '[{"id":"m3","subject":"three"},{"id":"m2","subject":"two"}]';
+    CheckEqual(triggers.PollTick(t0 + minute / 2), 0);
+    CheckEqual(fake.Asked, 1);
+    // one run for what is new, the oldest first
+    fake.Items := '[{"id":"m4","subject":"four"},{"id":"m3","subject":"three"},' +
+      '{"id":"m2","subject":"two"},{"subject":"no id"}]';
+    CheckEqual(triggers.PollTick(t0 + minute), 2);
+    CheckEqual(fake.Asked, 2);
+    CheckEqual(Texts, 'm3 three|m4 four|');
+    CheckEqual(triggers.Fired, 2);
+    // nothing new, then a mail which was already seen comes back
+    CheckEqual(triggers.PollTick(t0 + 2 * minute), 0);
+    fake.Items := '[{"id":"m1","subject":"one"}]';
+    CheckEqual(triggers.PollTick(t0 + 3 * minute), 0);
+    // a server which is away is asked again, and what came meanwhile is found
+    fake.Fail := true;
+    fake.Items := '[{"id":"m5","subject":"five"}]';
+    CheckEqual(triggers.PollTick(t0 + 4 * minute), 0);
+    CheckEqual(triggers.PollError('polled', 'new'), 'the server is away');
+    fake.Fail := false;
+    CheckEqual(triggers.PollTick(t0 + 5 * minute), 1);
+    CheckEqual(triggers.PollError('polled', 'new'), '');
+    // too many runs which are not finished: found again the next time
+    CheckEqual(Texts, 'm3 three|m4 four|m5 five|');
+    triggers.MaxActive := 1;
+    fEcho.DelayMs := 400;
+    fake.Items := '[{"id":"m7","subject":"seven"},{"id":"m6","subject":"six"}]';
+    CheckEqual(triggers.PollTick(t0 + 6 * minute), 1);
+    Check(PosEx('m6 six|', Texts) > 0);
+    CheckEqual(triggers.PollTick(t0 + 7 * minute), 1);
+    fEcho.DelayMs := 0;
+    triggers.MaxActive := 50;
+    CheckEqual(Texts, 'm3 three|m4 four|m5 five|m6 six|m7 seven|');
+    // another question starts from what is there
+    g.Nodes[0].Params := _JsonFast('{"what":"b"}');
+    svc.Save('polled', g.ToVariant);
+    fake.Items := '[{"id":"m9","subject":"nine"}]';
+    CheckEqual(triggers.PollTick(t0 + 7 * minute + minute / 4), 0);
+    fake.Items := '[{"id":"m10","subject":"ten"},{"id":"m9","subject":"nine"}]';
+    CheckEqual(triggers.PollTick(t0 + 9 * minute), 1);
+    // started by a user, the trigger gives nothing
+    Check(impl.WaitFor(svc.Start('polled', runs, 0), 10000));
+    // a graph which is not active is not asked
+    svc.Activate('polled', false);
+    fake.Asked := 0;
+    CheckEqual(triggers.PollTick(t0 + 20 * minute), 0);
+    CheckEqual(fake.Asked, 0);
+    // the mails of a Google account
+    svc.SetCredential('box', '{"kind":"oauth2",' +
+      '"tokenUrl":"https://oauth2.example.org/token","clientId":"me.apps",' +
+      '"refreshToken":"refresh-1"}', 'gmail.googleapis.com');
+    g.Nodes[0].Kind := 'trigger.gmail';
+    g.Nodes[0].Params := _JsonFast(
+      '{"credential":"box","query":"is:unread","every":"2","max":"3"}');
+    g.Nodes[1].Params := _JsonFast('{"text":"{{in.id}} {{in.subject}} {{in.from}}"}');
+    svc.Save('mails', g.ToVariant);
+    svc.Activate('mails', true);
+    SetLength(http.Parts, 3);
+    SetLength(http.Bodies, 3);
+    http.Parts[0] := 'messages?';
+    http.Bodies[0] := '{"messages":[{"id":"a1"}]}';
+    http.Parts[1] := 'messages/a1';
+    http.Bodies[1] := '{"id":"a1","payload":{"headers":[' +
+      '{"name":"Subject","value":"Old"},{"name":"From","value":"x@example.org"}]}}';
+    http.Parts[2] := 'messages/a2';
+    http.Bodies[2] := '{"id":"a2","payload":{"headers":[' +
+      '{"name":"Subject","value":"Fresh"},{"name":"From","value":"ada@example.org"}]}}';
+    CheckEqual(triggers.PollTick(t0 + 30 * minute), 0);
+    CheckEqual(triggers.PollError('mails', 'new'), '');
+    Check(length(http.Calls) >= 3);
+    if length(http.Calls) >= 3 then
+    begin
+      CheckEqual(http.Calls[1].Url, 'https://gmail.googleapis.com/gmail/v1/' +
+        'users/me/messages?maxResults=3&q=is%3Aunread');
+      Check(PosEx('Bearer tok-1', http.Calls[1].Headers) > 0);
+    end;
+    CheckEqual(triggers.PollTick(t0 + 31 * minute), 0, 'every two minutes');
+    http.Bodies[0] := '{"messages":[{"id":"a2"},{"id":"a1"}]}';
+    CheckEqual(triggers.PollTick(t0 + 32 * minute), 1);
+    runs := svc.Runs('mails', 5);
+    CheckEqual(_Safe(runs)^.Count, 1);
+    Check(impl.WaitFor(_Safe(_Safe(runs)^.Values[0])^.I['id'], 10000));
+    said := VariantSaveJson(svc.Run(_Safe(_Safe(runs)^.Values[0])^.I['id']));
+    Check(PosEx('a2 Fresh ada@example.org', said) > 0, said);
+    Check(PosEx('tok-1', said) = 0);
+    // a credential which is not there is said, and asked again later
+    svc.RemoveCredential('box');
+    CheckEqual(triggers.PollTick(t0 + 34 * minute), 0);
+    Check(PosEx('is unknown', triggers.PollError('mails', 'new')) > 0);
+  finally
+    g.Free;
+    triggers.Free;
+    svc := nil;
+    keep := nil;
+    port := nil;
+    fEcho := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
 procedure TTestGraph.Trimming;
 var
   impl: TGraphService;
@@ -3959,12 +4184,12 @@ begin
   try
     // what an editor needs to fill its palette
     catalog := svc.Catalog;
-    CheckEqual(_Safe(catalog)^.Count, 15);
+    CheckEqual(_Safe(catalog)^.Count, 16);
     kinds := '';
     for i := 0 to _Safe(catalog)^.Count - 1 do
       kinds := kinds + _Safe(_Safe(catalog)^.Values[i])^.U['id'] + ' ';
     CheckEqual(kinds, 'trigger.manual http.request gmail condition compose switch ' +
-      'merge map filter wait stop trigger.schedule trigger.webhook test.echo ' +
+      'merge map filter wait stop trigger.schedule trigger.webhook trigger.gmail test.echo ' +
       'approval ');
     e := _Safe(_Safe(catalog)^.Values[3]);
     CheckEqual(_Safe(e^.Value['outputs'])^.Count, 2);

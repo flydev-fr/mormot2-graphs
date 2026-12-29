@@ -128,6 +128,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `trigger.manual`, `trigger.schedule`, `trigger.webhook` | start a graph: by a user, every so often or every day at a time, or when its address is called |
 | `http.request` | calls a server, with a bearer, basic or header authentication from a secret, or OAuth2 |
 | `gmail` | sends, searches or reads the mails of a Google account, with an `oauth2` credential kept for `gmail.googleapis.com`; scopes `gmail.send` to send, `gmail.readonly` to search and read |
+| `trigger.gmail` | starts its graph once for each new mail of a search, asked every so many minutes; the mails which are there the first time, and those which come while the process is not running, start nothing |
 | `agent` | a model working on a prompt, with stored files |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
@@ -269,7 +270,7 @@ credential and its consent were executed against the scripted server of the test
 provider on the same machine, never a real one, and two nodes renewing
 the same token at once were not tested.
 
-Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending. Not checked: `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
+Checked by a user with a real Google account, from the editor: the consent, then `gmail` searching and sending. Not checked: `trigger.gmail` with Google (only the scripted server of the tests answered it), `gmail` reading one mail with Google, `email.send` with a real mail server, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
 
 `THttpPort.Reach` says which servers `http.request` may call: `hrPublic` by default, so that a

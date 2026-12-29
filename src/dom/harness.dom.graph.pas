@@ -216,6 +216,20 @@ type
     function Stamp(const aParams: variant): RawUtf8; virtual;
   end;
 
+  /// a kind of trigger which asks a server what is there
+  // - harness.serv.triggers starts one run for each item which was not there
+  // the time before
+  IPollTrigger = interface
+    ['{2C9E4B70-6A13-4F8D-9B25-7D0E1A3C5F46}']
+    /// seconds between two questions, from the parameters of a node
+    function PollEvery(const aParams: variant): integer;
+    /// what is there now, the most recent first: an array of objects, each
+    // with an "id"
+    // - raise an exception if the server could not be asked
+    function Poll(const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
+  end;
+
   /// the known kinds of nodes
   // - to be filled before use, then is thread-safe
   TNodeRegistry = class(TSynPersistent)
@@ -467,6 +481,8 @@ const
   /// the member of the input of a run which names the trigger which started
   // it: the other triggers of the graph then start nothing
   TRIGGER_MEMBER = '_trigger';
+  /// the member of the input of a run which is the item a IPollTrigger found
+  POLL_ITEM = 'item';
   /// TGraphNode.Settings: a value to be its output, instead of executing it
   SETTING_PIN = 'pin';
   /// TGraphNode.Settings: the output a pinned node follows - required when
@@ -525,6 +541,10 @@ function ToText(aState: TGraphRunState): RawUtf8; overload;
 function UrlServer(const aUrl: RawUtf8; out aHost, aPort: RawUtf8): boolean;
 
 /// check a server against 'host', 'host:port' or '*.domain' patterns
+/// raise EGraph if a secret or a credential kept for aHosts may not be sent
+// to the server of aUrl
+procedure KeptFor(const aWhat, aName, aHosts, aUrl: RawUtf8);
+
 function HostAllowed(const aHost, aPort: RawUtf8;
   const aAllowed: TRawUtf8DynArray): boolean;
 
