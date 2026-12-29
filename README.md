@@ -254,8 +254,9 @@ encrypted, and the password of a mail server or the secret of a webhook travel a
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
 of the process: the graphs belong to all the users, with no isolation between them.
 
-Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself,
-changing the master key of the secrets;
+The key of the stored secrets is changed while the server is stopped: `graphd config.json /rekey NEW_KEY_ENV` reads every stored secret and credential with the present key (`SecretsKeyEnv`), seals them with the value of the environment variable which is named, and writes them as one: all of them, or none if one can not be read. The next start needs the new key, and the old one reads nothing any more.
+
+Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself;
 the events of an agent inside a called graph. An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.

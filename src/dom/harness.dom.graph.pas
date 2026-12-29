@@ -465,6 +465,9 @@ type
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
     function DeleteSecret(const aName: RawUtf8): boolean;
+    /// store several rows as one: all of them, or none
+    procedure SaveSecrets(const aNames: TRawUtf8DynArray;
+      const aValues: TRawByteStringDynArray);
     function SecretNames: TRawUtf8DynArray;
     /// what a trigger remembers - '' forgets it
     procedure SaveTriggerState(const aKey, aState: RawUtf8);

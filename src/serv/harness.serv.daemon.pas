@@ -172,6 +172,15 @@ type
 /// read a configuration file - raise EGraphDaemon if it is not one
 procedure LoadDaemonConfig(aConfig: TGraphDaemonConfig; const aFile: TFileName);
 
+/// seal the stored secrets of the database of a configuration with another
+// key, and return how many - to be called while no server uses the database
+// - the present key is the one SecretsKeyEnv names, the new one is in the
+// environment variable aNewKeyEnv: SecretsKeyEnv is then to name it, or to
+// be given its value
+// - raise EGraphDaemon or EGraph, with nothing changed
+function RekeyDaemonSecrets(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
+  const aNewKeyEnv: RawUtf8; const aSecrets: ISecretStore = nil): integer;
+
 
 implementation
 
@@ -432,6 +441,52 @@ begin
   if fRecovered > 0 then
     result := FormatUtf8('%'#13#10'% runs which waited go on', [result,
       fRecovered]);
+end;
+
+function RekeyDaemonSecrets(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
+  const aNewKeyEnv: RawUtf8; const aSecrets: ISecretStore): integer;
+var
+  own: ISecretStore;
+  present, next: SpiUtf8;
+  db: THarnessDatabase;
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+begin
+  own := aSecrets;
+  if own = nil then
+    own := TEnvSecrets.Create('');
+  if aConfig.Database = '' then
+    EGraphDaemon.RaiseU('The configuration names no Database: there is ' +
+      'nothing to change');
+  if (aConfig.SecretsKeyEnv = '') or
+     not own.Get(aConfig.SecretsKeyEnv, present) then
+    EGraphDaemon.RaiseU('SecretsKeyEnv should name the environment variable ' +
+      'which has the present key');
+  if (aNewKeyEnv = '') or
+     not own.Get(aNewKeyEnv, next) then
+    EGraphDaemon.RaiseUtf8('The environment variable [%] has no new key',
+      [aNewKeyEnv]);
+  try
+    if not FileExists(Located(aRoot, aConfig.Database)) then
+      EGraphDaemon.RaiseUtf8('There is no database %',
+        [Located(aRoot, aConfig.Database)]);
+    db := THarnessDatabase.Create(Located(aRoot, aConfig.Database));
+    try
+      vault := TStoredSecrets.Create(db.Graphs, present, nil);
+      keep := vault;
+      try
+        result := vault.Rekey(next);
+      finally
+        // before its database
+        keep := nil;
+      end;
+    finally
+      db.Free;
+    end;
+  finally
+    FillZero(present);
+    FillZero(next);
+  end;
 end;
 
 end.

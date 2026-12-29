@@ -94,6 +94,8 @@ type
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
     function DeleteSecret(const aName: RawUtf8): boolean;
+    procedure SaveSecrets(const aNames: TRawUtf8DynArray;
+      const aValues: TRawByteStringDynArray);
     function SecretNames: TRawUtf8DynArray;
     procedure SaveTriggerState(const aKey, aState: RawUtf8);
     function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
@@ -500,6 +502,28 @@ begin
   end;
 end;
 
+procedure TGraphRepositoryOrm.SaveSecrets(const aNames: TRawUtf8DynArray;
+  const aValues: TRawByteStringDynArray);
+const
+  // no user here: one writer of the secrets at a time
+  SESSION = 1;
+var
+  i: PtrInt;
+begin
+  if length(aNames) <> length(aValues) then
+    EHarnessStore.RaiseUtf8('%.SaveSecrets: % names for % values', [self,
+      length(aNames), length(aValues)]);
+  if not fOrm.TransactionBegin(TOrmSecret, SESSION) then
+    EHarnessStore.RaiseUtf8('%.SaveSecrets: the database is busy', [self]);
+  try
+    for i := 0 to high(aNames) do
+      SaveSecret(aNames[i], aValues[i]);
+    fOrm.Commit(SESSION, {raise=}true);
+  except
+    fOrm.RollBack(SESSION);
+    raise;
+  end;
+end;
 function TGraphRepositoryOrm.LoadSecret(const aName: RawUtf8;
   out aValue: RawByteString): boolean;
 var

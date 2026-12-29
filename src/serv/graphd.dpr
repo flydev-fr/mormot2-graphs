@@ -22,6 +22,7 @@ var
   config: TGraphDaemonConfig;
   daemon: TGraphDaemon;
   name: TFileName;
+  rekey: string;
 begin
   daemon := nil;
   config := TGraphDaemonConfig.Create;
@@ -30,6 +31,8 @@ begin
       with Executable.Command do
       begin
         name := ArgFile(0, 'JSON #configuration of the server', false);
+        rekey := ParamS('rekey', 'seal the stored secrets with the key of this ' +
+          '#environment variable, then stop');
         if ConsoleHelpFailed('Store, execute and publish graphs of nodes') then
         begin
           ExitCode := 2;
@@ -38,6 +41,15 @@ begin
       end;
       name := ExpandFileName(NormalizeFileName(name));
       LoadDaemonConfig(config, name);
+      if rekey <> '' then
+      begin
+        ConsoleWrite('% stored secrets and credentials now need the key of %',
+          [RekeyDaemonSecrets(config, ExtractFilePath(name),
+            StringToUtf8(rekey)), rekey]);
+        ConsoleWrite('Let SecretsKeyEnv name it, or give its value to %',
+          [config.SecretsKeyEnv]);
+        exit;
+      end;
       daemon := TGraphDaemon.Create(config, ExtractFilePath(name));
       ConsoleWrite(daemon.Describe);
       if config.Port <> 0 then

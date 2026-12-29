@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure Rekey;
     procedure Roles;
     procedure CredentialEdit;
     procedure PruneSessions;
@@ -5691,6 +5692,98 @@ begin
     own := nil;
     keep := nil;
     Close;
+  end;
+end;
+
+procedure TTestGraph.Rekey;
+const
+  OLD_KEY = 'the first master key 0123';
+  NEW_KEY = 'another master key 4567';
+var
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  value, json: SpiUtf8;
+  hosts: RawUtf8;
+  raw: RawByteString;
+
+  procedure Reopen(const aKey: RawUtf8);
+  begin
+    keep := nil;
+    vault := TStoredSecrets.Create(fDb.Graphs, aKey, nil);
+    keep := vault;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    Reopen(OLD_KEY);
+    vault.Put('API_KEY', 'value-one', '');
+    vault.Put('BOUND', 'value-two', 'api.example.org');
+    vault.PutCredential('mail', '{"kind":"bearer","token":"tok-777"}',
+      'mail.example.org');
+    // what makes no sense changes nothing
+    try
+      vault.Rekey('short');
+      Check(false, 'short');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      vault.Rekey(OLD_KEY);
+      Check(false, 'the same');
+    except
+      on EGraph do
+        ;
+    end;
+    CheckEqual(vault.Rekey(NEW_KEY), 3);
+    // this process goes on with the new key
+    Check(vault.Get('API_KEY', value, nil));
+    CheckEqual(value, 'value-one');
+    vault.Put('LATER', 'value-three', '');
+    // another process needs the new key: the old one reads nothing
+    Reopen(OLD_KEY);
+    Check(not vault.Get('API_KEY', value, nil));
+    Check(not vault.GetCredential('mail', json, hosts));
+    Reopen(NEW_KEY);
+    Check(vault.Get('API_KEY', value, nil));
+    CheckEqual(value, 'value-one');
+    Check(vault.Get('BOUND', value, @hosts));
+    CheckEqual(value, 'value-two');
+    CheckEqual(hosts, 'api.example.org', 'its servers are still sealed with it');
+    Check(vault.Get('LATER', value, nil));
+    CheckEqual(value, 'value-three');
+    Check(vault.GetCredential('mail', json, hosts));
+    Check(PosEx('tok-777', json) > 0);
+    CheckEqual(hosts, 'mail.example.org');
+    // one row which the present key can not read: nothing is changed
+    Check(fDb.Graphs.LoadSecret('BOUND', raw));
+    raw[length(raw)] := AnsiChar(ord(raw[length(raw)]) xor 1);
+    fDb.Graphs.SaveSecret('BOUND', raw);
+    try
+      vault.Rekey(OLD_KEY);
+      Check(false, 'a row which is not read');
+    except
+      on E: EGraph do
+        Check(PosEx('nothing was changed', StringToUtf8(E.Message)) > 0);
+    end;
+    Reopen(NEW_KEY);
+    Check(vault.Get('API_KEY', value, nil), 'still the key which was there');
+    CheckEqual(value, 'value-one');
+    // without a key there is nothing to change
+    Reopen('');
+    try
+      vault.Rekey(NEW_KEY);
+      Check(false, 'no key');
+    except
+      on EGraph do
+        ;
+    end;
+    keep := nil;
+  finally
+    FillZero(value);
+    FillZero(json);
+    FreeAndNil(fDb);
   end;
 end;
 

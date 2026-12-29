@@ -77,6 +77,12 @@ type
       const aHosts: RawUtf8);
     function Drop(const aRow: RawUtf8): boolean;
   public
+    /// seal every stored secret and credential with another key - returns
+    // how many, and raise EGraph with nothing changed if one of them can not
+    // be read with the present key
+    // - the process which starts next needs the new key: the old one reads
+    // nothing any more
+    function Rekey(const aNewMaster: SpiUtf8): integer;
     /// aFallback is asked for what is not stored - e.g. a TEnvSecrets
     // - without aMasterKey nothing can be stored, and only aFallback answers
     // - raise EGraph if aMasterKey is shorter than SECRETS_MIN_KEY
@@ -790,6 +796,90 @@ begin
   end;
 end;
 
+function TStoredSecrets.Rekey(const aNewMaster: SpiUtf8): integer;
+var
+  all, names: TRawUtf8DynArray;
+  values: TRawByteStringDynArray;
+  plain: array of SpiUtf8;
+  hosts: TRawUtf8DynArray;
+  salt: RawByteString;
+  one: SpiUtf8;
+  where: RawUtf8;
+  old: THash256;
+  i, n: PtrInt;
+begin
+  result := 0;
+  if fMaster = '' then
+    EGraph.RaiseU('This process has no key for the secrets: there is nothing ' +
+      'to change');
+  if length(aNewMaster) < SECRETS_MIN_KEY then
+    EGraph.RaiseUtf8('The key of the secrets needs at least % characters',
+      [SECRETS_MIN_KEY]);
+  if aNewMaster = fMaster then
+    EGraph.RaiseU('The new key of the secrets is the present one');
+  NeedKey;
+  fSafe.Lock;
+  try
+    // everything is read with the present key before anything is written
+    all := fRepository.SecretNames;
+    names := nil;
+    plain := nil;
+    hosts := nil;
+    n := 0;
+    try
+      for i := 0 to high(all) do
+      begin
+        if (all[i] = SECRETS_SALT) or
+           EndWith(all[i], UpperCase(SECRETS_HOSTS)) then
+          continue;
+        if not Load(all[i], one, where) then
+          EGraph.RaiseUtf8('[%] can not be read with the present key: ' +
+            'nothing was changed', [all[i]]);
+        SetLength(names, n + 1);
+        SetLength(plain, n + 1);
+        SetLength(hosts, n + 1);
+        names[n] := all[i];
+        plain[n] := one;
+        hosts[n] := where;
+        inc(n);
+        FillZero(one);
+      end;
+      // then sealed with the new one, and written as one
+      old := fKey;
+      salt := TAesPrng.Fill(32);
+      Pbkdf2HmacSha256(aNewMaster, salt, SECRETS_ROUNDS, fKey);
+      try
+        values := nil;
+        SetLength(values, n + 1);
+        SetLength(names, n + 1);
+        for i := 0 to n - 1 do
+        begin
+          values[i] := Crypt(Sealed(names[i], hosts[i]), plain[i],
+            {encrypt=}true);
+          if values[i] = '' then
+            EGraph.RaiseUtf8('[%] could not be encrypted: nothing was ' +
+              'changed', [names[i]]);
+        end;
+        names[n] := SECRETS_SALT;
+        values[n] := salt;
+        fRepository.SaveSecrets(names, values);
+      except
+        fKey := old;
+        FillZero(old);
+        raise;
+      end;
+      FillZero(old);
+      FillZero(fMaster);
+      fMaster := aNewMaster;
+      result := n;
+    finally
+      for i := 0 to high(plain) do
+        FillZero(plain[i]);
+    end;
+  finally
+    fSafe.UnLock;
+  end;
+end;
 function TStoredSecrets.Names: TRawUtf8DynArray;
 var
   all: TRawUtf8DynArray;
