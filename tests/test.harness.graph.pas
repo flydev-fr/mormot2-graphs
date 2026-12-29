@@ -5402,7 +5402,7 @@ procedure TTestGraph.CredentialEdit;
 var
   vault: TStoredSecrets;
   keep: ISecretStore;
-  json: SpiUtf8;
+  json, value: SpiUtf8;
   hosts: RawUtf8;
 
   function Stored(const aName, aMember: RawUtf8): RawUtf8;
@@ -5485,6 +5485,41 @@ begin
     vault.PutCredential('mail', '{"kind":"bearer"}', 'other.example.org');
     CheckEqual(Stored('mail', 'token'), 'tok-1');
     Refused('{"kind":"bearer"}', 'elsewhere.example.org');
+    // a plain secret may go to fewer servers with the value it had
+    vault.Put('KEY', 'v-1', 'a.example.org, b.example.org');
+    vault.Put('KEY', '', 'a.example.org');
+    Check(vault.Get('KEY', value, @hosts));
+    CheckEqual(value, 'v-1');
+    CheckEqual(hosts, 'a.example.org');
+    try
+      vault.Put('KEY', '', 'b.example.org');
+      Check(false, 'another server');
+    except
+      on EGraph do
+        ;
+    end;
+    try
+      vault.Put('KEY', '', '');
+      Check(false, 'any server');
+    except
+      on EGraph do
+        ;
+    end;
+    Check(vault.Get('KEY', value, @hosts));
+    CheckEqual(hosts, 'a.example.org', 'nothing was written');
+    vault.Put('ANYWHERE', 'v-2', '');
+    vault.Put('ANYWHERE', '', 'x.example.org');
+    Check(vault.Get('ANYWHERE', value, @hosts));
+    CheckEqual(value, 'v-2');
+    CheckEqual(hosts, 'x.example.org');
+    try
+      vault.Put('NEVER_STORED', '', '');
+      Check(false, 'no value');
+    except
+      on EGraph do
+        ;
+    end;
+    FillZero(value);
     keep := nil;
   finally
     FillZero(json);

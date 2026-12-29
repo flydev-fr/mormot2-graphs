@@ -257,6 +257,8 @@ of the process: the graphs belong to all the users, with no isolation between th
 
 The key of the stored secrets is changed while the server is stopped: `graphd config.json /rekey NEW_KEY_ENV` reads every stored secret and credential with the present key (`SecretsKeyEnv`), seals them with the value of the environment variable which is named, and writes them as one: all of them, or none if one can not be read. The next start needs the new key, and the old one reads nothing any more.
 
+A stored secret is written again without its value to send it to fewer servers: its value stays the stored one. More servers, or any server, need the value again, so that who may write a secret can not have a stored one sent to a server of its own.
+
 Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself;
 the events of an agent inside a called graph. An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before

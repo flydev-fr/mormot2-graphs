@@ -192,6 +192,28 @@ begin
     result := aName + #10 + aHosts;
 end;
 
+function ServersWithin(const aNew, aOld: RawUtf8): boolean;
+var
+  new, old: TRawUtf8DynArray;
+  i: PtrInt;
+begin
+  // both as SecretServers() gives them - '' is any server
+  result := true;
+  if aOld = '' then
+    exit;
+  result := false;
+  if aNew = '' then
+    exit;
+  new := nil;
+  old := nil;
+  CsvToRawUtf8DynArray(pointer(aNew), new);
+  CsvToRawUtf8DynArray(pointer(aOld), old);
+  for i := 0 to high(new) do
+    if FindPropName(old, TrimU(new[i])) < 0 then
+      exit;
+  result := true;
+end;
+
 function SecretServers(const aHosts: RawUtf8): RawUtf8;
 var
   all: TRawUtf8DynArray;
@@ -630,13 +652,36 @@ end;
 
 procedure TStoredSecrets.Put(const aName: RawUtf8; const aValue: SpiUtf8;
   const aHosts: RawUtf8);
+var
+  kept: SpiUtf8;
+  hosts: RawUtf8;
 begin
   if fMaster = '' then
     EGraph.RaiseU('No secret can be stored: this process has no key for them');
   if not IsSecretName(aName) then
     EGraph.RaiseU('The name of a secret has letters, digits, _ . and - only');
   if aValue = '' then
-    EGraph.RaiseUtf8('The secret [%] has no value', [aName]);
+  begin
+    // its servers are changed, and its value is the one which was stored:
+    // only to fewer servers, or whoever may write a secret could have it
+    // sent to a server of its own
+    fSafe.Lock;
+    try
+      if not Load(aName, kept, hosts) then
+        EGraph.RaiseUtf8('The secret [%] has no value', [aName]);
+      try
+        if not ServersWithin(SecretServers(aHosts), hosts) then
+          EGraph.RaiseUtf8('The secret [%] would go to other servers: give ' +
+            'its value again', [aName]);
+        Store(aName, kept, SecretServers(aHosts));
+      finally
+        FillZero(kept);
+      end;
+    finally
+      fSafe.UnLock;
+    end;
+    exit;
+  end;
   Store(aName, aValue, SecretServers(aHosts));
 end;
 
@@ -701,7 +746,7 @@ begin
             // a secret which is not given again is the one which was stored,
             // as long as it goes where it went: or whoever may write a
             // credential could have it sent to a server of its own
-            if (SecretServers(aHosts) <> hosts) or
+            if not ServersWithin(SecretServers(aHosts), hosts) or
                (new^.U['tokenUrl'] <> old^.U['tokenUrl']) then
               EGraph.RaiseUtf8('The servers of [%] change: give its secrets ' +
                 'again', [aName]);
