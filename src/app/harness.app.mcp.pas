@@ -360,7 +360,7 @@ begin
     exit;
   end;
   if fProtocol = MCP_LEGACY then
-    EGraph.RaiseUtf8('The MCP server answered: %', [error]);
+    EGraphFailure.RaiseKind('tool', 0, 'The MCP server answered: %', [error]);
   // a server without a handshake refuses it: each request then says its
   // revision
   fModern := true;
@@ -376,7 +376,7 @@ begin
   if error = '' then
     exit;
   Utf8TruncateToLength(error, 300);
-  EGraph.RaiseUtf8('The MCP server answered: %', [error]);
+  EGraphFailure.RaiseKind('tool', 0, 'The MCP server answered: %', [error]);
 end;
 
 function TMcpClient.Tools: variant;
@@ -584,7 +584,8 @@ begin
     exit;
   if (aStore = nil) or
      not aStore.GetCredential(aName, json, hosts) then
-    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+    EGraphFailure.RaiseKind('credential', 0,
+      'The credential [%] is unknown', [aName]);
   try
     KeptFor('credential', aName, hosts, aUrl);
     aFields := _Json(json, JSON_FAST);
@@ -776,7 +777,8 @@ begin
           if _Safe(answer)^.B['isError'] then
           begin
             Utf8TruncateToLength(text, 300);
-            EGraph.RaiseUtf8('The tool [%] failed: %', [tool, text]);
+            EGraphFailure.RaiseKind('tool', 0, 'The tool [%] failed: %',
+              [tool, text]);
           end;
           one := _ObjFast(['text', text]);
           _Safe(one)^.AddValue('content', variant(content^));

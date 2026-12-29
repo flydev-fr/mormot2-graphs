@@ -59,6 +59,11 @@ type
     Route: RawUtf8;
     /// why it failed or was skipped
     Error: RawUtf8;
+    /// of which sort the failure is: see EGraphFailure - '' if it was not
+    // executed this time
+    ErrorKind: RawUtf8;
+    /// the number of the error a server answered, or 0
+    ErrorStatus: integer;
     Usd: double;
     Priced: boolean;
     /// true if the node was not executed, thanks to the journal
@@ -170,12 +175,41 @@ begin
     'output', aNode.Output,
     'route', aNode.Route,
     'error', aNode.Error,
+    'errorKind', aNode.ErrorKind,
+    'errorStatus', aNode.ErrorStatus,
     'usd', aNode.Usd,
     'priced', aNode.Priced,
     'resumed', aNode.Resumed,
     'session', aNode.Session,
     'attempt', aNode.Attempt,
     'elapsedMs', aNode.ElapsedMs]);
+end;
+
+/// of which sort a failure is: see EGraphFailure
+procedure FailureOf(E: Exception; out aKind: RawUtf8; out aStatus: integer);
+var
+  name: RawUtf8;
+begin
+  aStatus := 0;
+  name := ClassNameShort(E)^;
+  if E is EGraphFailure then
+  begin
+    aKind := EGraphFailure(E).Kind;
+    aStatus := EGraphFailure(E).Status;
+  end
+  else if name = 'EMcpRefused' then
+    aKind := 'credential'
+  else if E is EGraph then
+    aKind := 'node'
+  else if name = 'EHttpPort' then
+    aKind := 'network'
+  else if (name = 'EAgentStage') or
+          (name = 'EAgent') or
+          (name = 'ECliProposer') or
+          (name = 'ELlmClient') then
+    aKind := 'agent'
+  else
+    aKind := 'internal';
 end;
 
 constructor TEnvSecrets.Create(const aPrefix: RawUtf8);
@@ -291,6 +325,9 @@ type
     Attempts: integer;
     DelayMs: Int64;
     Backoff: double;
+    /// of the last attempt which failed
+    FailKind: RawUtf8;
+    FailStatus: integer;
     procedure Run(aContext: TFlowContext);
   end;
 
@@ -406,7 +443,15 @@ begin
     try
       // a failure stays a failure in the journal, so that the next
       // execution tries again: its error output is followed by the runner
-      Kind.Execute(run);
+      try
+        Kind.Execute(run);
+      except
+        on E: Exception do
+        begin
+          FailureOf(E, FailKind, FailStatus);
+          raise;
+        end;
+      end;
     finally
       CurrentStep := previous;
       // a node may also have set them directly to the context
@@ -838,6 +883,8 @@ begin
                   State := gnBlocked;
               else
                 State := gnFailed;
+                ErrorKind := objs[i].FailKind;
+                ErrorStatus := objs[i].FailStatus;
                 if objs[i].OnErrorContinue and
                    not ((aFlow.Cancel <> nil) and
                         aFlow.Cancel.Cancelled) then
@@ -847,7 +894,10 @@ begin
                   Route := ERROR_PORT;
                   Output := _ObjFast([
                     'message', Error,
-                    'node', Id]);
+                    'node', Id,
+                    'kind', ErrorKind,
+                    'status', ErrorStatus,
+                    'attempt', Attempt]);
                   TDocVariantData(outputs).AddValue('$' + Id, Output);
                   exec.Notify(objs[i].Index);
                   continue;

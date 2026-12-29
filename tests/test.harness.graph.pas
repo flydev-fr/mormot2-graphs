@@ -146,6 +146,7 @@ type
     procedure Mcp;
     procedure AgentTools;
     procedure AgentPrograms;
+    procedure FailureKinds;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4373,6 +4374,79 @@ begin
     FreeAndNil(fDb);
     transport.Free;
     server.Free;
+  end;
+end;
+
+procedure TTestGraph.FailureKinds;
+var
+  g, g2: TGraphDef;
+  r: TGraphNodeResultDynArray;
+  before: integer;
+
+  function Said(const aFlow, aParams, aSettings: RawUtf8): RawUtf8;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    g.Nodes[1].Settings := _JsonFast(aSettings);
+    r := Run(g, aFlow, '');
+    result := _Safe(Find(r, 'k').Output)^.U['text'];
+  end;
+
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('h', 'http.request', '{"url":"https://example.test/a"}');
+      g.AddNode('k', 'test.echo',
+        '{"text":"{{in.kind}} {{in.status}} {{in.attempt}} {{in.node}}"}');
+      g.AddLink('t', 'out', 'h', 'in');
+      g.AddLink('h', 'error', 'k', 'in');
+      // a server which answers an error
+      fHttp.Status := 404;
+      fHttp.Body := 'nothing here';
+      CheckEqual(Said('k1', '{"url":"https://example.test/a"}',
+        '{"onError":"continue"}'), 'status 404 1 h');
+      CheckEqual(Find(r, 'h').ErrorKind, 'status');
+      CheckEqual(Find(r, 'h').ErrorStatus, 404);
+      Check(PosEx('returned 404', Find(r, 'h').Error) > 0);
+      Check(PosEx('"errorKind":"status"',
+        VariantSaveJson(ToVariant(Find(r, 'h')))) > 0);
+      // the last attempt is the one which is told
+      before := length(fHttp.Calls);
+      CheckEqual(Said('k2', '{"url":"https://example.test/b"}',
+        '{"onError":"continue","retries":2,"retryDelay":0}'), 'status 404 3 h');
+      CheckEqual(length(fHttp.Calls), before + 3);
+      // what the node was given is not what it needs
+      CheckEqual(Said('k3', '{"url":"file:///etc/passwd"}',
+        '{"onError":"continue"}'), 'node 0 1 h');
+      // a credential which is not stored
+      CheckEqual(Said('k4', '{"url":"https://example.test/c",' +
+        '"auth":"credential","credential":"nobody"}',
+        '{"onError":"continue"}'), 'credential 0 1 h');
+      // without an error output to follow, the node says it too
+      g2 := TGraphDef.Create;
+      try
+        g2.AddNode('t', 'trigger.manual');
+        g2.AddNode('h', 'http.request', '{"url":"https://example.test/d"}');
+        g2.AddLink('t', 'out', 'h', 'in');
+        r := Run(g2, 'k5', '');
+      finally
+        g2.Free;
+      end;
+      Check(Find(r, 'h').State = gnFailed);
+      CheckEqual(Find(r, 'h').ErrorKind, 'status');
+      CheckEqual(Find(r, 'h').ErrorStatus, 404);
+      // a failure which the graph asked for
+      g.Nodes[1].Kind := 'stop';
+      CheckEqual(Said('k6', '{"mode":"fail the run","message":"enough"}',
+        '{"onError":"continue"}'), 'raised 0 1 h');
+      CheckEqual(Find(r, 'h').Error, 'enough');
+    finally
+      g.Free;
+    end;
+  finally
+    Close;
   end;
 end;
 

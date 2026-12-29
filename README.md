@@ -139,6 +139,8 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `graph.run` | executes another stored graph, once or for each item of a list: this is how a graph loops |
 | `email.send`, `file.read`, `file.write` | need a mail server and a folder, given when they are registered |
 
+The `error` output of a node gives `{"message":..,"node":..,"kind":..,"status":..,"attempt":..}`: `kind` says of which sort the failure is - `status` (a server answered an error, whose number is `status`), `credential`, `network`, `tool`, `agent`, `raised` (a `stop` node asked for it), `node` (what the node was given is not what it needs) or `internal` - so that what follows may choose what to do. The result of a failed node says it too, as `errorKind` and `errorStatus`; they are not stored: a failure read back from the journal of a previous execution has none.
+
 Each node may have `settings`, whatever its kind: `retries` with `retryDelay` and `retryBackoff`,
 `onError` set to `continue` to follow its `error` output instead of failing, `disabled` to be as a
 link, `pin` for a value which replaces its execution - with `pinRoute`, the output it follows,

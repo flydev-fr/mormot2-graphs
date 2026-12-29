@@ -41,6 +41,27 @@ type
   /// exception raised on invalid graph or node parameter
   EGraph = class(ESynException);
 
+  /// a node which failed, and says of which sort its failure is
+  // - "status": a server answered an error, whose number is Status
+  // - "credential": a credential or a token could not be had
+  // - "tool": a tool or a program said that it failed
+  // - "raised": the graph itself asked for a failure
+  // - other failures are "network" (a server could not be reached, or may
+  // not be), "agent", "node" (what the node was given is not what it needs)
+  // or "internal"
+  EGraphFailure = class(EGraph)
+  protected
+    fKind: RawUtf8;
+    fStatus: integer;
+  public
+    class procedure RaiseKind(const aKind: RawUtf8; aStatus: integer;
+      const aFormat: RawUtf8; const aArgs: array of const);
+    property Kind: RawUtf8
+      read fKind;
+    property Status: integer
+      read fStatus;
+  end;
+
   /// how a parameter is edited, and how the values of its templates are
   // written into it
   // - nfJson is a JSON object or array, whose templates are replaced in
@@ -874,6 +895,20 @@ begin
 end;
 
 
+{ EGraphFailure }
+
+class procedure EGraphFailure.RaiseKind(const aKind: RawUtf8; aStatus: integer;
+  const aFormat: RawUtf8; const aArgs: array of const);
+var
+  e: EGraphFailure;
+begin
+  e := CreateUtf8(aFormat, aArgs);
+  e.fKind := aKind;
+  e.fStatus := aStatus;
+  raise e;
+end;
+
+
 { TNodeRun }
 
 function UrlServer(const aUrl: RawUtf8; out aHost, aPort: RawUtf8): boolean;
@@ -984,12 +1019,14 @@ begin
      HostAllowed(host, port, allowed) then
     exit;
   if aUrl = '' then
-    EGraph.RaiseUtf8('The % [%] is kept for % and may not be sent to ' +
+    EGraphFailure.RaiseKind('credential', 0,
+      'The % [%] is kept for % and may not be sent to ' +
       'what this node calls', [aWhat, aName, aHosts]);
   if host = '' then
     host := 'this address';
   // never the whole address, which may have a key
-  EGraph.RaiseUtf8('The % [%] may not be sent to %: it is kept for %',
+  EGraphFailure.RaiseKind('credential', 0,
+      'The % [%] may not be sent to %: it is kept for %',
     [aWhat, aName, host, aHosts]);
 end;
 
@@ -1003,7 +1040,8 @@ begin
     exit;
   if (Secrets = nil) or
      not Secrets.Get(name, result, @hosts) then
-    EGraph.RaiseUtf8('The secret [%] is unknown', [name]);
+    EGraphFailure.RaiseKind('credential', 0,
+      'The secret [%] is unknown', [name]);
   try
     KeptFor('secret', name, hosts, aUrl);
   except
@@ -1024,7 +1062,8 @@ begin
     exit;
   if (Credentials = nil) or
      not Credentials.GetCredential(aName, json, hosts) then
-    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+    EGraphFailure.RaiseKind('credential', 0,
+      'The credential [%] is unknown', [aName]);
   try
     KeptFor('credential', aName, hosts, aUrl);
     aFields := _Json(json, JSON_FAST);

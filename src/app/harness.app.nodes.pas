@@ -902,7 +902,8 @@ begin
     if doc^.U['error_description'] <> '' then
       said := said + ': ' + doc^.U['error_description'];
     Utf8TruncateToLength(said, 200);
-    EGraph.RaiseUtf8('The server of the tokens returned % %',
+    EGraphFailure.RaiseKind('credential', reply.Status,
+      'The server of the tokens returned % %',
       [reply.Status, said]);
   end;
   if (PosExChar(#13, result) > 0) or
@@ -975,7 +976,8 @@ begin
     // with the refresh token as it is now
     if (aStore = nil) or
        not aStore.GetCredential(aName, json, hosts) then
-      EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+      EGraphFailure.RaiseKind('credential', 0,
+      'The credential [%] is unknown', [aName]);
     fields := _Json(json, JSON_FAST);
     FillZero(json);
     doc := _Safe(fields);
@@ -1110,7 +1112,8 @@ begin
     i := PosExChar('?', call.Url);
     if i > 0 then
       call.Url := copy(call.Url, 1, i - 1) + '?...';
-    EGraph.RaiseUtf8('% % returned %: %', [call.Method, call.Url,
+    EGraphFailure.RaiseKind('status', reply.Status,
+      '% % returned %: %', [call.Method, call.Url,
       reply.Status, short]);
   end;
   body := _Json(reply.Body, JSON_FAST_FLOAT);
@@ -1313,7 +1316,8 @@ begin
     said := _Safe(result)^.O['error']^.U['message'];
     Mask(said, aAccess);
     Utf8TruncateToLength(said, 300);
-    EGraph.RaiseUtf8('Gmail returned %: %', [reply.Status, said]);
+    EGraphFailure.RaiseKind('status', reply.Status,
+      'Gmail returned %: %', [reply.Status, said]);
   end;
 end;
 
@@ -1388,7 +1392,8 @@ begin
     EGraph.RaiseU('The Gmail node needs a credential');
   if (aStore = nil) or
      not aStore.GetCredential(aName, json, hosts) then
-    EGraph.RaiseUtf8('The credential [%] is unknown', [aName]);
+    EGraphFailure.RaiseKind('credential', 0,
+      'The credential [%] is unknown', [aName]);
   try
     KeptFor('credential', aName, hosts, GMAIL_API);
     aFields := _Json(json, JSON_FAST);
@@ -2006,7 +2011,7 @@ end;
 procedure TStopNode.Execute(aRun: TNodeRun);
 begin
   if aRun.Param('mode') = 'fail the run' then
-    EGraph.RaiseUtf8('%', [aRun.Param('message')]);
+    EGraphFailure.RaiseKind('raised', 0, '%', [aRun.Param('message')]);
   // no link starts from this output: what follows is skipped
   aRun.Route := 'none';
   aRun.Input('in', aRun.Output);
