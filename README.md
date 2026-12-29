@@ -254,7 +254,10 @@ listening on `127.0.0.1` only, refusing a call without a session, stopping on Ct
 saved, run and followed on `graphd` under Linux by an editor on Windows, and a secret stored
 there, whose value is not found in the database files; `graphd` under Linux killed while a run
 waited for an approval, then started again: the run went on, asked again, and completed once
-answered from the editor.
+answered from the editor; an `http.request` with a bearer credential calling a public HTTPS
+test service from the editor on Windows, answered 200, and refused for another server. An `oauth2`
+credential was only executed against the scripted server of the tests, and two nodes renewing
+the same token at once were not tested.
 
 Not checked: `email.send` with a real mail server, OAuth2 with a real provider, `graphd` and
 its webhooks on another address than `127.0.0.1` or behind a proxy, an `agent` node with a real model, Delphi for the units of the graphs.
