@@ -3533,12 +3533,13 @@ procedure TTestGraph.Polling;
 var
   impl: TGraphService;
   svc: IGraphService;
-  triggers: TGraphTriggers;
+  triggers, again: TGraphTriggers;
   vault: TStoredSecrets;
   keep: ISecretStore;
   http: TFakeHttp;
   port: IHttpPort;
   fake: TFakePoll;
+  before: integer;
   g: TGraphDef;
   t0, minute: TDateTime;
   runs: variant;
@@ -3657,6 +3658,34 @@ begin
     CheckEqual(triggers.PollTick(t0 + 9 * minute), 1);
     // started by a user, the trigger gives nothing
     Check(impl.WaitFor(svc.Start('polled', runs, 0), 10000));
+    // another process, later: what came since then is new, the rest is not
+    again := TGraphTriggers.Create(svc, fDb.Graphs, keep);
+    try
+      again.Kinds := fRegistry;
+      before := fake.Asked;
+      fake.Items := '[{"id":"m12","subject":"twelve"},' +
+        '{"id":"m11","subject":"eleven"},{"id":"m10","subject":"ten"}]';
+      CheckEqual(again.PollTick(t0 + 60 * minute), 2, 'caught up');
+      CheckEqual(fake.Asked, before + 1);
+      CheckEqual(again.PollTick(t0 + 62 * minute), 0);
+    finally
+      again.Free;
+    end;
+    // a graph which was not active for a while starts from what is there
+    svc.Activate('polled', false);
+    svc.Activate('polled', true);
+    again := TGraphTriggers.Create(svc, fDb.Graphs, keep);
+    try
+      again.Kinds := fRegistry;
+      fake.Items := '[{"id":"m13","subject":"thirteen"},' +
+        '{"id":"m12","subject":"twelve"}]';
+      CheckEqual(again.PollTick(t0 + 70 * minute), 0, 'nothing is new');
+      fake.Items := '[{"id":"m14","subject":"fourteen"},' +
+        '{"id":"m13","subject":"thirteen"}]';
+      CheckEqual(again.PollTick(t0 + 72 * minute), 1);
+    finally
+      again.Free;
+    end;
     // a graph which is not active is not asked
     svc.Activate('polled', false);
     fake.Asked := 0;

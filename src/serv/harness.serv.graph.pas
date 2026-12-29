@@ -1370,6 +1370,8 @@ var
 begin
   if not fDatabase.Graphs.SetActive(aName, aActive) then
     EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+  // what came while it was not active is not new
+  fDatabase.Graphs.DeleteTriggerStates(aName);
   // nothing starts it any more: what was written of it is what it is
   if not aActive and
      fDatabase.Graphs.LoadDraft(aName, draft) then

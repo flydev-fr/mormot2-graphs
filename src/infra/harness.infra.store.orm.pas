@@ -93,6 +93,9 @@ type
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
     function DeleteSecret(const aName: RawUtf8): boolean;
     function SecretNames: TRawUtf8DynArray;
+    procedure SaveTriggerState(const aKey, aState: RawUtf8);
+    function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
+    procedure DeleteTriggerStates(const aGraph: RawUtf8);
   end;
 
   /// owns the SQLite3 database, and publishes its repositories
@@ -499,6 +502,52 @@ begin
             fOrm.Delete(TOrmSecret, id);
 end;
 
+procedure TGraphRepositoryOrm.SaveTriggerState(const aKey, aState: RawUtf8);
+var
+  rec: TOrmTriggerState;
+begin
+  rec := TOrmTriggerState.Create;
+  try
+    fOrm.Retrieve('Key=?', [], [aKey], rec);
+    if aState = '' then
+    begin
+      if rec.IDValue <> 0 then
+        fOrm.Delete(TOrmTriggerState, rec.IDValue);
+      exit;
+    end;
+    rec.Key := aKey;
+    rec.State := aState;
+    rec.UpdatedAt := UnixMSTimeUtc;
+    if rec.IDValue = 0 then
+      fOrm.Add(rec, {senddata=}true)
+    else
+      fOrm.Update(rec);
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.LoadTriggerState(const aKey: RawUtf8;
+  out aState: RawUtf8): boolean;
+var
+  rec: TOrmTriggerState;
+begin
+  rec := TOrmTriggerState.Create;
+  try
+    result := fOrm.Retrieve('Key=?', [], [aKey], rec);
+    if result then
+      aState := rec.State;
+  finally
+    rec.Free;
+  end;
+end;
+
+procedure TGraphRepositoryOrm.DeleteTriggerStates(const aGraph: RawUtf8);
+begin
+  // a key is the graph, a slash, the node - and '0' follows '/'
+  fOrm.Delete(TOrmTriggerState, 'Key>=? and Key<?', [aGraph + '/', aGraph + '0']);
+end;
+
 function TGraphRepositoryOrm.SecretNames: TRawUtf8DynArray;
 begin
   result := nil;
@@ -630,7 +679,8 @@ begin
     fn := SQLITE_MEMORY_DATABASE_NAME;
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
-    TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret], fn);
+    TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
+    TOrmTriggerState], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then

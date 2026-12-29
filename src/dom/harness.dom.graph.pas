@@ -373,6 +373,22 @@ type
       read fUpdatedAt write fUpdatedAt;
   end;
 
+  /// what a trigger remembers from one process to the next, as stored
+  TOrmTriggerState = class(TOrm)
+  protected
+    fKey: RawUtf8;
+    fState: RawUtf8;
+    fUpdatedAt: TUnixMSTime;
+  published
+    /// the graph, a slash, the node
+    property Key: RawUtf8 index 250
+      read fKey write fKey stored AS_UNIQUE;
+    property State: RawUtf8
+      read fState write fState;
+    property UpdatedAt: TUnixMSTime
+      read fUpdatedAt write fUpdatedAt;
+  end;
+
   /// one execution of a graph
   TOrmGraphRun = class(TOrm)
   protected
@@ -449,6 +465,11 @@ type
     function LoadSecret(const aName: RawUtf8; out aValue: RawByteString): boolean;
     function DeleteSecret(const aName: RawUtf8): boolean;
     function SecretNames: TRawUtf8DynArray;
+    /// what a trigger remembers - '' forgets it
+    procedure SaveTriggerState(const aKey, aState: RawUtf8);
+    function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
+    /// forget what the triggers of a graph remember
+    procedure DeleteTriggerStates(const aGraph: RawUtf8);
     /// add a new run, or update an existing one
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;

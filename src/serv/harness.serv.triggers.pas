@@ -381,8 +381,9 @@ var
   kind: INodeKind;
   poll: IPollTrigger;
   creds: ICredentialStore;
-  key, params, id: RawUtf8;
-  items: variant;
+  key, params, id, stored: RawUtf8;
+  items, state: variant;
+  fresh, changed: boolean;
   list: PDocVariantData;
   g, i, s, n, k: PtrInt;
 
@@ -394,6 +395,21 @@ var
     if length(fPolls[s].Known) >= POLL_KNOWN then
       DeleteRawUtf8(fPolls[s].Known, 0);
     AddRawUtf8(fPolls[s].Known, aId);
+    changed := true;
+  end;
+
+  procedure Remember;
+  var
+    known: variant;
+  begin
+    // a failure to store only costs what a restart would have caught up
+    try
+      TDocVariantData(known).InitArrayFrom(fPolls[s].Known, JSON_FAST);
+      fGraphs.SaveTriggerState(fPolls[s].Key, VariantSaveJson(_ObjFast([
+        'params', fPolls[s].Params,
+        'known', known])));
+    except
+    end;
   end;
 
 begin
@@ -432,10 +448,21 @@ begin
         if fPolls[s].Params <> params then
         begin
           // another question: what it finds the first time starts nothing
+          fresh := fPolls[s].Params = '';
           fPolls[s].Params := params;
           fPolls[s].Primed := false;
           fPolls[s].Known := nil;
           fPolls[s].Next := 0;
+          // unless it is the question of a previous process: what came
+          // since then is new
+          if fresh and
+             fGraphs.LoadTriggerState(key, stored) and
+             (_Safe(_JsonFast(stored))^.U['params'] = params) then
+          begin
+            state := _JsonFast(stored);
+            _Safe(state)^.A['known']^.ToRawUtf8DynArray(fPolls[s].Known);
+            fPolls[s].Primed := true;
+          end;
         end;
         // half a second early is not waited for another second
         if aNow + 0.5 / SecsPerDay < fPolls[s].Next then
@@ -454,11 +481,13 @@ begin
           end;
         end;
         list := _Safe(items);
+        changed := false;
         if not fPolls[s].Primed then
         begin
           for k := 0 to list^.Count - 1 do
             Know(_Safe(list^.Values[k])^.U['id']);
           fPolls[s].Primed := true;
+          Remember;
           continue;
         end;
         // the oldest first
@@ -484,11 +513,19 @@ begin
             // an invalid graph is not started
           end;
         end;
+        if changed then
+          Remember;
       end;
     end;
     n := 0;
     for s := 0 to high(fPolls) do
-      if fPolls[s].Seen then
+      if not fPolls[s].Seen then
+        // not asked any more: what it finds the next time starts nothing
+        try
+          fGraphs.SaveTriggerState(fPolls[s].Key, '');
+        except
+        end
+      else
       begin
         if n <> s then
           fPolls[n] := fPolls[s];

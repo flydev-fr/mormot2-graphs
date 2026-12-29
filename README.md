@@ -139,6 +139,8 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `graph.run` | executes another stored graph, once or for each item of a list: this is how a graph loops |
 | `email.send`, `file.read`, `file.write` | need a mail server and a folder, given when they are registered |
 
+A trigger which asks a server (`trigger.gmail`) stores what it already saw: started again, the program starts the graph for what came while it was closed, within what one question returns (`max`). What it remembers is forgotten when its question changes, and when the graph is made active or not: what came meanwhile is then not new.
+
 A graph which is active has two writings: what was published, which its triggers and the graphs which call it execute, and its draft, which `Save` then keeps and which only who writes it executes (`StartDraft`, `StartUpTo`). `Publish` makes the draft what is executed, if it is valid, and `Discard` forgets it. A graph which is not active has one writing only, and a graph which stops being active keeps what was written of it. `List` says which graphs have a `draft`.
 
 The `error` output of a node gives `{"message":..,"node":..,"kind":..,"status":..,"attempt":..}`: `kind` says of which sort the failure is - `status` (a server answered an error, whose number is `status`), `credential`, `network`, `tool`, `agent`, `raised` (a `stop` node asked for it), `node` (what the node was given is not what it needs) or `internal` - so that what follows may choose what to do. The result of a failed node says it too, as `errorKind` and `errorStatus`; they are not stored: a failure read back from the journal of a previous execution has none.
