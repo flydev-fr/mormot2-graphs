@@ -555,6 +555,11 @@ begin
   inherited Create('mcp.call', 'MCP tool',
     'Calls a tool of a Model Context Protocol server', 'Network',
     'applications-engineering-symbolic', 'purple');
+  Help([
+    'Calls one tool of a Model Context Protocol server over HTTP, or lists its tools. call gives what the tool answered; list gives count and tools.',
+    '',
+    'The button of "Name of the tool" asks the server for its tools. Arguments is a JSON object, as the tool describes them. A credential is given only when the server asks one.']);
+  When('operation=call', ['tool', 'arguments']);
   fHttp := aHttp;
   fTokens := aTokens;
   AddInput('in', 'Value');
@@ -562,8 +567,8 @@ begin
   AddField('url', 'Address of the server', nfUrl);
   AddField('credential', 'Credential', nfCredential);
   AddField('operation', 'Operation', nfChoice, 'call', 'call,list');
-  AddField('tool', 'Call: name of the tool', nfLookup);
-  AddField('arguments', 'Call: arguments', nfJson, '{}');
+  AddField('tool', 'Name of the tool', nfLookup);
+  AddField('arguments', 'Arguments', nfJson, '{}');
   AddField('protocol', 'Revision of the protocol', nfChoice, 'auto',
     'auto,' + MCP_MODERN + ',' + MCP_LEGACY);
   Required(['url']);

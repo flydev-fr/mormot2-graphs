@@ -6922,7 +6922,11 @@ begin
     CheckEqual(_Safe(_Safe(catalog)^.Values[1])^.A['gives']^.ToCsv, 'status,body,headers');
     CheckEqual(_Safe(e^.Value['gives'])^.Count, 0);
     Check(PosEx('status', _Safe(_Safe(catalog)^.Values[1])^.U['help']) > 0);
-    CheckEqual(e^.U['help'], '', 'a kind may have no help yet');
+    Check(e^.U['help'] <> '');
+    // a field tells when it is of use, for an editor to show it only then
+    CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[2])^.U['when'],
+      'operator!=is empty|is not empty');
+    CheckEqual(_Safe(_Safe(e^.Value['fields'])^.Values[0])^.U['when'], '');
     // a draft can be stored, even if it can not be executed yet
     g.AddNode('x', 'unknown.kind');
     errors := svc.Validate(g.ToVariant);

@@ -112,6 +112,8 @@ begin
   inherited Create('sound.play', 'Play a sound',
     'Plays a WAV file of the graphs on this computer', 'Files',
     'audio-volume-high-symbolic', 'slate');
+  Help([
+    'Plays a WAV file of the folder of the graphs on the computer of the program, one at a time. Gives path and seconds. Its path is the one a Speech node gives. A server has no such node.']);
   Gives(['path', 'seconds']);
   fRoot := aRoot;
   fSafe.Init;

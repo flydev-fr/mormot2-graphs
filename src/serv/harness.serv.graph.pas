@@ -402,6 +402,8 @@ constructor TApprovalNode.Create;
 begin
   inherited Create('approval', 'Approval', 'Waits for the answer of a user',
     'Logic', 'emblem-ok-symbolic', 'yellow');
+  Help([
+    'Stops here and asks its question to a user, in the editor. Approved or Rejected is then followed, with what the node received. With a number of seconds, it gives up after them and the run fails.']);
   AddInput('in', 'Value');
   AddOutput('approved', 'Approved');
   AddOutput('rejected', 'Rejected');

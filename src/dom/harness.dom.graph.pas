@@ -112,6 +112,11 @@ type
     Choices: TRawUtf8DynArray;
     /// a graph is not valid if this parameter is void
     Required: boolean;
+    /// when this parameter is of use, from the other ones: empty for always
+    // - 'operation=send', 'auth=bearer|basic', 'secret!=' for not empty,
+    // several of them joined by ' & '
+    // - an editor shows a field only then; the node itself is not changed
+    When: RawUtf8;
   end;
   TNodeFieldDynArray = array of TNodeField;
 
@@ -229,11 +234,15 @@ type
   TNodeKind = class(TInterfacedObject, INodeKind)
   protected
     fInfo: TNodeKindInfo;
+    fWhenFields, fWhenTexts: TRawUtf8DynArray;
     procedure AddInput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json'; aMany: boolean = false);
     procedure Required(const aFields: array of RawUtf8);
     procedure Gives(const aNames: array of RawUtf8);
     procedure Help(const aLines: array of RawUtf8);
+    /// these fields are of use only when aCondition is true
+    // - may be called before or after their AddField
+    procedure When(const aCondition: RawUtf8; const aFields: array of RawUtf8);
     procedure AddOutput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json');
     procedure AddField(const aName, aCaption: RawUtf8;
@@ -1159,6 +1168,21 @@ begin
   fInfo.Version := 1;
 end;
 
+procedure TNodeKind.When(const aCondition: RawUtf8;
+  const aFields: array of RawUtf8);
+var
+  i, f: PtrInt;
+begin
+  for i := 0 to high(aFields) do
+  begin
+    AddRawUtf8(fWhenFields, aFields[i]);
+    AddRawUtf8(fWhenTexts, aCondition);
+    for f := 0 to high(fInfo.Fields) do
+      if fInfo.Fields[f].Name = aFields[i] then
+        fInfo.Fields[f].When := aCondition;
+  end;
+end;
+
 procedure TNodeKind.Help(const aLines: array of RawUtf8);
 var
   i: PtrInt;
@@ -1216,7 +1240,7 @@ end;
 procedure TNodeKind.AddField(const aName, aCaption: RawUtf8;
   aKind: TNodeFieldKind; const aDefault, aChoices: RawUtf8);
 var
-  n: PtrInt;
+  n, i: PtrInt;
 begin
   n := length(fInfo.Fields);
   SetLength(fInfo.Fields, n + 1);
@@ -1225,6 +1249,9 @@ begin
   fInfo.Fields[n].Kind := aKind;
   fInfo.Fields[n].Default := aDefault;
   CsvToRawUtf8DynArray(pointer(aChoices), fInfo.Fields[n].Choices);
+  for i := 0 to high(fWhenFields) do
+    if fWhenFields[i] = aName then
+      fInfo.Fields[n].When := fWhenTexts[i];
 end;
 
 function TNodeKind.Stamp(const aParams: variant): RawUtf8;
@@ -1316,7 +1343,8 @@ begin
       'kind', FIELD_TXT[aInfo.Fields[i].Kind],
       'default', aInfo.Fields[i].Default,
       'choices', choices,
-      'required', aInfo.Fields[i].Required]));
+      'required', aInfo.Fields[i].Required,
+      'when', aInfo.Fields[i].When]));
     VarClear(choices);
   end;
   result := _ObjFast([

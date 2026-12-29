@@ -644,6 +644,12 @@ begin
   inherited Create('trigger.schedule', 'Schedule',
     'Starts every so often, or every day at a time', 'Triggers',
     'alarm-symbolic', 'green');
+  Help([
+    'Starts its graph by itself, when the graph is active: every so many seconds, minutes, hours or days, or every day at a time (HH:MM), which then replaces the interval.',
+    '',
+    '"Only on" keeps a daily time to some days: mon,tue,wed.. or weekdays, weekends. "Hours from UTC" gives the time of another place; it does not follow summer time.',
+    '',
+    'Nothing starts while the program or the server is not running.']);
   AddOutput('out', 'Start');
   AddField('every', 'Every', nfNumber, '15');
   AddField('unit', 'Unit', nfChoice, 'minutes', 'seconds,minutes,hours,days');
@@ -665,6 +671,11 @@ begin
   inherited Create('trigger.webhook', 'Webhook',
     'Starts when its address is called', 'Triggers',
     'network-receive-symbolic', 'green');
+  Help([
+    'Starts its graph when its address is called, when the graph is active. What the caller sent is given to the graph.',
+    '',
+    'Path is the end of the address. With a secret, the caller has to prove it knows it, in a header or by a signature of what it sends: a call without it starts nothing. Without a secret, anyone who knows the address starts the graph.']);
+  When('secret!=', ['check']);
   AddOutput('out', 'Request');
   AddField('path', 'Path');
   AddField('secret', 'Secret name', nfSecret);
@@ -730,6 +741,8 @@ constructor TEmailNode.Create(const aMail: IMailPort);
 begin
   inherited Create('email.send', 'Send a mail', 'Sends a mail', 'Network',
     'mail-send-symbolic', 'orange');
+  Help([
+    'Sends a mail through the mail server of the program. Gives to, subject and sent. Several addresses are separated by commas.']);
   Gives(['to', 'subject', 'sent']);
   fMail := aMail;
   AddInput('in', 'Value');
@@ -788,6 +801,8 @@ begin
   inherited Create('file.read', 'Read a file',
     'The text of a file of the folder of the graphs', 'Files',
     'document-open-symbolic', 'slate');
+  Help([
+    'Reads a text file of the folder of the graphs. Gives path, text and bytes. A path out of this folder is refused.']);
   Gives(['path', 'text', 'bytes']);
   fRoot := aRoot;
   AddInput('in', 'Value');
@@ -824,6 +839,8 @@ begin
   inherited Create('file.write', 'Write a file',
     'Writes a text into the folder of the graphs', 'Files',
     'document-save-symbolic', 'slate');
+  Help([
+    'Writes a text into a file of the folder of the graphs, replacing it or adding at its end. Gives path and bytes. A path out of this folder is refused.']);
   Gives(['path', 'bytes']);
   fRoot := aRoot;
   AddInput('in', 'Value');
@@ -992,6 +1009,11 @@ begin
   inherited Create('http.request', 'HTTP request',
     'Calls a server and returns its answer', 'Network',
     'network-transmit-receive-symbolic', 'orange');
+  When('auth=credential', ['credential']);
+  When('auth=bearer|basic|header', ['secret']);
+  When('auth=header', ['authHeader']);
+  When('auth=oauth2', ['tokenUrl', 'clientId', 'clientSecret', 'refreshToken',
+    'scope']);
   Help([
     'Calls an address and gives its answer: status, body (read as JSON when it is JSON, else a text) and headers.',
     '',
@@ -1015,11 +1037,11 @@ begin
   AddField('credential', 'Credential', nfCredential);
   AddField('secret', 'Secret name', nfSecret);
   AddField('authHeader', 'Header of the secret', nfText, 'X-Api-Key');
-  AddField('tokenUrl', 'OAuth2: address of the tokens');
-  AddField('clientId', 'OAuth2: client identifier');
-  AddField('clientSecret', 'OAuth2: secret of the client', nfSecret);
-  AddField('refreshToken', 'OAuth2: refresh token', nfSecret);
-  AddField('scope', 'OAuth2: scope');
+  AddField('tokenUrl', 'Address of the tokens');
+  AddField('clientId', 'Client identifier');
+  AddField('clientSecret', 'Secret of the client', nfSecret);
+  AddField('refreshToken', 'Refresh token', nfSecret);
+  AddField('scope', 'Scope');
   Required(['url']);
 end;
 
@@ -1373,14 +1395,17 @@ begin
   inherited Create('gmail', 'Gmail',
     'Sends, searches or reads the mails of a Google account', 'Network',
     'mail-unread-symbolic', 'orange');
+  When('operation=send', ['to', 'subject', 'body', 'html']);
+  When('operation=search', ['query', 'max']);
+  When('operation=read', ['id']);
   Help([
     'One operation at a time on the mails of a Google account, through a stored credential which was signed in.',
     '',
-    'send: sends a mail to "Send: to" (several addresses separated by commas). Gives id, threadId, to, subject, sent.',
+    'send: sends a mail to "To" (several addresses separated by commas). Gives id, threadId, to, subject, sent.',
     '',
     'search: finds mails as the search box of Gmail does: from:someone, subject:word, is:unread, has:attachment, newer_than:2d, label:name. An empty search gives the latest mails. Gives count and messages, a list where each mail has id, threadId, from, to, subject, date, snippet, unread and labels. It reads nothing else of a mail and changes nothing.',
     '',
-    'read: reads one mail whole. "Read: identifier of the mail" is the id of a mail: the one a search or the New mail trigger gives, as {{in.id}}. Gives the same members as a search, and text (and html when the mail is only a page).',
+    'read: reads one mail whole. "Identifier of the mail" is the id of a mail: the one a search or the New mail trigger gives, as {{in.id}}. Gives the same members as a search, and text (and html when the mail is only a page).',
     '',
     'A mail which was not read yet has unread true. Reading it here does not mark it as read in Gmail.']);
   fHttp := aHttp;
@@ -1389,13 +1414,13 @@ begin
   AddOutput('out', 'Result');
   AddField('operation', 'Operation', nfChoice, 'send', 'send,search,read');
   AddField('credential', 'Credential', nfCredential);
-  AddField('to', 'Send: to');
-  AddField('subject', 'Send: subject');
-  AddField('body', 'Send: text', nfMultiline, '{{in}}');
-  AddField('html', 'Send: the text is HTML', nfBoolean, 'false');
-  AddField('query', 'Search: as in the search box of Gmail');
-  AddField('max', 'Search: at most', nfNumber, '10');
-  AddField('id', 'Read: identifier of the mail');
+  AddField('to', 'To');
+  AddField('subject', 'Subject');
+  AddField('body', 'Text', nfMultiline, '{{in}}');
+  AddField('html', 'The text is HTML', nfBoolean, 'false');
+  AddField('query', 'Search, as in the search box of Gmail');
+  AddField('max', 'At most', nfNumber, '10');
+  AddField('id', 'Identifier of the mail');
   Required(['credential']);
 end;
 
@@ -1805,6 +1830,10 @@ begin
   inherited Create('trigger.gmail', 'New mail',
     'Starts for each new mail of a Google account', 'Triggers',
     'mail-unread-symbolic', 'green');
+  Help([
+    'Starts its graph once for each new mail which matches the search, asked every so many minutes, when the graph is active. Gives the mail as a read of the Gmail node does: id, from, to, subject, date, snippet, text, unread, labels.',
+    '',
+    'The mails which are there the first time start nothing, nor the ones which came while the program or the server was not running.']);
   fMail := aMail;
   AddOutput('out', 'Mail');
   AddField('credential', 'Credential', nfCredential);
@@ -1881,6 +1910,13 @@ constructor TAgentNode.Create(aStage: TAgentStage);
 begin
   inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
     'avatar-default-symbolic', 'blue');
+  When('program=the provider', ['provider', 'maxTurns']);
+  When('program=claude|codex|agy', ['account']);
+  When('program=the provider & provider=openai compatible|anthropic',
+    ['providerUrl', 'providerKey']);
+  When('program=the provider & provider=this computer',
+    ['localModel', 'localDevice']);
+  When('mcpUrl!=', ['mcpCredential', 'mcpTools']);
   Help([
     'A model works on the prompt, in turns, until it answers. Gives answer (its last text), tree (the files it wrote, when it may) and session.',
     '',
@@ -1902,17 +1938,17 @@ begin
   AddField('write', 'May write files', nfBoolean, 'true');
   AddField('program', 'Runs through', nfChoice, 'the provider',
     'the provider,claude,codex,agy');
-  AddField('account', 'Program: folder of its account');
+  AddField('account', 'Folder of its account');
   AddField('provider', 'Provider', nfChoice, 'the default one',
     'the default one,openai compatible,anthropic,this computer');
-  AddField('providerUrl', 'Provider: address (empty: the official one)');
-  AddField('providerKey', 'Provider: its key', nfSecret);
-  AddField('localModel', 'This computer: file of the model', nfLookup);
-  AddField('localDevice', 'This computer: computes on', nfChoice, 'cpu',
+  AddField('providerUrl', 'Address (empty: the official one)');
+  AddField('providerKey', 'Secret which has its key', nfSecret);
+  AddField('localModel', 'File of the model', nfLookup);
+  AddField('localDevice', 'Computes on', nfChoice, 'cpu',
     'cpu,gpu');
   AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
-  AddField('mcpCredential', 'Tools: credential', nfCredential);
-  AddField('mcpTools', 'Tools: the ones it may call', nfLookups);
+  AddField('mcpCredential', 'Credential of this server', nfCredential);
+  AddField('mcpTools', 'Tools it may call', nfLookups);
 end;
 
 function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
@@ -2131,6 +2167,8 @@ begin
   inherited Create('compose', 'Compose',
     'Builds a text or a JSON value', 'Logic',
     'document-edit-symbolic', 'teal');
+  Help([
+    'Builds a text, or a JSON value when what is written is JSON, with {{...}} in it. Use it to shape what the next node receives.']);
   AddInput('in', 'Value');
   AddOutput('out', 'Result');
   AddField('value', 'Value', nfJson, '{{in}}');
@@ -2149,6 +2187,8 @@ constructor TSwitchNode.Create;
 begin
   inherited Create('switch', 'Switch', 'Follows the first case which matches',
     'Logic', 'view-list-symbolic', 'purple');
+  Help([
+    'Compares Value with each case, in order, and follows the output of the first which is equal; Otherwise when none is. It gives what it received.']);
   AddInput('in', 'Value');
   AddOutput('case1', 'Case 1');
   AddOutput('case2', 'Case 2');
@@ -2189,6 +2229,8 @@ constructor TWaitNode.Create;
 begin
   inherited Create('wait', 'Wait', 'Gives its input after some seconds',
     'Logic', 'document-open-recent-symbolic', 'slate');
+  Help([
+    'Gives what it received after some seconds.']);
   AddInput('in', 'Value');
   AddOutput('out', 'Later');
   AddField('seconds', 'Seconds', nfNumber, '5');
@@ -2234,6 +2276,10 @@ constructor TMergeNode.Create;
 begin
   inherited Create('merge', 'Merge', 'One value from several links', 'Logic',
     'view-paged-symbolic', 'teal');
+  Help([
+    'Makes one value from the several links which arrive on its input.',
+    '',
+    'list: a list of the values. object: one object with the members of each. concat: one list from several lists. first: the first value which is given.']);
   AddInput('in', 'Values', 'json', {many=}true);
   AddOutput('out', 'Result');
   AddField('mode', 'Mode', nfChoice, 'list', 'list,object,concat,first');
@@ -2320,6 +2366,8 @@ constructor TMapNode.Create;
 begin
   inherited Create('map', 'Map', 'Builds a value for each item of a list',
     'Logic', 'view-continuous-symbolic', 'teal');
+  Help([
+    'Builds a list from a list: "For each item" is written once, where {{item}} is the item, and filled for each one. Gives the list of the results.']);
   AddInput('in', 'List');
   AddOutput('out', 'Results');
   AddField('items', 'Items', nfJson, '{{in}}');
@@ -2349,6 +2397,9 @@ constructor TFilterNode.Create;
 begin
   inherited Create('filter', 'Filter', 'Keeps the items which match', 'Logic',
     'edit-find-symbolic', 'teal');
+  Help([
+    'Keeps the items of a list for which the comparison is true: "Value of an item" is written with {{item}}. Gives the list of the kept items.']);
+  When('operator!=is empty|is not empty', ['operand']);
   AddInput('in', 'List');
   AddOutput('out', 'Kept');
   AddField('items', 'Items', nfJson, '{{in}}');
@@ -2386,6 +2437,9 @@ constructor TStopNode.Create;
 begin
   inherited Create('stop', 'Stop', 'Ends its branch, or fails the run',
     'Logic', 'process-stop-symbolic', 'red');
+  Help([
+    'Ends here: nothing after it is run. "end the branch" lets the other branches of the run go on and the run completes; "fail the run" fails it with the message.']);
+  When('mode=fail the run', ['message']);
   AddInput('in', 'Value');
   AddOutput('out', 'Never');
   AddField('mode', 'Mode', nfChoice, 'end the branch',
@@ -2410,6 +2464,9 @@ begin
   inherited Create('condition', 'Condition',
     'Follows one of its two outputs', 'Logic',
     'media-playlist-shuffle-symbolic', 'purple');
+  Help([
+    'Compares Value with "Compared to" and follows its True or its False output, giving what it received to the one it follows. The other output is not followed.']);
+  When('operator!=is empty|is not empty', ['operand']);
   AddInput('in', 'Value');
   AddOutput('true', 'True');
   AddOutput('false', 'False');

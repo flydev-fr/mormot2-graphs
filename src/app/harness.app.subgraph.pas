@@ -127,6 +127,10 @@ begin
   inherited Create('graph.run', 'Run a graph',
     'Executes another graph, once or for each item', 'Logic',
     'media-playlist-repeat-symbolic', 'purple');
+  Help([
+    'Runs another stored graph and gives what that run gave. Input is what this graph receives as the payload of its start.',
+    '',
+    'once: one run. for each item: Input is a list, the graph runs once for each item and a list of the results is given. This is how a graph loops.']);
   fGraphs := aGraphs;
   fFlows := aFlows;
   fRegistry := aRegistry;

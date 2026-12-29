@@ -273,6 +273,8 @@ A server whose configuration has no `Provider` still offers the agent node: each
 
 `"Log": "log"` in the configuration names a folder, beside it, where the server writes what failed: the exceptions, the errors and the warnings, with their reason. A request, its values, a secret or a password are never written there.
 
+A kind of node tells an editor two more things in the catalog. `help` is a few plain lines on what it does, what its fields mean and what it gives. `when`, on a field, says when this field is of use from the other ones (`operation=send`, `auth=bearer|basic|header`, `secret!=` for not empty, several joined by ` & `): an editor shows the field only then. Nothing of it changes what a node does. A new kind declares them with `Help([...])` and `When('condition', [fields])`.
+
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.
