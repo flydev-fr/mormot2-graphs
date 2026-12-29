@@ -127,6 +127,7 @@ type
     procedure Daemon;
     procedure Vault;
     procedure BoundSecrets;
+    procedure Recovery;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -2125,6 +2126,7 @@ begin
     if GetEnvironmentVariable(SMTP_ENV_HOST) = '' then
       Check(PosEx(' email.send ', kinds) = 0);
     Check(PosEx('http.request, ', d.Describe) > 0, d.Describe);
+    CheckEqual(d.Recovered, 0);
     // an editor draws a graph which calls its own webhook
     client := TGraphClient.Create('127.0.0.1', 18922, 'me',
       'a long enough password');
@@ -2543,6 +2545,156 @@ begin
     port := nil;
     FreeAndNil(fRegistry);
     FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Recovery;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  res, input: variant;
+  ask, waited, busy: Int64;
+  before: integer;
+
+  function Stored(aRun: Int64; const aNode: RawUtf8): RawUtf8;
+  var
+    rec: TOrmGraphRun;
+  begin
+    rec := TOrmGraphRun.Create;
+    try
+      result := '';
+      if fDb.Graphs.LoadRun(aRun, rec) then
+        result := _Safe(_Safe(rec.Nodes)^.Value[aNode])^.U['state'];
+    finally
+      rec.Free;
+    end;
+  end;
+
+  function Reaches(aRun: Int64; const aNode, aState: RawUtf8): boolean;
+  var
+    n: integer;
+  begin
+    result := true;
+    for n := 1 to 200 do
+      if Stored(aRun, aNode) = aState then
+        exit
+      else
+        SleepHiRes(10);
+    result := false;
+  end;
+
+  function Asked(aRun: Int64): boolean;
+  var
+    n: integer;
+  begin
+    result := true;
+    for n := 1 to 100 do
+    begin
+      res := svc.Run(aRun);
+      if _Safe(_Safe(res)^.Value['approvals'])^.Count = 1 then
+        exit;
+      SleepHiRes(20);
+    end;
+    result := false;
+  end;
+
+  // what the database has when the process ends without a word
+  procedure Crash(const aRuns: array of Int64);
+  var
+    recs: array of TOrmGraphRun;
+    n: PtrInt;
+  begin
+    SetLength(recs, length(aRuns));
+    for n := 0 to high(aRuns) do
+    begin
+      recs[n] := TOrmGraphRun.Create;
+      Check(fDb.Graphs.LoadRun(aRuns[n], recs[n]));
+      Check(recs[n].State = grRunning);
+    end;
+    svc := nil;
+    for n := 0 to high(aRuns) do
+    begin
+      fDb.Graphs.SaveRun(recs[n]);
+      recs[n].Free;
+    end;
+    impl := TGraphService.Create(fDb, fRegistry);
+    svc := impl;
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"to\":\"Ada\"}"}');
+    g.AddNode('first', 'test.echo', '{"text":"for {{in.to}}"}');
+    g.AddNode('ask', 'approval', '{"message":"Send?"}');
+    g.AddNode('yes', 'test.echo', '{"text":"sent"}');
+    g.AddLink('t', 'out', 'first', 'in');
+    g.AddLink('first', 'out', 'ask', 'in');
+    g.AddLink('ask', 'approved', 'yes', 'in');
+    svc.Save('ask', g.ToVariant);
+    g.Free;
+    g := TGraphDef.Create;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('w', 'wait', '{"seconds":"0.6"}');
+    g.AddNode('after', 'test.echo', '{"text":"later"}');
+    g.AddLink('t', 'out', 'w', 'in');
+    g.AddLink('w', 'out', 'after', 'in');
+    svc.Save('wait', g.ToVariant);
+    g.Free;
+    g := TGraphDef.Create;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('slow', 'test.echo', '{"text":"working"}');
+    g.AddLink('t', 'out', 'slow', 'in');
+    svc.Save('busy', g.ToVariant);
+    ask := svc.Start('ask', input, 0);
+    Check(Asked(ask));
+    waited := svc.Start('wait', input, 0);
+    // a node which waits is stored at once, not with the next one
+    Check(Reaches(waited, 'w', 'running'), 'the wait is stored');
+    fEcho.DelayMs := 3000;
+    busy := svc.Start('busy', input, 0);
+    SleepHiRes(100);
+    svc.Run(busy);
+    CheckEqual(Stored(busy, 'slow'), 'running');
+    before := fEcho.Count;
+    Crash([ask, waited, busy]);
+    fEcho.DelayMs := 0;
+    // nothing is executed again before it is asked for
+    CheckEqual(_Safe(svc.Run(ask))^.U['state'], 'stopped');
+    CheckEqual(_Safe(svc.Run(ask))^.U['error'], 'interrupted');
+    CheckEqual(length(svc.Active), 0);
+    // the runs which only waited go on: the one which worked does not, since
+    // what it did is not known
+    CheckEqual(impl.Recover, 2);
+    CheckEqual(impl.Recover, 0, 'once');
+    CheckEqual(_Safe(svc.Run(busy))^.U['state'], 'stopped');
+    CheckEqual(_Safe(svc.Run(busy))^.U['error'], 'interrupted');
+    Check(Asked(ask), 'asks again');
+    CheckEqual(_Safe(res)^.U['state'], 'running');
+    CheckEqual(_Safe(res)^.I['execution'], 2);
+    svc.Decide(ask, 'ask', true, 'ok');
+    Check(impl.WaitFor(ask, 10000));
+    res := svc.Run(ask);
+    CheckEqual(_Safe(res)^.U['state'], 'completed', VariantSaveJson(res));
+    Check(impl.WaitFor(waited, 10000));
+    CheckEqual(_Safe(svc.Run(waited))^.U['state'], 'completed');
+    // "first" was done before: only "yes" and "after" were executed
+    CheckEqual(fEcho.Count, before + 2);
+    // a graph which was removed meanwhile leaves its run as it is
+    ask := svc.Start('ask', input, 0);
+    Check(Asked(ask));
+    svc.Remove('ask');
+    Crash([ask]);
+    CheckEqual(impl.Recover, 0);
+    CheckEqual(_Safe(svc.Run(ask))^.U['error'], 'interrupted');
+  finally
+    g.Free;
+    svc := nil;
+    Close;
   end;
 end;
 

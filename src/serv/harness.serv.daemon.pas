@@ -130,6 +130,7 @@ type
     fServer: TGraphServer;
     fKeepRuns: integer;
     fLastPrune: Int64;
+    fRecovered: integer;
   public
     /// aRoot is the folder the file names of aConfig are relative to
     // - aSecrets is the environment variables by default
@@ -140,6 +141,10 @@ type
     procedure Idle;
     /// what was started, for a log
     function Describe: RawUtf8;
+    /// how many runs went on, which the previous process left while they
+    // waited for an approval or in a wait node
+    property Recovered: integer
+      read fRecovered;
     property Service: IGraphService
       read fService;
     property Registry: TNodeRegistry
@@ -283,6 +288,8 @@ begin
     fRunner.OnEvent := fImpl.AgentEvent;
   fKeepRuns := aConfig.KeepRuns;
   fTriggers := TGraphTriggers.Create(fService, fDatabase.Graphs, fSecrets);
+  // before anything new comes in
+  fRecovered := fImpl.Recover;
   fTriggers.StartSchedules;
   if aConfig.WebhookPort <> 0 then
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
@@ -340,6 +347,9 @@ begin
     AddRawUtf8(kinds, _Safe(_Safe(catalog)^.Values[i])^.U['id']);
   result := FormatUtf8('% graphs, % kinds of nodes: %',
     [length(fService.Names), length(kinds), RawUtf8ArrayToCsv(kinds, ', ')]);
+  if fRecovered > 0 then
+    result := FormatUtf8('%'#13#10'% runs which waited go on', [result,
+      fRecovered]);
 end;
 
 end.

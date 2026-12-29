@@ -81,6 +81,7 @@ type
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
+    function RunningRuns: TInt64DynArray;
     procedure CloseRuns;
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
     function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
@@ -503,6 +504,13 @@ begin
   else
     fOrm.RetrieveListObjArray(result, TOrmGraphRun,
       'Graph=? order by RowID desc limit ?', [aGraph, aLimit]);
+end;
+
+function TGraphRepositoryOrm.RunningRuns: TInt64DynArray;
+begin
+  result := nil;
+  fOrm.OneFieldValues(TOrmGraphRun, 'RowID',
+    FormatUtf8('State=% order by RowID', [ord(grRunning)]), result);
 end;
 
 procedure TGraphRepositoryOrm.CloseRuns;

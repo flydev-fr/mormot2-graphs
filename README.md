@@ -216,11 +216,17 @@ them: out of the machine, put a TLS proxy or a tunnel before both ports. Every r
 of the process: there is one user, and no isolation between the graphs.
 
 Not done: several users and their rights, TLS in the server itself, the consent screen of
-OAuth2, changing the master key of the secrets; a wait or an approval which survives the end of the process;
+OAuth2, changing the master key of the secrets;
 the nodes of a called graph in the events of its caller; triggers which poll. An `agent` node
 reads and writes stored files only, and runs no command. `MaxUsd` is checked before a node
 starts, so nodes running together may exceed it. A node which sent or wrote something just before
 the process ended is executed again: `email.send` may then send twice.
+
+A run which the process left while it only waited - for an approval, or in a `wait` node - goes on
+when `graphd` starts again: `TGraphService.Recover` executes it again, where what was done is
+reused, the approval asks again and the wait starts from its beginning. A run which was executing
+anything else stays interrupted, since what its node did is not known: it is started again by
+hand.
 
 A daily schedule which was missed by more than ten minutes waits for the next day, and the time
 of a schedule is the local time of the machine. The state of a run is stored at most five times

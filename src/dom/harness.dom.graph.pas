@@ -370,6 +370,8 @@ type
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     /// most recent first, to be freed by ObjArrayClear()
     function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
+    /// the runs which are stored as grRunning
+    function RunningRuns: TInt64DynArray;
     /// any grRunning run was interrupted by the end of its process
     procedure CloseRuns;
   end;

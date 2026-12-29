@@ -122,6 +122,8 @@ type
     fClosing: boolean;
     fVault: TStoredSecrets;
     fOnWake: TOnGraphWake;
+    fWaited: TInt64DynArray;
+    function OnlyWaited(aRun: Int64): boolean;
     function FindJob(aRun: Int64): TObject;
     procedure Trim;
     function GetConcurrency: integer;
@@ -132,12 +134,21 @@ type
     procedure SetSecrets(const aValue: ISecretStore);
   public
     /// aDatabase and aRegistry are not owned
+    // - the runs which the previous process left are stopped as interrupted
     constructor Create(aDatabase: THarnessDatabase;
       aRegistry: TNodeRegistry); reintroduce;
     /// ask every run to stop, and wait for them
     destructor Destroy; override;
     /// to be set to TAgentRunner.OnEvent, to follow what the agents do
     procedure AgentEvent(const aEvent: TAgentEvent);
+    /// go on with the runs which the previous process left while they only
+    // waited, for an approval or in a wait node - returns how many
+    // - what they had done is not executed again, an approval asks again, and
+    // a wait starts again from its beginning
+    // - a run which was executing anything else stays interrupted: what its
+    // node did is not known
+    // - to be called once, when the nodes and the secrets are all set
+    function Recover: integer;
     /// wait for the end of a run of this process - returns false on timeout
     function WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
     // IGraphService methods
@@ -203,6 +214,10 @@ const
   PERSIST_MS = 200;
   /// finished runs kept in memory for Events()
   KEPT_JOBS = 20;
+  /// the kinds of nodes which only wait: a run interrupted while it executed
+  // nothing else can go on
+  WAITING_KINDS: array[0..1] of RawUtf8 = (
+    'approval', 'wait');
   AGENT_TXT: array[TAgentEventKind] of RawUtf8 = (
     'start', 'answer', 'tool call', 'tool result', 'retry', 'stop');
 
@@ -278,6 +293,8 @@ type
     procedure PushState(const aState, aError: RawUtf8; aFinal: boolean = false;
       aUnlessClosed: boolean = false);
     procedure Node(const aNode: TGraphNodeResult);
+    /// true for a node which does nothing but wait
+    function Waits(const aNode: RawUtf8): boolean;
     procedure Join;
     function Ask(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean;
@@ -419,6 +436,15 @@ begin
     'error', aError]), aFinal, aUnlessClosed);
 end;
 
+function TGraphJob.Waits(const aNode: RawUtf8): boolean;
+var
+  n: PtrInt;
+begin
+  n := Graph.IndexOf(aNode);
+  result := (n >= 0) and
+            (FindPropName(WAITING_KINDS, Graph.Nodes[n].Kind) >= 0);
+end;
+
 procedure TGraphJob.Node(const aNode: TGraphNodeResult);
 var
   v: variant;
@@ -435,7 +461,9 @@ begin
   // the state of a run is read from the database, not from its events:
   // stored again in full, so not for each node of a wide graph - the last
   // nodes are stored with the final state, or when the run waits
-  if GetTickCount64 - Stored >= PERSIST_MS then
+  if (GetTickCount64 - Stored >= PERSIST_MS) or
+     ((aNode.State = gnRunning) and
+      Waits(aNode.Id)) then
     Persist
   else
     Unstored := true;
@@ -735,6 +763,9 @@ end;
 
 constructor TGraphService.Create(aDatabase: THarnessDatabase;
   aRegistry: TNodeRegistry);
+var
+  runs: TInt64DynArray;
+  i: PtrInt;
 begin
   inherited Create;
   fLock.Init;
@@ -744,6 +775,10 @@ begin
   if aRegistry.Find('approval') = nil then
     aRegistry.Register(TApprovalNode.Create);
   // a run left as running belongs to a process which ended
+  runs := fDatabase.Graphs.RunningRuns;
+  for i := 0 to high(runs) do
+    if OnlyWaited(runs[i]) then
+      AddInt64(fWaited, runs[i]);
   fDatabase.Graphs.CloseRuns;
 end;
 
@@ -769,8 +804,65 @@ begin
   inherited Destroy;
 end;
 
-function TGraphService.GetConcurrency: integer;
+function TGraphService.OnlyWaited(aRun: Int64): boolean;
+var
+  rec: TOrmGraphRun;
+  graph: TGraphDef;
+  nodes: PDocVariantData;
+  i, n: PtrInt;
 begin
+  result := false;
+  rec := TOrmGraphRun.Create;
+  graph := TGraphDef.Create;
+  try
+    if not fDatabase.Graphs.LoadRun(aRun, rec) then
+      exit;
+    try
+      graph.FromJson(rec.Definition);
+    except
+      exit;
+    end;
+    nodes := _Safe(rec.Nodes);
+    for i := 0 to nodes^.Count - 1 do
+      if _Safe(nodes^.Values[i])^.U['state'] = 'running' then
+      begin
+        n := graph.IndexOf(nodes^.Names[i]);
+        // anything else did something which is not known
+        if (n < 0) or
+           (FindPropName(WAITING_KINDS, graph.Nodes[n].Kind) < 0) then
+        begin
+          result := false;
+          exit;
+        end;
+        result := true;
+      end;
+  finally
+    graph.Free;
+    rec.Free;
+  end;
+end;
+
+function TGraphService.Recover: integer;
+var
+  runs: TInt64DynArray;
+  input: variant;
+  i: PtrInt;
+begin
+  result := 0;
+  fLock.Lock;
+  runs := fWaited;
+  fWaited := nil;
+  fLock.UnLock;
+  for i := 0 to high(runs) do
+    try
+      Start('', input, runs[i]);
+      inc(result);
+    except
+      // its graph was removed, or is not valid any more: it stays interrupted
+    end;
+end;
+
+function TGraphService.GetConcurrency: integer;begin
   result := fRunner.Concurrency;
 end;
 
