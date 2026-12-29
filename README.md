@@ -248,13 +248,13 @@ for this process or for a server.
 ```
 
 Both addresses are `127.0.0.1` unless the file says `0.0.0.0`, or one address of the machine.
-The editors have one user, whose password of at least 12 characters is in an environment
-variable; the users every mORMot server has by default are removed. Requests are signed, not
+The editors have a first user (`User`), who may do everything, whose password of at least 12 characters is in an environment
+variable; the users every mORMot server has by default are removed. `Users` adds other ones, each with a `Name`, a `PasswordEnv` and a `Role`: a `viewer` reads the graphs and their runs; an `operator` also starts what is published, answers the approvals and stops a run; an `editor` also writes, publishes and activates the graphs, starts their drafts, and reads the names of the stored secrets and credentials; an `admin` also writes the secrets and the credentials, and forgets runs. A method which no role names is for the admins only. An editor is trusted: its graphs may use any stored secret or credential, where these may be sent. Requests are signed, not
 encrypted, and the password of a mail server or the secret of a webhook travel as the nodes send
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
-of the process: there is one user, and no isolation between the graphs.
+of the process: the graphs belong to all the users, with no isolation between them.
 
-Not done: several users and their rights, TLS in the server itself,
+Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself,
 changing the master key of the secrets;
 the events of an agent inside a called graph. An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before

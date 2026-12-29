@@ -55,6 +55,28 @@ type
   /// exception raised when a server can not be started or reached
   EGraphRemote = class(ESynException);
 
+  /// what a user of a server may do
+  // - grViewer reads the graphs and their runs
+  // - grOperator also starts what is published, answers the approvals and
+  // stops a run
+  // - grEditor also writes the graphs, and reads the names of what is stored
+  // for them: its graphs may use any stored secret or credential, where
+  // these may be sent
+  // - grAdmin also writes the secrets and the credentials, and forgets runs
+  TGraphRole = (
+    grViewer,
+    grOperator,
+    grEditor,
+    grAdmin);
+
+  /// one user of a server
+  TGraphUser = record
+    Name: RawUtf8;
+    Password: SpiUtf8;
+    Role: TGraphRole;
+  end;
+  TGraphUserDynArray = array of TGraphUser;
+
   /// publishes an IGraphService
   TGraphServer = class
   protected
@@ -70,6 +92,12 @@ type
     constructor Create(aService: TGraphService; const aUser: RawUtf8;
       const aPassword: SpiUtf8; aPort: integer;
       const aAddress: RawUtf8 = GRAPH_LOCAL); reintroduce;
+    /// several users, each with its role
+    // - raise EGraphRemote without a user, for a name given twice, or for a
+    // password of less than 12 characters
+    constructor CreateFor(aService: TGraphService;
+      const aUsers: TGraphUserDynArray; aPort: integer;
+      const aAddress: RawUtf8 = GRAPH_LOCAL);
     destructor Destroy; override;
   end;
 
@@ -137,23 +165,104 @@ type
   end;
 
 
+/// 'viewer', 'operator', 'editor' or 'admin'
+function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
+
+/// the methods of IGraphService which a role may call - nil for grAdmin,
+// which may call them all
+function GraphRoleMethods(aRole: TGraphRole): TRawUtf8DynArray;
+
 implementation
 
 { TGraphServer }
 
+const
+  GROUP_NAME: array[TGraphRole] of RawUtf8 = (
+    'GraphViewer', 'GraphOperator', 'GraphEditor', 'GraphAdmin');
+  // what each role adds to the one before: a method which is in none is
+  // for grAdmin only
+  ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
+    'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
+    'CanStoreSecrets',
+    'Start,Decide,Stop',
+    'Save,Remove,Activate,Publish,Discard,StartDraft,StartUpTo,FieldChoices,' +
+    'SecretNames,SecretHosts,Credentials');
+
+function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
+begin
+  result := true;
+  if IdemPropNameU(aText, 'viewer') then
+    aRole := grViewer
+  else if IdemPropNameU(aText, 'operator') then
+    aRole := grOperator
+  else if IdemPropNameU(aText, 'editor') then
+    aRole := grEditor
+  else if IdemPropNameU(aText, 'admin') then
+    aRole := grAdmin
+  else
+    result := false;
+end;
+
+function GraphRoleMethods(aRole: TGraphRole): TRawUtf8DynArray;
+var
+  r: TGraphRole;
+  all: RawUtf8;
+begin
+  result := nil;
+  if aRole = grAdmin then
+    exit;
+  all := '';
+  for r := grViewer to aRole do
+    if all = '' then
+      all := ROLE_METHODS[r]
+    else
+      all := all + ',' + ROLE_METHODS[r];
+  CsvToRawUtf8DynArray(pointer(all), result);
+end;
+
 constructor TGraphServer.Create(aService: TGraphService; const aUser: RawUtf8;
   const aPassword: SpiUtf8; aPort: integer; const aAddress: RawUtf8);
 var
+  users: TGraphUserDynArray;
+begin
+  users := nil;
+  SetLength(users, 1);
+  users[0].Name := aUser;
+  users[0].Password := aPassword;
+  users[0].Role := grAdmin;
+  try
+    CreateFor(aService, users, aPort, aAddress);
+  finally
+    FillZero(users[0].Password);
+  end;
+end;
+
+constructor TGraphServer.CreateFor(aService: TGraphService;
+  const aUsers: TGraphUserDynArray; aPort: integer; const aAddress: RawUtf8);
+var
   user: TAuthUser;
+  group: TAuthGroup;
   address: RawUtf8;
   names: TRawUtf8DynArray;
-  i: PtrInt;
+  i, j: PtrInt;
+  role: TGraphRole;
+  factory: TServiceFactoryServerAbstract;
 begin
   inherited Create;
-  if (aUser = '') or
-     (length(aPassword) < 12) then
+  if aUsers = nil then
     EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
       'characters are required', [self]);
+  for i := 0 to high(aUsers) do
+  begin
+    if (aUsers[i].Name = '') or
+       (length(aUsers[i].Password) < 12) then
+      EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
+        'characters are required', [self]);
+    for j := 0 to i - 1 do
+      if IdemPropNameU(aUsers[j].Name, aUsers[i].Name) then
+        EGraphRemote.RaiseUtf8('%: the user [%] is given twice', [self,
+          aUsers[i].Name]);
+  end;
   fRest := TRestServerFullMemory.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
   fRest.Server.CreateMissingTables;
@@ -162,19 +271,42 @@ begin
   fRest.Orm.OneFieldValues(TAuthUser, 'LogonName', '', names);
   for i := 0 to high(names) do
     fRest.Orm.Delete(TAuthUser, 'LogonName=?', [names[i]]);
-  user := TAuthUser.Create;
+  // a group for each role, with what a plain user of the framework may do
+  group := TAuthGroup.Create;
   try
-    user.LogonName := aUser;
-    user.DisplayName := aUser;
-    user.PasswordPlain := aPassword;
-    user.GroupRights := pointer(PtrInt(fRest.Orm.MainFieldID(TAuthGroup,
-      'User')));
-    if fRest.Orm.Add(user, {senddata=}true) = 0 then
-      EGraphRemote.RaiseUtf8('%: the user could not be stored', [self]);
+    if not fRest.Orm.Retrieve('Ident=?', [], ['User'], group) then
+      EGraphRemote.RaiseUtf8('%: the groups could not be read', [self]);
+    for role := low(role) to high(role) do
+    begin
+      group.IDValue := 0;
+      group.Ident := GROUP_NAME[role];
+      if fRest.Orm.Add(group, {senddata=}true) = 0 then
+        EGraphRemote.RaiseUtf8('%: a group could not be stored', [self]);
+    end;
   finally
-    user.Free;
+    group.Free;
   end;
-  fRest.ServiceDefine(aService, [IGraphService]);
+  for i := 0 to high(aUsers) do
+  begin
+    user := TAuthUser.Create;
+    try
+      user.LogonName := aUsers[i].Name;
+      user.DisplayName := aUsers[i].Name;
+      user.PasswordPlain := aUsers[i].Password;
+      user.GroupRights := pointer(PtrInt(fRest.Orm.MainFieldID(TAuthGroup,
+        GROUP_NAME[aUsers[i].Role])));
+      if fRest.Orm.Add(user, {senddata=}true) = 0 then
+        EGraphRemote.RaiseUtf8('%: the user could not be stored', [self]);
+    finally
+      user.Free;
+    end;
+  end;
+  // nothing is allowed which is not said here
+  factory := fRest.ServiceDefine(aService, [IGraphService]);
+  factory.DenyAll;
+  factory.AllowAllByName([GROUP_NAME[grAdmin]]);
+  for role := grViewer to grEditor do
+    factory.AllowByName(GraphRoleMethods(role), [GROUP_NAME[role]]);
   fRest.OnErrorUri := OnError;
   address := aAddress;
   if address = '' then
@@ -182,7 +314,6 @@ begin
   fHttp := TRestHttpServer.Create(FormatUtf8('%:%', [address, aPort]),
     [fRest], '+', useHttpSocket);
 end;
-
 function TGraphServer.OnError(Ctxt: TRestServerUriContext;
   E: Exception): boolean;
 begin

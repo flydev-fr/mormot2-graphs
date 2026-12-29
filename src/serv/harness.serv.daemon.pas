@@ -58,6 +58,7 @@ type
     fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
     fMaxUsd: double;
+    fUsers: variant;
     fAllowed: TRawUtf8DynArray;
     fProvider: TProviderConfig;
   public
@@ -89,6 +90,12 @@ type
     /// name of the environment variable which has its password
     property PasswordEnv: RawUtf8
       read fPasswordEnv write fPasswordEnv;
+    /// more users of the editors, each with its role
+    // - an array of {"Name":..,"PasswordEnv":..,"Role":..}, where Role
+    // is viewer, operator, editor or admin: see TGraphRole
+    // - User itself is an admin
+    property Users: variant
+      read fUsers write fUsers;
     /// name of the environment variable which has the key of the stored
     // secrets, of at least 16 characters - none by default: the secrets
     // are then only the environment variables
@@ -222,6 +229,9 @@ var
   files: TFileName;
   password, master: SpiUtf8;
   vault: TStoredSecrets;
+  users: TGraphUserDynArray;
+  more, one: PDocVariantData;
+  i: PtrInt;
 begin
   inherited Create;
   // what the graphs may read, and what this process reads for itself
@@ -240,6 +250,33 @@ begin
        not fOwn.Get(aConfig.PasswordEnv, password) then
       EGraphDaemon.RaiseUtf8('%: the editors need a User, and a PasswordEnv ' +
         'which names an environment variable', [self]);
+  // the first user may do everything: the other ones have their role
+  users := nil;
+  if aConfig.Port <> 0 then
+  begin
+    SetLength(users, 1);
+    users[0].Name := aConfig.User;
+    users[0].Password := password;
+    users[0].Role := grAdmin;
+    more := _Safe(aConfig.Users);
+    for i := 0 to more^.Count - 1 do
+    begin
+      one := _Safe(more^.Values[i]);
+      SetLength(users, length(users) + 1);
+      with users[high(users)] do
+      begin
+        Name := TrimU(one^.U['Name']);
+        if (Name = '') or
+           (one^.U['PasswordEnv'] = '') or
+           not fOwn.Get(one^.U['PasswordEnv'], Password) then
+          EGraphDaemon.RaiseUtf8('%: each of the Users needs a Name, and a ' +
+            'PasswordEnv which names an environment variable', [self]);
+        if not GraphRoleFromText(one^.U['Role'], Role) then
+          EGraphDaemon.RaiseUtf8('%: the Role of the user [%] is viewer, ' +
+            'operator, editor or admin', [self, Name]);
+      end;
+    end;
+  end;
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
      not fOwn.Get(aConfig.SecretsKeyEnv, master) then
@@ -329,8 +366,13 @@ begin
   if aConfig.WebhookPort <> 0 then
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
   if aConfig.Port <> 0 then
-    fServer := TGraphServer.Create(fImpl, aConfig.User, password, aConfig.Port,
-      aConfig.Listen);
+    try
+      fServer := TGraphServer.CreateFor(fImpl, users, aConfig.Port,
+        aConfig.Listen);
+    finally
+      for i := 0 to high(users) do
+        FillZero(users[i].Password);
+    end;
 end;
 
 destructor TGraphDaemon.Destroy;

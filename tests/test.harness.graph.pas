@@ -152,6 +152,7 @@ type
     procedure Drafts;
     procedure AgentProviders;
     procedure Speech;
+    procedure Roles;
     procedure CredentialEdit;
     procedure PruneSessions;
     procedure ApprovalInCalledGraph;
@@ -5485,6 +5486,211 @@ begin
   finally
     FillZero(json);
     FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraph.Roles;
+const
+  PW = 'a long enough password';
+  NAMES: array[TGraphRole] of RawUtf8 = ('vera', 'omar', 'edith', 'adam');
+var
+  impl: TGraphService;
+  server: TGraphServer;
+  users: TGraphUserDynArray;
+  clients: array[TGraphRole] of TGraphClient;
+  svc: array[TGraphRole] of IGraphService;
+  vault: TStoredSecrets;
+  keep: ISecretStore;
+  role: TGraphRole;
+  g: TGraphDef;
+  def, input: variant;
+  id: Int64;
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  one: TGraphClient;
+  own: IGraphService;
+
+  // which roles may do this, from the least one
+  procedure May(aFrom: TGraphRole; const aWhat: RawUtf8; aCall: integer);
+  var
+    r: TGraphRole;
+    done: boolean;
+  begin
+    for r := low(r) to high(r) do
+    begin
+      done := true;
+      try
+        case aCall of
+          0:
+            svc[r].List;
+          1:
+            svc[r].Run(id);
+          2:
+            svc[r].Start('plain', input, 0);
+          3:
+            svc[r].Save('by-' + NAMES[r], def);
+          4:
+            svc[r].SecretNames;
+          5:
+            svc[r].SetSecret('KEY_' + UpperCase(NAMES[r]), 'value-1');
+          6:
+            svc[r].Prune(100);
+          7:
+            svc[r].SetCredential('c-' + NAMES[r],
+              '{"kind":"bearer","token":"tok-12345"}', '');
+          8:
+            svc[r].StartDraft('plain', input, 0);
+          9:
+            svc[r].Activate('plain', false);
+          10:
+            svc[r].Stop(id);
+          11:
+            svc[r].RemoveSecret('NOT_THERE');
+        end;
+      except
+        done := false;
+      end;
+      Check(done = (r >= aFrom), FormatUtf8('% as %', [aWhat, NAMES[r]]));
+    end;
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  own := impl;
+  server := nil;
+  d := nil;
+  one := nil;
+  config := TGraphDaemonConfig.Create;
+  FillCharFast(clients, SizeOf(clients), 0);
+  g := TGraphDef.Create;
+  try
+    vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+    keep := vault;
+    impl.UseVault(vault);
+    // every method which a role names is one of the service
+    CheckEqual(length(GraphRoleMethods(grViewer)), 11);
+    Check(length(GraphRoleMethods(grEditor)) > length(GraphRoleMethods(grOperator)));
+    Check(GraphRoleMethods(grAdmin) = nil);
+    users := nil;
+    SetLength(users, 4);
+    for role := low(role) to high(role) do
+    begin
+      users[ord(role)].Name := NAMES[role];
+      users[ord(role)].Password := PW;
+      users[ord(role)].Role := role;
+    end;
+    // a name twice, or a short password, starts nothing
+    users[1].Name := 'VERA';
+    try
+      TGraphServer.CreateFor(impl, users, 18925).Free;
+      Check(false, 'twice');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    users[1].Name := 'omar';
+    users[2].Password := 'short';
+    try
+      TGraphServer.CreateFor(impl, users, 18925).Free;
+      Check(false, 'short');
+    except
+      on EGraphRemote do
+        ;
+    end;
+    users[2].Password := PW;
+    server := TGraphServer.CreateFor(impl, users, 18925);
+    for role := low(role) to high(role) do
+    begin
+      clients[role] := TGraphClient.Create('127.0.0.1', 18925, NAMES[role], PW);
+      svc[role] := clients[role].Service;
+    end;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('e', 'test.echo', '{"text":"x"}');
+    g.AddLink('t', 'out', 'e', 'in');
+    def := g.ToVariant;
+    impl.Save('plain', def);
+    id := impl.Start('plain', input, 0);
+    Check(impl.WaitFor(id, 10000));
+    May(grViewer, 'list', 0);
+    May(grViewer, 'run', 1);
+    May(grOperator, 'start', 2);
+    May(grOperator, 'stop', 10);
+    May(grEditor, 'save', 3);
+    May(grEditor, 'start a draft', 8);
+    May(grEditor, 'activate', 9);
+    May(grEditor, 'names of the secrets', 4);
+    May(grAdmin, 'a secret', 5);
+    May(grAdmin, 'remove a secret', 11);
+    May(grAdmin, 'a credential', 7);
+    May(grAdmin, 'prune', 6);
+    // nothing of what was refused was done
+    CheckEqual(RawUtf8ArrayToCsv(impl.SecretNames), 'KEY_ADAM');
+    Check(PosEx('by-vera', RawUtf8ArrayToCsv(impl.Names)) = 0);
+    Check(PosEx('by-omar', RawUtf8ArrayToCsv(impl.Names)) = 0);
+    Check(PosEx('by-edith', RawUtf8ArrayToCsv(impl.Names)) > 0);
+    for role := low(role) to high(role) do
+    begin
+      svc[role] := nil;
+      FreeAndNil(clients[role]);
+    end;
+    FreeAndNil(server);
+    // the same from the configuration of a daemon
+    config.Database := '';
+    config.Port := 18926;
+    config.User := 'me';
+    config.PasswordEnv := 'EDITOR_PW';
+    config.Users := _JsonFast('[{"Name":"eve","PasswordEnv":"EDITOR_PW",' +
+      '"Role":"owner"}]');
+    try
+      TGraphDaemon.Create(config, Executable.ProgramFilePath,
+        TFakeSecrets.Create).Free;
+      Check(false, 'no such role');
+    except
+      on EGraphDaemon do
+        ;
+    end;
+    config.Users := _JsonFast('[{"Name":"eve","PasswordEnv":"NOT_SET",' +
+      '"Role":"viewer"}]');
+    try
+      TGraphDaemon.Create(config, Executable.ProgramFilePath,
+        TFakeSecrets.Create).Free;
+      Check(false, 'no password');
+    except
+      on EGraphDaemon do
+        ;
+    end;
+    config.Users := _JsonFast('[{"Name":"eve","PasswordEnv":"EDITOR_PW",' +
+      '"Role":"Viewer"}]');
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath,
+      TFakeSecrets.Create);
+    one := TGraphClient.Create('127.0.0.1', 18926, 'eve', PW);
+    Check(_Safe(one.Service.List)^.Count = 0);
+    try
+      one.Service.Save('hers', def);
+      Check(false, 'a viewer writes nothing');
+    except
+      on Exception do
+        ;
+    end;
+    FreeAndNil(one);
+    one := TGraphClient.Create('127.0.0.1', 18926, 'me', PW);
+    one.Service.Save('mine', def);
+    CheckEqual(_Safe(one.Service.List)^.Count, 1);
+  finally
+    one.Free;
+    d.Free;
+    config.Free;
+    for role := low(role) to high(role) do
+    begin
+      svc[role] := nil;
+      clients[role].Free;
+    end;
+    server.Free;
+    g.Free;
+    own := nil;
+    keep := nil;
+    Close;
   end;
 end;
 
