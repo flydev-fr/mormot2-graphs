@@ -147,6 +147,7 @@ type
     procedure AgentTools;
     procedure AgentPrograms;
     procedure FailureKinds;
+    procedure Drafts;
     procedure Trimming;
     procedure Review;
     procedure Hardening;
@@ -4447,6 +4448,136 @@ begin
     end;
   finally
     Close;
+  end;
+end;
+
+procedure TTestGraph.Drafts;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  input: variant;
+
+  function Graph(const aSaid: RawUtf8; const aKind: RawUtf8 = 'compose'): variant;
+  var
+    g: TGraphDef;
+  begin
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('c', aKind, JsonEncode(['value', aSaid]));
+      g.AddLink('t', 'out', 'c', 'in');
+      result := g.ToVariant;
+    finally
+      g.Free;
+    end;
+  end;
+
+  function Said(aRun: Int64): RawUtf8;
+  var
+    json: RawUtf8;
+    w: PtrInt;
+  begin
+    Check(impl.WaitFor(aRun, 15000));
+    json := VariantSaveJson(svc.Run(aRun));
+    result := '?';
+    for w := 1 to 4 do
+      if PosEx(FormatUtf8('"output":"word%"', [w]), json) > 0 then
+        FormatUtf8('word%', [w], result);
+    if PosEx('"state":"completed"', json) = 0 then
+      result := 'failed';
+  end;
+
+  function Written: RawUtf8;
+  var
+    loaded: variant;
+    w: PtrInt;
+  begin
+    loaded := svc.Load('g');
+    result := '?';
+    for w := 1 to 4 do
+      if PosEx(FormatUtf8('"value":"word%"', [w]),
+           VariantSaveJson(loaded)) > 0 then
+        FormatUtf8('word%', [w], result);
+  end;
+
+  function HasDraft: boolean;
+  var
+    list: variant;
+  begin
+    list := svc.List;
+    result := _Safe(_Safe(list)^.Values[0])^.B['draft'];
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  RegisterBaseNodes(fRegistry, nil, nil);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  try
+    // a graph which nothing starts has one writing only
+    svc.Save('g', Graph('word1'));
+    Check(not HasDraft);
+    CheckEqual(Written, 'word1');
+    svc.Save('g', Graph('word2'));
+    Check(not HasDraft);
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word2');
+    try
+      svc.Publish('g');
+      Check(false, 'nothing to publish');
+    except
+      on E: EGraph do
+        Check(PosEx('nothing to publish', StringToUtf8(E.Message)) > 0);
+    end;
+    // once active, what is written is a draft
+    svc.Activate('g', true);
+    svc.Save('g', Graph('word2'));
+    Check(not HasDraft, 'the same as what is published');
+    svc.Save('g', Graph('word3'));
+    Check(HasDraft);
+    CheckEqual(Written, 'word3', 'who writes reads the draft');
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word2', 'triggers');
+    CheckEqual(Said(svc.StartDraft('g', input, 0)), 'word3', 'who writes');
+    CheckEqual(Said(svc.StartUpTo('g', input, 0, 'c')), 'word3');
+    // forgotten
+    svc.Discard('g');
+    Check(not HasDraft);
+    CheckEqual(Written, 'word2');
+    CheckEqual(Said(svc.StartDraft('g', input, 0)), 'word2');
+    // a draft which is not valid is not published
+    svc.Save('g', Graph('word4', 'not.a.kind'));
+    Check(HasDraft);
+    try
+      svc.Publish('g');
+      Check(false, 'not valid');
+    except
+      on E: EGraph do
+        Check(PosEx('Invalid graph', StringToUtf8(E.Message)) > 0);
+    end;
+    Check(HasDraft, 'kept');
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word2');
+    // published
+    svc.Save('g', Graph('word3'));
+    svc.Publish('g');
+    Check(not HasDraft);
+    CheckEqual(Written, 'word3');
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word3');
+    // nothing starts it any more: what was written is what it is
+    svc.Save('g', Graph('word4'));
+    Check(HasDraft);
+    svc.Activate('g', false);
+    Check(not HasDraft);
+    CheckEqual(Written, 'word4');
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word4');
+    // and active again, a draft again
+    svc.Activate('g', true);
+    svc.Save('g', Graph('word1'));
+    Check(HasDraft);
+    CheckEqual(Said(svc.Start('g', input, 0)), 'word4');
+  finally
+    svc := nil;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
   end;
 end;
 

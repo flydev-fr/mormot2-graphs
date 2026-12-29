@@ -336,6 +336,7 @@ type
   protected
     fName: RawUtf8;
     fDefinition: RawUtf8;
+    fDraft: RawUtf8;
     fUpdatedAt: TUnixMSTime;
     fActive: boolean;
   published
@@ -344,6 +345,10 @@ type
     /// TGraphDef.ToJson
     property Definition: RawUtf8
       read fDefinition write fDefinition;
+    /// what is being written of an active graph, and is not published - or ''
+    // - Definition is what its triggers and the other graphs execute
+    property Draft: RawUtf8
+      read fDraft write fDraft;
     property UpdatedAt: TUnixMSTime
       read fUpdatedAt write fUpdatedAt;
     /// its triggers start it
@@ -420,8 +425,14 @@ type
   // - every method is thread-safe
   IGraphRepository = interface
     ['{2C9F4D60-8A13-4B0E-A6D2-91E3B7F5C0A4}']
+    /// store what a graph executes: its draft is forgotten
     procedure SaveGraph(const aName, aDefinition: RawUtf8);
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
+    /// store what is being written of a graph, or forget it with ''
+    // - returns false if there is no such graph
+    function SaveDraft(const aName, aDraft: RawUtf8): boolean;
+    /// returns false if this graph has no draft
+    function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     /// every graph, or the active ones - to be freed by ObjArrayClear()

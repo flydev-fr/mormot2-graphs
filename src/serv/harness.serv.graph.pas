@@ -57,7 +57,19 @@ type
     // "updatedAt" and the kinds of their "triggers"
     function List: variant;
     /// let the triggers of a graph start it, or not
+    // - Save then keeps what is written of it as a draft: its triggers, and
+    // the graphs which call it, execute what was published
+    // - a graph which is not active any more has no draft: what was written
+    // of it is what it is
     procedure Activate(const aName: RawUtf8; aActive: boolean);
+    /// what was written of an active graph becomes what it executes
+    // - raise EGraph if it has no draft, or if its draft is not valid
+    procedure Publish(const aName: RawUtf8);
+    /// forget what was written of an active graph since it was published
+    procedure Discard(const aName: RawUtf8);
+    /// as Start, with what is written of the graph, published or not
+    function StartDraft(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
     /// forget the runs of every graph but its aKeep last ones
     // - returns how many were forgotten
     function Prune(aKeep: integer): integer;
@@ -174,6 +186,9 @@ type
     procedure SetAttempts(aValue: integer);
     function GetSecrets: ISecretStore;
     procedure SetSecrets(const aValue: ISecretStore);
+    function IsActive(const aName: RawUtf8): boolean;
+    function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
+      const aNode: RawUtf8; aDraft: boolean): Int64;
   public
     /// aDatabase and aRegistry are not owned
     // - the runs which the previous process left are stopped as interrupted
@@ -202,6 +217,10 @@ type
     function Remove(const aName: RawUtf8): boolean;
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
+    procedure Publish(const aName: RawUtf8);
+    procedure Discard(const aName: RawUtf8);
+    function StartDraft(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
@@ -1240,9 +1259,26 @@ begin
   end;
 end;
 
+function TGraphService.IsActive(const aName: RawUtf8): boolean;
+var
+  graphs: TOrmGraphObjArray;
+  i: PtrInt;
+begin
+  result := false;
+  graphs := fDatabase.Graphs.Graphs({activeonly=}true);
+  try
+    for i := 0 to high(graphs) do
+      if graphs[i].Name = aName then
+        result := true;
+  finally
+    ObjArrayClear(graphs);
+  end;
+end;
+
 procedure TGraphService.Save(const aName: RawUtf8; const aGraph: variant);
 var
   g: TGraphDef;
+  json, published: RawUtf8;
 begin
   if TrimU(aName) = '' then
     EGraph.RaiseU('A graph needs a name');
@@ -1251,7 +1287,17 @@ begin
   g := TGraphDef.Create;
   try
     g.FromVariant(aGraph);
-    fDatabase.Graphs.SaveGraph(aName, g.ToJson);
+    json := g.ToJson;
+    if IsActive(aName) then
+    begin
+      // its triggers go on with what was published
+      if fDatabase.Graphs.LoadGraph(aName, published) and
+         (published = json) then
+        json := '';
+      fDatabase.Graphs.SaveDraft(aName, json);
+    end
+    else
+      fDatabase.Graphs.SaveGraph(aName, json);
   finally
     g.Free;
   end;
@@ -1261,7 +1307,9 @@ function TGraphService.Load(const aName: RawUtf8): variant;
 var
   json: RawUtf8;
 begin
-  if fDatabase.Graphs.LoadGraph(aName, json) then
+  // what is being written of it, if it is not what it executes
+  if fDatabase.Graphs.LoadDraft(aName, json) or
+     fDatabase.Graphs.LoadGraph(aName, json) then
     result := _JsonFast(json)
   else
     SetVariantNull(result);
@@ -1305,6 +1353,7 @@ begin
       TDocVariantData(result).AddItem(_ObjFast([
         'name', graphs[g].Name,
         'active', graphs[g].Active,
+        'draft', graphs[g].Draft <> '',
         'updatedAt', graphs[g].UpdatedAt,
         'triggers', triggers]));
       VarClear(triggers);
@@ -1316,9 +1365,47 @@ begin
 end;
 
 procedure TGraphService.Activate(const aName: RawUtf8; aActive: boolean);
+var
+  draft: RawUtf8;
 begin
   if not fDatabase.Graphs.SetActive(aName, aActive) then
     EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+  // nothing starts it any more: what was written of it is what it is
+  if not aActive and
+     fDatabase.Graphs.LoadDraft(aName, draft) then
+    fDatabase.Graphs.SaveGraph(aName, draft);
+end;
+
+procedure TGraphService.Publish(const aName: RawUtf8);
+var
+  draft: RawUtf8;
+  g: TGraphDef;
+  errors: TRawUtf8DynArray;
+begin
+  if not fDatabase.Graphs.LoadDraft(aName, draft) then
+    EGraph.RaiseUtf8('[%] has nothing to publish', [aName]);
+  g := TGraphDef.Create;
+  try
+    g.FromJson(draft);
+    errors := ValidateGraph(g, fRegistry);
+    if errors <> nil then
+      EGraph.RaiseUtf8('Invalid graph: %', [RawUtf8ArrayToCsv(errors, '; ')]);
+  finally
+    g.Free;
+  end;
+  fDatabase.Graphs.SaveGraph(aName, draft);
+end;
+
+procedure TGraphService.Discard(const aName: RawUtf8);
+begin
+  if not fDatabase.Graphs.SaveDraft(aName, '') then
+    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+end;
+
+function TGraphService.StartDraft(const aName: RawUtf8; const aInput: variant;
+  aRun: Int64): Int64;
+begin
+  result := Launch(aName, aInput, aRun, '', {draft=}true);
 end;
 
 function TGraphService.Prune(aKeep: integer): integer;
@@ -1336,11 +1423,18 @@ end;
 function TGraphService.Start(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin
-  result := StartUpTo(aName, aInput, aRun, '');
+  result := Launch(aName, aInput, aRun, '', {draft=}false);
 end;
 
 function TGraphService.StartUpTo(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8): Int64;
+begin
+  // only who writes a graph asks for this
+  result := Launch(aName, aInput, aRun, aNode, {draft=}true);
+end;
+
+function TGraphService.Launch(const aName: RawUtf8; const aInput: variant;
+  aRun: Int64; const aNode: RawUtf8; aDraft: boolean): Int64;
 var
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
@@ -1362,7 +1456,9 @@ begin
       else if name <> rec.Graph then
         EGraph.RaiseUtf8('Run % is a run of [%]', [aRun, rec.Graph]);
     end;
-    if not fDatabase.Graphs.LoadGraph(name, json) then
+    if not (aDraft and
+            fDatabase.Graphs.LoadDraft(name, json)) and
+       not fDatabase.Graphs.LoadGraph(name, json) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
     job.Graph := TGraphDef.Create;
     job.Graph.FromJson(json);

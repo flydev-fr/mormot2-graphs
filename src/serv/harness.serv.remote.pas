@@ -91,6 +91,9 @@ type
     function Remove(const aName: RawUtf8): boolean;
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
+    procedure Publish(const aName: RawUtf8);
+    procedure Discard(const aName: RawUtf8);
+    function StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant; aRun: Int64; const aNode: RawUtf8): Int64;
@@ -296,6 +299,37 @@ procedure TGraphProxy.Activate(const aName: RawUtf8; aActive: boolean);
 begin
   try
     fRemote.Activate(aName, aActive);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.Publish(const aName: RawUtf8);
+begin
+  try
+    fRemote.Publish(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.Discard(const aName: RawUtf8);
+begin
+  try
+    fRemote.Discard(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
+begin
+  result := 0;
+  try
+    result := fRemote.StartDraft(aName, aInput, aRun);
   except
     on E: Exception do
       Fail(E);
