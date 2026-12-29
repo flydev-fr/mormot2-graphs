@@ -1386,6 +1386,23 @@ var
     end;
   end;
 
+  function StartsOf(aRun: Int64; const aId: RawUtf8): integer;
+  var
+    events: variant;
+    e: PDocVariantData;
+    i: PtrInt;
+  begin
+    result := 0;
+    events := svc.Events(aRun, 0);
+    for i := 0 to _Safe(events)^.Count - 1 do
+    begin
+      e := _Safe(_Safe(events)^.Values[i]);
+      if (e^.U['kind'] = 'agent') and
+         (e^.U['what'] = 'start') and
+         (e^.U['id'] = aId) then
+        inc(result);
+    end;
+  end;
 begin
   fDb := THarnessDatabase.Create('');
   script := TScriptedClient.Create;
@@ -1420,6 +1437,34 @@ begin
     CheckEqual(_Safe(svc.Run(two))^.U['state'], 'completed');
     CheckEqual(Starts(one), 1, 'only its own agent');
     CheckEqual(Starts(two), 1, 'only its own agent');
+    // the agent of a graph which is called is followed from the run
+    registry.Register(TSubGraphNode.Create(fDb.Graphs, fDb.Flows, registry));
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('writer', 'agent', '{"model":"m","prompt":"Write."}');
+    g.AddLink('t', 'out', 'writer', 'in');
+    svc.Save('inner', g.ToVariant);
+    g.Nodes := nil;
+    g.Links := nil;
+    g.AddNode('t', 'trigger.manual', '{"payload":"{\"all\":[1,2]}"}');
+    g.AddNode('call', 'graph.run', '{"graph":"inner"}');
+    g.AddNode('each', 'graph.run',
+      '{"graph":"inner","mode":"for each item","input":"[1,2]"}');
+    g.AddLink('t', 'out', 'call', 'in');
+    g.AddLink('call', 'out', 'each', 'in');
+    svc.Save('outer', g.ToVariant);
+    script.Say('three');
+    script.Say('four');
+    script.Say('five');
+    echo.DelayMs := 0;
+    one := svc.Start('outer', input, 0);
+    Check(impl.WaitFor(one, 10000));
+    CheckEqual(_Safe(svc.Run(one))^.U['state'], 'completed');
+    CheckEqual(StartsOf(one, 'call/writer'), 1, 'called once');
+    CheckEqual(StartsOf(one, 'each#0/writer') + StartsOf(one, 'each#1/writer'), 2,
+      'called for each item');
+    CheckEqual(StartsOf(one, 'writer'), 0, 'none of its own');
     // closing while two runs are executed
     echo.DelayMs := 300;
     echo.Patient := true;

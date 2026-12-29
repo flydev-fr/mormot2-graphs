@@ -382,6 +382,7 @@ type
       out aNote: RawUtf8): boolean;
     function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean; override;
+    procedure AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8); override;
     function Queue: boolean;
     procedure Park(aParked: boolean);
     procedure Execute;
@@ -1207,18 +1208,23 @@ var
   id, txt: RawUtf8;
 begin
   // an agent works in the thread of its node: this run is alive
+  // - in a graph which is called, its owner tells the run which called it
   if not CurrentGraphNode(owner, id) or
-     not (owner is TGraphJob) or
-     (TGraphJob(owner).Service <> self) then
+     not (owner is TGraphOwner) then
     exit;
   txt := aEvent.Text;
   Utf8TruncateToLength(txt, 2000);
-  TGraphJob(owner).Push(_ObjFast([
+  TGraphOwner(owner).AgentDoes(id, AGENT_TXT[aEvent.Kind], aEvent.Tool, txt);
+end;
+
+procedure TGraphJob.AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8);
+begin
+  Push(_ObjFast([
     'kind', 'agent',
-    'id', id,
-    'what', AGENT_TXT[aEvent.Kind],
-    'tool', aEvent.Tool,
-    'text', txt]));
+    'id', aNode,
+    'what', aWhat,
+    'tool', aTool,
+    'text', aText]));
 end;
 
 function TGraphService.WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;

@@ -94,6 +94,11 @@ type
     // - raise EGraph where nobody can be asked, which is the default
     function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean; virtual;
+    /// what the agent of a node does: aWhat is start, tool, turn..
+    // - aNode is named as for AskUser
+    // - called from the thread of the node, and should not raise any exception;
+    // nothing is done by default
+    procedure AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8); virtual;
   end;
 
   /// executes graphs
@@ -356,6 +361,10 @@ const
 
 threadvar
   CurrentStep: pointer;
+
+procedure TGraphOwner.AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8);
+begin
+end;
 
 function TGraphOwner.AskUser(const aNode, aMessage: RawUtf8;
   aTimeoutSeconds: integer; out aNote: RawUtf8): boolean;

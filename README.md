@@ -261,8 +261,7 @@ A stored secret is written again without its value to send it to fewer servers: 
 
 `THttpPort.Limit` changes which servers may be reached while runs call them: a program lets its user choose it.
 
-Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself;
-the events of an agent inside a called graph. An `agent` node
+Not done: graphs which belong to one user, users which are added while the server runs, TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
 the process ended is executed again: `email.send` and `gmail` may then send twice.
 

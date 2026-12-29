@@ -81,7 +81,20 @@ type
       const aNode: TGraphNodeResult); override;
     function AskUser(const aNode, aMessage: RawUtf8; aTimeoutSeconds: integer;
       out aNote: RawUtf8): boolean; override;
+    procedure AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8); override;
   end;
+
+procedure TSubFollower.AgentDoes(const aNode, aWhat, aTool, aText: RawUtf8);
+var
+  where: RawUtf8;
+begin
+  // who follows the run is told where its agent works
+  if Item >= 0 then
+    FormatUtf8('%#%/%', [Parent, Item, aNode], where)
+  else
+    FormatUtf8('%/%', [Parent, aNode], where);
+  Owner.AgentDoes(where, aWhat, aTool, aText);
+end;
 
 function TSubFollower.AskUser(const aNode, aMessage: RawUtf8;
   aTimeoutSeconds: integer; out aNote: RawUtf8): boolean;
