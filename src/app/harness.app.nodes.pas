@@ -646,8 +646,8 @@ begin
   AddField('every', 'Every', nfNumber, '15');
   AddField('unit', 'Unit', nfChoice, 'minutes', 'seconds,minutes,hours,days');
   AddField('at', 'Or every day at (HH:MM)');
-  AddField('days', 'At that time: only on (mon,tue.., weekdays, weekends)');
-  AddField('utcOffset', 'At that time: hours from UTC (empty: this computer)');
+  AddField('days', 'Only on (mon,tue.., weekdays)');
+  AddField('utcOffset', 'Hours from UTC (empty: here)');
 end;
 
 procedure TScheduleTriggerNode.Execute(aRun: TNodeRun);
