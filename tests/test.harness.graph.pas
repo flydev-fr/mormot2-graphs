@@ -3649,6 +3649,8 @@ begin
     // another question starts from what is there
     g.Nodes[0].Params := _JsonFast('{"what":"b"}');
     svc.Save('polled', g.ToVariant);
+    // an active graph: its trigger asks the new question once it is published
+    svc.Publish('polled');
     fake.Items := '[{"id":"m9","subject":"nine"}]';
     CheckEqual(triggers.PollTick(t0 + 7 * minute + minute / 4), 0);
     fake.Items := '[{"id":"m10","subject":"ten"},{"id":"m9","subject":"nine"}]';
