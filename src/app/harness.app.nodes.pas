@@ -303,6 +303,9 @@ procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
 
 implementation
 
+uses
+  harness.app.mcp;
+
 const
   OPERATORS: RawUtf8 = 'equals,differs,contains,starts with,ends with,is empty,' +
     'is not empty,greater than,less than';
@@ -335,7 +338,10 @@ begin
   aRegistry.Register(TScheduleTriggerNode.Create);
   aRegistry.Register(TWebhookTriggerNode.Create);
   if mail <> nil then
+  begin
     aRegistry.Register(TGmailTriggerNode.Create(mail));
+    aRegistry.Register(TMcpNode.Create(aHttp, http));
+  end;
 end;
 
 function ConditionMatch(const aValue, aOperator, aOperand: RawUtf8): boolean;
