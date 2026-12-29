@@ -131,6 +131,8 @@ type
     Inputs: TNodePortDynArray;
     Outputs: TNodePortDynArray;
     Fields: TNodeFieldDynArray;
+    /// what a user needs to know to use this kind, in a few plain lines
+    Help: RawUtf8;
     /// the members of what this kind gives, when they are always the same
     // - an editor offers them before the node ever ran
     Gives: TRawUtf8DynArray;
@@ -231,6 +233,7 @@ type
       const aDataType: RawUtf8 = 'json'; aMany: boolean = false);
     procedure Required(const aFields: array of RawUtf8);
     procedure Gives(const aNames: array of RawUtf8);
+    procedure Help(const aLines: array of RawUtf8);
     procedure AddOutput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json');
     procedure AddField(const aName, aCaption: RawUtf8;
@@ -1156,6 +1159,18 @@ begin
   fInfo.Version := 1;
 end;
 
+procedure TNodeKind.Help(const aLines: array of RawUtf8);
+var
+  i: PtrInt;
+begin
+  for i := 0 to high(aLines) do
+  begin
+    if fInfo.Help <> '' then
+      fInfo.Help := fInfo.Help + #10;
+    fInfo.Help := fInfo.Help + aLines[i];
+  end;
+end;
+
 procedure TNodeKind.Gives(const aNames: array of RawUtf8);
 var
   i: PtrInt;
@@ -1314,6 +1329,7 @@ begin
     'inputs', PortsToVariant(aInfo.Inputs),
     'outputs', PortsToVariant(aInfo.Outputs),
     'gives', gives,
+    'help', aInfo.Help,
     'fields', fields]);
 end;
 

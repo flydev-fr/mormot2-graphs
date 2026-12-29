@@ -3552,6 +3552,7 @@ begin
     CheckEqual(length(http.Calls), 3, 'nothing was sent');
     // a search gives the headers of each mail
     meta := '{"id":"m1","threadId":"t1","snippet":"Hello there",' +
+      '"labelIds":["INBOX","UNREAD"],' +
       '"payload":{"headers":[{"name":"from","value":"Ada <ada@example.org>"},' +
       '{"name":"Subject","value":"Weekly"},{"name":"Date","value":"Mon"}]}}';
     Route('messages?', '{"messages":[{"id":"m1"},{"id":"m2"},{"id":"m3"}]}');
@@ -3571,6 +3572,8 @@ begin
     Check(PosEx('"from":"Ada <ada@example.org>"', last) > 0, last);
     Check(PosEx('"subject":"Weekly"', last) > 0);
     Check(PosEx('"snippet":"Hello there"', last) > 0);
+    Check(PosEx('"unread":true', last) > 0, 'not read yet');
+    Check(PosEx('"labels":["INBOX","UNREAD"]', last) > 0);
     // an identifier given by the server is not a path
     http.Bodies[0] := '{"messages":[{"id":"../../drafts"}]}';
     CheckEqual(Call('{"operation":"search","credential":"box"}'), 'failed');
@@ -6918,6 +6921,8 @@ begin
     // what a kind always gives is told before any run, and nothing when it varies
     CheckEqual(_Safe(_Safe(catalog)^.Values[1])^.A['gives']^.ToCsv, 'status,body,headers');
     CheckEqual(_Safe(e^.Value['gives'])^.Count, 0);
+    Check(PosEx('status', _Safe(_Safe(catalog)^.Values[1])^.U['help']) > 0);
+    CheckEqual(e^.U['help'], '', 'a kind may have no help yet');
     // a draft can be stored, even if it can not be executed yet
     g.AddNode('x', 'unknown.kind');
     errors := svc.Validate(g.ToVariant);

@@ -489,6 +489,8 @@ begin
   inherited Create('trigger.manual', 'Manual start',
     'Starts when a user runs the graph', 'Triggers',
     'media-playback-start-symbolic', 'green');
+  Help([
+    'Where a run starts when a user presses Run. Gives its Payload, a JSON object, or what the run was started with when it was given something.']);
   AddOutput('out', 'Start');
   AddField('payload', 'Payload', nfJson, '{}');
 end;
@@ -862,6 +864,10 @@ begin
   inherited Create('speech', 'Speech',
     'Says a text into a sound file, with a server of voices', 'Network',
     'audio-speakers-symbolic', 'orange');
+  Help([
+    'Asks a speech server to say a text, and keeps the sound as a file of the graphs. Gives path, bytes and type.',
+    '',
+    'The server is one which speaks the OpenAI speech protocol: its address ends with /v1/audio/speech. The file is not played: a Play a sound node plays it on this computer, with its path.']);
   Gives(['path', 'bytes', 'type']);
   fHttp := aHttp;
   fRoot := aRoot;
@@ -986,6 +992,14 @@ begin
   inherited Create('http.request', 'HTTP request',
     'Calls a server and returns its answer', 'Network',
     'network-transmit-receive-symbolic', 'orange');
+  Help([
+    'Calls an address and gives its answer: status, body (read as JSON when it is JSON, else a text) and headers.',
+    '',
+    'Body is sent as it is written; a JSON body is sent as JSON. With "Fail on error status", a status of 400 or more fails the node; without it the answer is given whatever its status.',
+    '',
+    'Authentication: none; a stored credential; a stored secret sent in a header; or OAuth2 with a refresh token. A secret is named, never written in the graph.',
+    '',
+    'Which servers may be called is set for the whole program or server, not by the graph.']);
   Gives(['status', 'body', 'headers']);
   fHttp := aHttp;
   fRenewLock.Init;
@@ -1359,6 +1373,16 @@ begin
   inherited Create('gmail', 'Gmail',
     'Sends, searches or reads the mails of a Google account', 'Network',
     'mail-unread-symbolic', 'orange');
+  Help([
+    'One operation at a time on the mails of a Google account, through a stored credential which was signed in.',
+    '',
+    'send: sends a mail to "Send: to" (several addresses separated by commas). Gives id, threadId, to, subject, sent.',
+    '',
+    'search: finds mails as the search box of Gmail does: from:someone, subject:word, is:unread, has:attachment, newer_than:2d, label:name. An empty search gives the latest mails. Gives count and messages, a list where each mail has id, threadId, from, to, subject, date, snippet, unread and labels. It reads nothing else of a mail and changes nothing.',
+    '',
+    'read: reads one mail whole. "Read: identifier of the mail" is the id of a mail: the one a search or the New mail trigger gives, as {{in.id}}. Gives the same members as a search, and text (and html when the mail is only a page).',
+    '',
+    'A mail which was not read yet has unread true. Reading it here does not mark it as read in Gmail.']);
   fHttp := aHttp;
   fTokens := aTokens;
   AddInput('in', 'Value');
@@ -1486,7 +1510,8 @@ end;
 
 function MailSummary(const aMail: variant): variant;
 var
-  doc, payload: PDocVariantData;
+  doc, payload, labels: PDocVariantData;
+  i: PtrInt;
 begin
   doc := _Safe(aMail);
   payload := doc^.O['payload'];
@@ -1497,7 +1522,17 @@ begin
     'to', MailHeader(payload, 'To'),
     'subject', MailHeader(payload, 'Subject'),
     'date', MailHeader(payload, 'Date'),
-    'snippet', doc^.U['snippet']]);
+    'snippet', doc^.U['snippet'],
+    'unread', false,
+    'labels', _ArrFast([])]);
+  // a mail which was not read yet has the UNREAD label of Gmail
+  labels := doc^.A['labelIds'];
+  for i := 0 to labels^.Count - 1 do
+  begin
+    _Safe(result)^.A['labels']^.AddItem(labels^.Values[i]);
+    if VariantToUtf8(labels^.Values[i]) = 'UNREAD' then
+      _Safe(result)^.B['unread'] := true;
+  end;
 end;
 
 function TGmailNode.Ask(const aStore: ICredentialStore; const aName: RawUtf8;
@@ -1846,6 +1881,14 @@ constructor TAgentNode.Create(aStage: TAgentStage);
 begin
   inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
     'avatar-default-symbolic', 'blue');
+  Help([
+    'A model works on the prompt, in turns, until it answers. Gives answer (its last text), tree (the files it wrote, when it may) and session.',
+    '',
+    'Prompt is what it is asked; {{in}} puts what the node receives in it. System prompt says how it should behave. Max turns and Max cost stop it.',
+    '',
+    'Where the model runs: "the provider" calls an API with the Provider, its address and the name of the stored secret which has its key; a program of this computer; or a model file of this computer.',
+    '',
+    'With "May write files" it has the write_file tool, and its files are kept with the run. Tools of a MCP server can be added by its address.']);
   Gives(['answer', 'tree', 'session']);
   fStage := aStage;
   AddInput('in', 'Task');
