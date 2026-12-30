@@ -7,7 +7,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 
 ## Rules
 
-- Branch `graph-runner`. Nothing is pushed. Another session may commit here: `git status` and `git log -3` before
+- Branch `main`, published as `flydev-fr/mormot2-graphs` on GitHub. A push is the user's decision: never push without their word. Another session may commit here: `git status` and `git log -3` before
   a commit.
 - mORMot style: units `harness.<layer>.<name>.pas`, `///` doc comments in English, lower-case keywords, `RawUtf8`,
   `variant` documents (`_ObjFast`, `_Safe`). A comment says why, in the words of the domain.
