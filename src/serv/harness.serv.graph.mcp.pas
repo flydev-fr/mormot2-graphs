@@ -13,7 +13,8 @@ unit harness.serv.graph.mcp;
     There is no TLS and no login, so HTTP is refused on anything else than the
     loopback address. NeedToken() asks for one fixed token, which only says
     that the caller may read its file. Protect() is where OAuth goes: it takes
-    what checks the tokens, whichever library it is from.
+    what checks the tokens, whichever library it is from - harness.serv.oauth
+    in graphd - and another address may then be listened to.
 
   *****************************************************************************
 }
@@ -32,6 +33,7 @@ uses
   mormot.rest.sqlite3,
   mormot.db.raw.sqlite3,
   mormot.core.variants,
+  mormot.net.http,
   mormot.ai.mcp,
   harness.dom.store,
   harness.dom.agent,
@@ -69,7 +71,8 @@ type
     fScopes: TGraphMcpScopes;
     fToolCount: integer;
     fToken: SpiUtf8;
-    fCaller: RawUtf8;
+    fCaller, fListen: RawUtf8;
+    fOnOtherUri: TOnHttpServerRequest;
   public
     /// aScopes is what an agent may do at most: the tools which need another
     // right are not even listed
@@ -90,7 +93,8 @@ type
     // token only
     procedure NeedToken(const aToken: SpiUtf8);
     /// listen to the agents of this computer, on http://127.0.0.1:aPort/mcp
-    // - raise EGraphMcp if aListen is not the loopback address
+    // - raise EGraphMcp if aListen is not the loopback address, but after
+    // Protect: who has no token then has nothing, and a proxy does the TLS
     procedure StartHttp(aPort: integer; const aListen: RawUtf8 = GRAPH_LOCAL);
     /// listen on a port of this computer which nobody uses, chosen at random
     // - for the agent this process starts, which is told the Url
@@ -105,6 +109,10 @@ type
     // by a program which starts its only agent
     property Caller: RawUtf8
       read fCaller write fCaller;
+    /// answers what is asked to the port of StartHttp out of /mcp, e.g. to
+    // sign in: to be set before
+    property OnOtherUri: TOnHttpServerRequest
+      read fOnOtherUri write fOnOtherUri;
     property ToolCount: integer
       read fToolCount;
     property Server: TMcpServer
@@ -295,7 +303,8 @@ end;
 
 procedure TGraphMcpServer.StartHttp(aPort: integer; const aListen: RawUtf8);
 begin
-  CheckMcpListen(aListen);
+  if not fServer.IsProtected then
+    CheckMcpListen(aListen);
   if (aPort <= 0) or
      (aPort > 65535) then
     EGraphMcp.RaiseUtf8('% is not a port for the agents', [aPort]);
@@ -305,8 +314,13 @@ begin
   fHttp := TGraphMcpHttp.Create(fServer);
   try
     fHttp.Port := aPort;
-    fHttp.BindAddress := GRAPH_LOCAL;
+    fListen := GRAPH_LOCAL;
+    if fServer.IsProtected and
+       (aListen <> '') then
+      fListen := aListen;
+    fHttp.BindAddress := fListen;
     fHttp.Caller := fCaller;
+    fHttp.OnOtherUri := fOnOtherUri;
     if fToken <> '' then
       fHttp.NeedToken(fToken);
     fHttp.Start;
@@ -348,7 +362,7 @@ begin
   if fHttp = nil then
     result := ''
   else
-    FormatUtf8('http://%:%%', [GRAPH_LOCAL, fHttp.Port, MCP_ENDPOINT],
+    FormatUtf8('http://%:%%', [fListen, fHttp.Port, MCP_ENDPOINT],
       result);
 end;
 

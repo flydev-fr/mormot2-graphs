@@ -81,6 +81,8 @@ type
   TGraphMcpSession = class
   public
     Id: RawUtf8;
+    /// who opened it: nobody else goes on with it
+    Owner: RawUtf8;
     Talk: TGraphMcpTalk;
     /// how many requests are executed: it is not freed meanwhile
     Pins: integer;
@@ -99,12 +101,18 @@ type
     fTokenNeeded: boolean;
     fTokenDigest: TSha256Digest;
     fCaller: RawUtf8;
+    fOnOtherUri: TOnHttpServerRequest;
     /// false, with the answer, if a request has not the token
     function CheckToken(Ctxt: THttpServerRequestAbstract): boolean;
-    function Find(const aId: RawUtf8): TGraphMcpSession;
-    function Open(aTalk: TGraphMcpTalk): RawUtf8;
+    /// HTTP_SUCCESS with who calls, or the answer of a request which has not
+    // the token of NeedToken, or one for the verifier of the server
+    function CheckCaller(Ctxt: THttpServerRequestAbstract;
+      out aAuthCtx: TMcpAuthContext): cardinal;
+    function Find(const aId, aOwner: RawUtf8): TGraphMcpSession;
+    function Open(aTalk: TGraphMcpTalk; const aOwner: RawUtf8): RawUtf8;
     procedure Release(aSession: TGraphMcpSession);
-    function Close(const aId: RawUtf8): boolean;
+    /// aOwner is only for a given aId
+    function Close(const aId, aOwner: RawUtf8): boolean;
     function Refuse(Ctxt: THttpServerRequestAbstract; aStatus, aCode: integer;
       const aWhy: RawUtf8): cardinal;
     function Reply(Ctxt: THttpServerRequestAbstract; const aAnswer,
@@ -125,6 +133,10 @@ type
     // - for a server which has only one, started by its own process
     property Caller: RawUtf8
       read fCaller write fCaller;
+    /// answers any other address of this port, e.g. the ones of a sign-in
+    // - to be set before Start
+    property OnOtherUri: TOnHttpServerRequest
+      read fOnOtherUri write fOnOtherUri;
   end;
 
 const
@@ -133,6 +145,10 @@ const
 
 /// the name which a client gives itself in a request - '' if it does not
 function McpClientName(const aRequest: RawUtf8): RawUtf8;
+
+/// who a session belongs to: the user of a token, and the program it was made
+// for, or '' if nobody signs in
+function McpOwner(const aAuthCtx: TMcpAuthContext): RawUtf8;
 
 /// true for the "initialize" of a client of an older revision
 function IsInitialize(const aRequest: RawUtf8): boolean;
@@ -157,6 +173,13 @@ begin
     result := params^.O['clientInfo']^.U['name']
   else
     result := params^.O['_meta']^.O[MCP_META_CLIENT_INFO]^.U['name'];
+end;
+
+function McpOwner(const aAuthCtx: TMcpAuthContext): RawUtf8;
+begin
+  result := '';
+  if aAuthCtx.IsAuthenticated then
+    result := aAuthCtx.UserID + #10 + RawUtf8ArrayToCsv(aAuthCtx.Roles, #10);
 end;
 
 function IsInitialize(const aRequest: RawUtf8): boolean;
@@ -268,6 +291,26 @@ begin
     '\"Authorization: Bearer <token>\""}');
 end;
 
+function TGraphMcpHttp.CheckCaller(Ctxt: THttpServerRequestAbstract;
+  out aAuthCtx: TMcpAuthContext): cardinal;
+var
+  token: TMcpTokenResult;
+begin
+  result := HTTP_UNAUTHORIZED;
+  if not CheckToken(Ctxt) then
+    exit;
+  // always valid without Protect
+  token := fServer.AuthorizeToken(Ctxt.AuthBearer, aAuthCtx);
+  if token = mtrValid then
+  begin
+    result := HTTP_SUCCESS;
+    exit;
+  end;
+  Ctxt.AddOutHeader(['WWW-Authenticate: ', fServer.AuthChallenge(token)]);
+  Ctxt.SetOutJson('{"error":"' + MCP_TOKEN_ERROR[token] + '"}');
+  result := fServer.AuthHttpStatus(token);
+end;
+
 procedure TGraphMcpHttp.Start;
 var
   metadata: RawUtf8;
@@ -288,6 +331,8 @@ begin
     metadata := McpResourceMetadataPath(fServer.AuthResource);
     if metadata <> MCP_WELL_KNOWN_RESOURCE then
       fHttp.Route.Get(metadata, OnMetadata);
+    if Assigned(fOnOtherUri) then
+      fHttp.OnRequest := fOnOtherUri;
     // raises if the port is taken
     fHttp.WaitStarted;
   except
@@ -313,14 +358,15 @@ begin
   fSafe.UnLock;
 end;
 
-function TGraphMcpHttp.Find(const aId: RawUtf8): TGraphMcpSession;
+function TGraphMcpHttp.Find(const aId, aOwner: RawUtf8): TGraphMcpSession;
 var
   i: PtrInt;
 begin
   result := nil;
   fSafe.Lock;
   for i := 0 to high(fSessions) do
-    if fSessions[i].Id = aId then
+    if (fSessions[i].Id = aId) and
+       (fSessions[i].Owner = aOwner) then
     begin
       result := fSessions[i];
       result.Tix := GetTickCount64;
@@ -343,7 +389,7 @@ begin
     aSession.Free;
 end;
 
-function TGraphMcpHttp.Close(const aId: RawUtf8): boolean;
+function TGraphMcpHttp.Close(const aId, aOwner: RawUtf8): boolean;
 var
   one: TGraphMcpSession;
   i, j: PtrInt;
@@ -359,7 +405,8 @@ begin
          (fSessions[i].Tix < fSessions[j].Tix) then
         j := i;
     end
-    else if fSessions[i].Id = aId then
+    else if (fSessions[i].Id = aId) and
+            (fSessions[i].Owner = aOwner) then
       j := i;
   result := j >= 0;
   if result then
@@ -376,15 +423,17 @@ begin
   one.Free;
 end;
 
-function TGraphMcpHttp.Open(aTalk: TGraphMcpTalk): RawUtf8;
+function TGraphMcpHttp.Open(aTalk: TGraphMcpTalk;
+  const aOwner: RawUtf8): RawUtf8;
 var
   one: TGraphMcpSession;
 begin
   while Sessions >= MCP_SESSIONS_MAX do
-    if not Close('') then
+    if not Close('', '') then
       break;
   one := TGraphMcpSession.Create;
   one.Id := TAesPrng.Main.FillRandomHex(16);
+  one.Owner := aOwner;
   one.Talk := aTalk;
   one.Tix := GetTickCount64;
   result := one.Id;
@@ -428,7 +477,6 @@ function TGraphMcpHttp.OnPost(Ctxt: THttpServerRequestAbstract): cardinal;
 var
   body, id, answer, scope, why: RawUtf8;
   auth: TMcpAuthContext;
-  token: TMcpTokenResult;
   session: TGraphMcpSession;
   talk: TGraphMcpTalk;
   status: integer;
@@ -440,20 +488,10 @@ begin
     result := HTTP_FORBIDDEN;
     exit;
   end;
-  if not CheckToken(Ctxt) then
-  begin
-    result := HTTP_UNAUTHORIZED;
+  // before anything is read of the request
+  result := CheckCaller(Ctxt, auth);
+  if result <> HTTP_SUCCESS then
     exit;
-  end;
-  // before anything is read of the request - always valid without Protect
-  token := fServer.AuthorizeToken(Ctxt.AuthBearer, auth);
-  if token <> mtrValid then
-  begin
-    Ctxt.AddOutHeader(['WWW-Authenticate: ', fServer.AuthChallenge(token)]);
-    Ctxt.SetOutJson('{"error":"' + MCP_TOKEN_ERROR[token] + '"}');
-    result := fServer.AuthHttpStatus(token);
-    exit;
-  end;
   if PosEx('application/json', LowerCaseU(Ctxt.InContentType)) = 0 then
   begin
     result := HTTP_UNSUPPORTEDMEDIATYPE;
@@ -463,7 +501,7 @@ begin
   id := TrimU(McpHeaderValue(Ctxt.InHeaders, UpperCaseU(MCP_SESSION_HEADER)));
   if id <> '' then
   begin
-    session := Find(id);
+    session := Find(id, McpOwner(auth));
     if session = nil then
     begin
       // it was forgotten, or this server started again: this answer tells
@@ -488,7 +526,8 @@ begin
       answer := talk.Answer(body, auth, scope);
       if talk.Legacy then
       begin
-        Ctxt.AddOutHeader([MCP_SESSION_HEADER + ': ', Open(talk)]);
+        Ctxt.AddOutHeader([MCP_SESSION_HEADER + ': ',
+          Open(talk, McpOwner(auth))]);
         talk := nil; // owned by its session
       end;
       result := Reply(Ctxt, answer, scope, {modern=}false);
@@ -517,6 +556,7 @@ end;
 function TGraphMcpHttp.OnOther(Ctxt: THttpServerRequestAbstract): cardinal;
 var
   id: RawUtf8;
+  auth: TMcpAuthContext;
 begin
   id := TrimU(McpHeaderValue(Ctxt.InHeaders, UpperCaseU(MCP_SESSION_HEADER)));
   if not CheckOrigin(Ctxt, 'Content-Type, Authorization, ' +
@@ -525,11 +565,13 @@ begin
   else if Ctxt.Method = 'OPTIONS' then
     // a browser asks this without any token, and learns nothing
     result := HTTP_NOCONTENT
-  else if not CheckToken(Ctxt) then
-    result := HTTP_UNAUTHORIZED
-  else if (Ctxt.Method = 'DELETE') and
-          (id <> '') and
-          Close(id) then
+  else
+    result := CheckCaller(Ctxt, auth);
+  if result <> HTTP_SUCCESS then
+    exit;
+  if (Ctxt.Method = 'DELETE') and
+     (id <> '') and
+     Close(id, McpOwner(auth)) then
     // the client ended its session
     result := HTTP_NOCONTENT
   else

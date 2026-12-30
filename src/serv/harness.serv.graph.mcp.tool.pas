@@ -9,6 +9,7 @@ unit harness.serv.graph.mcp.tool;
     - IGraphSource: where the tools find the service, for the time of a call
     - TGraphGrantedSource: one whose user gives and takes back the rights
       while the tools are served
+    - IGraphCallerSource: one with a service for each of its callers
     - TGraphMcpTool: parent of each tool
     - McpCaller: the program which calls, as it says itself
 
@@ -76,6 +77,17 @@ type
     ['{0B9D3F52-6C1E-4A87-9E24-7D5F1C8A3B60}']
     /// false, with the reason for the model, if this right is not given now
     function Granted(aScope: TGraphMcpScope; out aWhy: RawUtf8): boolean;
+  end;
+
+  /// what a source may also be: one which has another service for each caller
+  // - for a server whose agents sign in: see TMcpServer.IsProtected
+  IGraphCallerSource = interface
+    ['{7E2C5A91-3D4F-4B08-A6C7-1F9E0D8B5A23}']
+    /// as IGraphSource.Open, for who has this token
+    // - also says who writes, with SetMcpCaller: what an agent says of itself
+    // is not who it is
+    procedure OpenFor(const aAuthCtx: TMcpAuthContext;
+      out aService: IGraphService; out aKeep: IInterface);
   end;
 
   /// a service whose user sits at this computer, and gives or takes back the
@@ -512,6 +524,7 @@ function TGraphMcpTool.Execute(const aArgs: variant;
 var
   service: IGraphService;
   grant: IGraphGrant;
+  callers: IGraphCallerSource;
   keep: IInterface;
   said: RawUtf8;
   failed: boolean;
@@ -528,7 +541,10 @@ begin
        not grant.Granted(fScope, said) then
       EGraph.RaiseU(said);
     CheckArguments(_Safe(aArgs));
-    fSource.Open(service, keep);
+    if Supports(fSource, IGraphCallerSource, callers) then
+      callers.OpenFor(aAuthCtx, service, keep)
+    else
+      fSource.Open(service, keep);
     try
       said := VariantSaveJson(Work(service, _Safe(aArgs)));
     finally

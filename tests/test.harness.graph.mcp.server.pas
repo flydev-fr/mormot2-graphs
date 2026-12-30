@@ -521,13 +521,6 @@ begin
   OpenServer([gsRead], TFakeVerifier.Create);
   try
     try
-      fServer.StartHttp(21899, '0.0.0.0');
-      Check(false, 'not even with a login');
-    except
-      on EGraphMcp do
-        ;
-    end;
-    try
       fServer.RunStdio;
       Check(false, 'no token there');
     except
