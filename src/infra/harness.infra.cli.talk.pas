@@ -143,7 +143,17 @@ type
       const aCancel: ICancelToken;
       const aOnText: TOnProcessText): TProcessResult; virtual;
     function Installed: boolean; virtual;
-    procedure Explain(var aTurn: TCliTurn; const aErrors: RawUtf8);
+    procedure Explain(var aTurn: TCliTurn; const aErrors: RawUtf8;
+      aChecking: boolean = false);
+    /// execute a question which is not a turn
+    // - returns false, and sets aTurn, if it was cancelled or did not end by
+    // itself: what it wrote until then is no answer
+    function Asked(const aCommand, aWhat: RawUtf8;
+      const aVariables: TRawUtf8DynArray; const aCancel: ICancelToken;
+      var aTurn: TCliTurn; out aResult: TProcessResult): boolean;
+    /// know the features of codex to turn off, or set why in aTurn
+    procedure AskFeatures(const aVariables: TRawUtf8DynArray;
+      const aCancel: ICancelToken; var aTurn: TCliTurn);
   public
     /// raise ECliProposer on unsupported or unsafe options
     constructor Create(const aOptions: TCliTalkOptions); reintroduce;
@@ -708,7 +718,8 @@ begin
             (PosEx('invalid api key', low) > 0);
 end;
 
-procedure TCliTalk.Explain(var aTurn: TCliTurn; const aErrors: RawUtf8);
+procedure TCliTalk.Explain(var aTurn: TCliTurn; const aErrors: RawUtf8;
+  aChecking: boolean);
 var
   name: RawUtf8;
 begin
@@ -742,9 +753,70 @@ begin
         if aTurn.Error = '' then
           aTurn.Error := 'it gave no reason';
         Utf8TruncateToLength(aTurn.Error, REASON_MAX);
-        aTurn.Error := FormatUtf8('% failed: %', [name, aTurn.Error]);
+        if aChecking then
+          aTurn.Error := FormatUtf8('% can not be used: %', [name, aTurn.Error])
+        else
+          aTurn.Error := FormatUtf8('% failed: %', [name, aTurn.Error]);
       end;
   end;
+end;
+
+function IsCancelled(const aCancel: ICancelToken): boolean;
+begin
+  result := (aCancel <> nil) and
+            aCancel.Cancelled;
+end;
+
+function TCliTalk.Asked(const aCommand, aWhat: RawUtf8;
+  const aVariables: TRawUtf8DynArray; const aCancel: ICancelToken;
+  var aTurn: TCliTurn; out aResult: TProcessResult): boolean;
+begin
+  result := false;
+  if not IsCancelled(aCancel) then
+    aResult := Run(aCommand, '', aVariables, CHECK_MS, aCancel, nil);
+  if IsCancelled(aCancel) or
+     (aResult.State = psCancelled) then
+  begin
+    aTurn.State := ctCancelled;
+    exit;
+  end;
+  result := aResult.State = psExited;
+  if result then
+    exit;
+  aTurn.State := ctFailed;
+  if aResult.State = psTimeout then
+    FormatUtf8('% could not be checked: no answer within % seconds',
+      [aWhat, CHECK_MS div 1000], aTurn.Error)
+  else
+    FormatUtf8('% could not be checked: it did not start', [aWhat],
+      aTurn.Error);
+end;
+
+procedure TCliTalk.AskFeatures(const aVariables: TRawUtf8DynArray;
+  const aCancel: ICancelToken; var aTurn: TCliTurn);
+const
+  WHAT = 'what it can do by itself';
+var
+  r: TProcessResult;
+  features: TRawUtf8DynArray;
+begin
+  if not Asked('codex features list', WHAT, aVariables, aCancel, aTurn, r) then
+    exit;
+  if r.ExitCode = 0 then
+    features := CodexFeatures(r.Output);
+  if features = nil then
+  begin
+    // it could then run commands: it is not started
+    aTurn.State := ctFailed;
+    aTurn.Error := 'its own tools could not be turned off';
+    if r.ExitCode <> 0 then
+      Append(aTurn.Error, [' (exit code ', r.ExitCode, ')']);
+    exit;
+  end;
+  if not Asked('codex exec --help', WHAT, aVariables, aCancel, aTurn, r) then
+    exit;
+  fKnowsAlone := PosEx('--no-subagents', r.Output) > 0;
+  fFeatures := features; // only once all is known: Turn needs them to start
 end;
 
 function TCliTalk.Check(out aWhy: RawUtf8;
@@ -757,6 +829,7 @@ var
   turn: TCliTurn;
 begin
   aWhy := '';
+  fFeatures := nil;
   Finalize(turn);
   FillCharFast(turn, SizeOf(turn), 0);
   try
@@ -789,22 +862,7 @@ begin
            SaysSignedOut(r.Errors) then
           turn.State := ctSignedOut
         else
-        begin
-          r := Run('codex features list', '', vars, CHECK_MS, aCancel, nil);
-          fFeatures := CodexFeatures(r.Output);
-          if (fFeatures = nil) and
-             (r.State <> psCancelled) then
-          begin
-            // it could then run commands: it is not started
-            turn.State := ctFailed;
-            turn.Error := 'its own tools could not be turned off';
-          end
-          else
-          begin
-            r := Run('codex exec --help', '', vars, CHECK_MS, aCancel, nil);
-            fKnowsAlone := PosEx('--no-subagents', r.Output) > 0;
-          end;
-        end;
+          AskFeatures(vars, aCancel, turn);
       end;
     end;
   except
@@ -814,7 +872,7 @@ begin
       turn.Error := StringToUtf8(E.Message);
     end;
   end;
-  Explain(turn, '');
+  Explain(turn, '', {checking=}true);
   result := turn.State;
   aWhy := turn.Error;
 end;
@@ -845,7 +903,9 @@ begin
   reader := TCliTalkReader.Create(fOptions.Kind, aOnEvent);
   try
     try
-      if not Installed then
+      if IsCancelled(aCancel) then
+        result.State := ctCancelled
+      else if not Installed then
         result.State := ctMissing
       else
       begin

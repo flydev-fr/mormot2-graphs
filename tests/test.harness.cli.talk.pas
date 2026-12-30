@@ -34,8 +34,10 @@ type
     Missing: boolean;
     /// what each command answers, by what it begins with
     CheckOutput, FeaturesOutput, HelpOutput, TurnOutput, TurnErrors: RawUtf8;
-    TurnExit: integer;
-    TurnState: TProcessState;
+    TurnExit, FeaturesExit: integer;
+    TurnState, FeaturesState, HelpState: TProcessState;
+    /// cancelled while the features are asked, which still end well
+    CancelFeatures: ICancelToken;
     Command, Input, Variables: RawUtf8;
     Turns: integer;
   end;
@@ -64,6 +66,7 @@ type
     procedure Claude;
     procedure Codex;
     procedure Turns;
+    procedure Unfinished;
     procedure Reasons;
     procedure RealProcess;
   end;
@@ -141,9 +144,18 @@ begin
   if PosEx(' status', aCommand) > 0 then
     result.Output := CheckOutput
   else if PosEx(' features ', aCommand) > 0 then
-    result.Output := FeaturesOutput
+  begin
+    result.Output := FeaturesOutput;
+    result.ExitCode := FeaturesExit;
+    result.State := FeaturesState;
+    if CancelFeatures <> nil then
+      CancelFeatures.Cancel;
+  end
   else if EndWithExact(aCommand, ' --help') then
-    result.Output := HelpOutput
+  begin
+    result.Output := HelpOutput;
+    result.State := HelpState;
+  end
   else
   begin
     inc(Turns);
@@ -397,6 +409,83 @@ begin
     Check(r.State = ctFailed);
     CheckEqual(t.Turns, 0);
     Check(PosEx('could not be turned off', r.Error) > 0, r.Error);
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestCliTalk.Unfinished;
+const
+  // what a command which was cut had the time to write
+  CUT: RawUtf8 = 'shell_tool                stable             true'#10;
+var
+  t: TPlayedTalk;
+  r: TCliTurn;
+  why: RawUtf8;
+
+  procedure NoStart(aExpected: TCliTalkState; const aWhy: RawUtf8);
+  begin
+    Check(t.Check(why) = aExpected, why);
+    Check(PosEx(aWhy, why) > 0, why);
+    r := t.Turn('hello', URL, 'x', OnEvent);
+    Check(r.State = aExpected, r.Error);
+    CheckEqual(t.Turns, 0, 'never started');
+  end;
+
+begin
+  t := TPlayedTalk.Create(CliTalkOptions(ckCodex, ['get_graph']));
+  try
+    t.CheckOutput := 'Logged in';
+    t.FeaturesOutput := CUT;
+    t.TurnOutput := CODEX_TURN;
+    t.FeaturesState := psTimeout;
+    NoStart(ctFailed, 'no answer within');
+    t.FeaturesState := psNotStarted;
+    NoStart(ctFailed, 'did not start');
+    t.FeaturesState := psCancelled;
+    NoStart(ctCancelled, 'Stopped');
+    t.FeaturesOutput := '';
+    NoStart(ctCancelled, 'Stopped');
+    t.FeaturesState := psExited;
+    t.FeaturesOutput := CUT;
+    t.FeaturesExit := 1;
+    NoStart(ctFailed, 'could not be turned off (exit code 1)');
+    // the last question counts too
+    t.FeaturesExit := 0;
+    t.FeaturesOutput := FEATURES;
+    t.HelpState := psTimeout;
+    NoStart(ctFailed, 'no answer within');
+    t.HelpState := psCancelled;
+    NoStart(ctCancelled, 'Stopped');
+    t.HelpState := psExited;
+    // cancelled when the command had just ended
+    t.CancelFeatures := TCancelToken.Create;
+    r := t.Turn('hello', URL, 'x', OnEvent, t.CancelFeatures);
+    Check(r.State = ctCancelled, r.Error);
+    CheckEqual(t.Turns, 0);
+    t.CancelFeatures := nil;
+    // then all is well, and features which were known are forgotten
+    Check(t.Check(why) = ctReady, why);
+    t.FeaturesState := psTimeout;
+    Check(t.Check(why) = ctFailed);
+    NoStart(ctFailed, 'no answer within');
+    t.FeaturesState := psExited;
+    r := t.Turn('hello', URL, 'x', OnEvent);
+    Check(r.State = ctReady, r.Error);
+    CheckEqual(t.Turns, 1);
+    Check(PosEx('--disable shell_tool --disable multi_agent', t.Command) > 0,
+      t.Command);
+  finally
+    t.Free;
+  end;
+  // already stopped: nothing is started, whatever the program
+  t := TPlayedTalk.Create(CliTalkOptions(ckClaude, ['get_graph']));
+  try
+    t.CancelFeatures := TCancelToken.Create;
+    t.CancelFeatures.Cancel;
+    r := t.Turn('hello', URL, 'x', OnEvent, t.CancelFeatures);
+    Check(r.State = ctCancelled);
+    CheckEqual(t.Turns, 0);
   finally
     t.Free;
   end;
