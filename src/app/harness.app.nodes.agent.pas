@@ -156,7 +156,8 @@ begin
   AddInput('in', 'Task');
   AddInput('files', 'Files', 'files');
   AddOutput('out', 'Answer');
-  AddField('model', 'Model');
+  // with what its provider says it has, when it can be asked
+  AddField('model', 'Model', nfLookup);
   AddField('system', 'System prompt', nfMultiline);
   AddField('prompt', 'Prompt', nfMultiline, '{{in}}');
   AddField('maxTurns', 'Max turns', nfNumber, '20');
