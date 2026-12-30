@@ -31,6 +31,10 @@ uses
   mormot.core.variants,
   mormot.ai.llm.types,
   mormot.ai.llm,
+  mormot.db.raw.sqlite3,
+  mormot.ext.oauth2.server,
+  mormot.ext.oauth2.server.orm,
+  mormot.ext.oauth2.clients,
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
   harness.app.session,
@@ -53,7 +57,8 @@ uses
   harness.serv.graph.mcp,
   harness.serv.triggers,
   harness.serv.remote,
-  harness.serv.remote.gate;
+  harness.serv.remote.gate,
+  harness.serv.oauth;
 
 type
   /// exception raised when a daemon can not start
@@ -65,11 +70,12 @@ type
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
     fWebhookListen, fMcpListen, fMcpScopes, fMcpTokenFile, fReach,
-    fSecretsKeyEnv: RawUtf8;
+    fSecretsKeyEnv, fMcpPublicUrl, fMcpProxyHeader: RawUtf8;
     fPort, fWebhookPort, fMcpPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
-    fAllowed: TRawUtf8DynArray;
+    fAllowed, fMcpClientHosts, fMcpRedirects: TRawUtf8DynArray;
+    fMcpRegistration: boolean;
     fProvider: TProviderConfig;
   public
     constructor Create; override;
@@ -124,9 +130,10 @@ type
     /// the port of the webhooks - 0 by default: no webhook
     property WebhookPort: integer
       read fWebhookPort write fWebhookPort;
-    /// the address of the MCP server of the agents: "127.0.0.1" only
-    // - it has no login nor TLS, so the daemon refuses to start with another
-    // one
+    /// the address of the MCP server of the agents: "127.0.0.1" only, unless
+    // McpPublicUrl is set
+    // - it has no TLS, so the daemon refuses to start with another one where
+    // the agents do not sign in
     property McpListen: RawUtf8
       read fMcpListen write fMcpListen;
     /// the port where the agents of this computer read and check the graphs,
@@ -153,6 +160,40 @@ type
     // new token
     property McpTokenFile: RawUtf8
       read fMcpTokenFile write fMcpTokenFile;
+    /// the public address of the MCP server, e.g. "https://graphs.example.org":
+    // agents which are not on this computer may then use it, each one signed
+    // in by a user of this server - '' by default: none
+    // - this process is the OAuth 2.1 server of these agents: each request
+    // needs a token which it gave, and which is for this address only
+    // - with no path: a proxy which does the TLS gives this whole name to
+    // McpListen and McpPort - http is only for "http://127.0.0.1:port"
+    // - McpScopes is then what a user may give to an agent at most
+    // - its users are User and Users, also with a Port of 0
+    // - not with McpTokenFile: a request has one token only
+    // - the tokens are kept, as digests, in a file beside Database
+    property McpPublicUrl: RawUtf8
+      read fMcpPublicUrl write fMcpPublicUrl;
+    /// the only hosts which may publish an agent: "claude.ai", or
+    // ".example.org" for its subdomains - none by default: any of them
+    property McpClientHosts: TRawUtf8DynArray
+      read fMcpClientHosts write fMcpClientHosts;
+    /// where an agent may send its user back to once it signed in, after the
+    // addresses of the agents which are known: see OAuth2AiRedirectUris
+    // - "https://host/path", or "https://host/path/*" for one more part
+    // - an agent which sends its user anywhere else is refused
+    property McpRedirects: TRawUtf8DynArray
+      read fMcpRedirects write fMcpRedirects;
+    /// let the agents register by themselves, with no document which says who
+    // they are - false by default: nothing would prove their name
+    property McpRegistration: boolean
+      read fMcpRegistration write fMcpRegistration;
+    /// the header where the proxy writes the address of who calls, e.g.
+    // "X-Real-IP" or "X-Forwarded-For" - '' by default
+    // - it is only read from a private or loopback address, and only used to
+    // slow down who tries too often: without it, all who come through the
+    // proxy are slowed down together
+    property McpProxyHeader: RawUtf8
+      read fMcpProxyHeader write fMcpProxyHeader;
     /// how many runs are executed at once - 4 by default
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -195,10 +236,17 @@ type
     fTriggers: TGraphTriggers;
     fServer: TGraphServer;
     fMcp: TGraphMcpServer;
+    fOAuth: TGraphOAuth;
+    fVault: TStoredSecrets;
     fKeepRuns, fKeepVersions: integer;
     fLastPrune: Int64;
     fRecovered: integer;
     function UsersOf(aConfig: TGraphDaemonConfig): TGraphUserDynArray;
+    /// what reads the metadata documents of the agents
+    function NewDocuments(aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
+      virtual;
+    procedure StartOAuth(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
+      const aUsers: TGraphUserDynArray);
   public
     /// aRoot is the folder the file names of aConfig are relative to
     // - aSecrets is the environment variables by default
@@ -228,6 +276,9 @@ type
     /// the server of the agents - nil without a McpPort
     property Mcp: TGraphMcpServer
       read fMcp;
+    /// how these agents sign in - nil without a McpPublicUrl
+    property OAuth: TGraphOAuth
+      read fOAuth;
   end;
 
 /// read a configuration file - raise EGraphDaemon if it is not one
@@ -257,6 +308,13 @@ begin
   JsonToObject(aConfig, pointer(json), valid, nil, JSONPARSER_TOLERANTOPTIONS);
   if not valid then
     EGraphDaemon.RaiseUtf8('% is not a JSON configuration', [aFile]);
+end;
+
+/// true if the agents sign in, as users of this server
+function SignsIn(aConfig: TGraphDaemonConfig): boolean;
+begin
+  result := (aConfig.McpPort <> 0) and
+            (aConfig.McpPublicUrl <> '');
 end;
 
 function Located(const aRoot: TFileName; const aName: RawUtf8): TFileName;
@@ -299,7 +357,9 @@ var
   i: PtrInt;
 begin
   result := nil;
-  if aConfig.Port = 0 then
+  if (aConfig.Port = 0) and
+     not SignsIn(aConfig) and
+     (fOAuth = nil) then
     exit;
   // the first user may do everything: the other ones have their role
   SetLength(result, 1);
@@ -348,16 +408,57 @@ var
   users: TGraphUserDynArray;
   i: PtrInt;
 begin
-  if fServer = nil then
-    EGraphDaemon.RaiseUtf8('%: no editor is listened to', [self]);
+  if (fServer = nil) and
+     (fOAuth = nil) then
+    EGraphDaemon.RaiseUtf8('%: no user may log in', [self]);
   users := UsersOf(aConfig);
   try
-    fServer.SetUsers(users);
+    // both refuse the same ones, and the first which does changes nothing
+    if fServer <> nil then
+      fServer.SetUsers(users);
+    if fOAuth <> nil then
+      fOAuth.SetUsers(users);
     result := length(users);
   finally
     for i := 0 to high(users) do
       FillZero(users[i].Password);
   end;
+end;
+
+function TGraphDaemon.NewDocuments(
+  aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
+begin
+  // https only, from public addresses only, and never more than a few
+  result := TOAuth2ClientDocuments.Create(aConfig.McpClientHosts);
+end;
+
+procedure TGraphDaemon.StartOAuth(aConfig: TGraphDaemonConfig;
+  const aRoot: TFileName; const aUsers: TGraphUserDynArray);
+var
+  settings: TGraphOAuthSettings;
+  tokens: TFileName;
+  store: IOAuth2Store;
+begin
+  settings.PublicUrl := aConfig.McpPublicUrl;
+  settings.Scopes := McpScopesFromText(aConfig.McpScopes);
+  settings.Redirects := aConfig.McpRedirects;
+  settings.Registration := aConfig.McpRegistration;
+  settings.ProxyHeader := aConfig.McpProxyHeader;
+  // what signs the tokens is kept with the secrets - or ends with this
+  // process, if it has no key for them: the agents then renew their tokens
+  if fVault <> nil then
+    settings.Key := fVault.OwnKey('oauth');
+  tokens := SQLITE_MEMORY_DATABASE_NAME;
+  if aConfig.Database <> '' then
+    tokens := ChangeFileExt(Located(aRoot, aConfig.Database), '.oauth.db');
+  store := TOAuth2OrmStore.CreateSqlite3(tokens);
+  try
+    fOAuth := TGraphOAuth.Create(fImpl, settings, aUsers, store,
+      NewDocuments(aConfig));
+  finally
+    FillZero(settings.Key);
+  end;
+  fImpl.Connected := fOAuth;
 end;
 
 constructor TGraphDaemon.Create(aConfig: TGraphDaemonConfig;
@@ -366,7 +467,7 @@ var
   http: THttpPort;
   port: IHttpPort;
   files: TFileName;
-  password, master, token: SpiUtf8;
+  master, token: SpiUtf8;
   vault: TStoredSecrets;
   users: TGraphUserDynArray;
   more, one: PDocVariantData;
@@ -382,10 +483,17 @@ begin
     fOwn := TEnvSecrets.Create('');
   end;
   // what may fail is checked before anything is started
-  password := '';
   if aConfig.McpPort <> 0 then
   begin
-    CheckMcpListen(aConfig.McpListen);
+    if aConfig.McpPublicUrl = '' then
+      CheckMcpListen(aConfig.McpListen)
+    else
+    begin
+      GraphPublicUrl(aConfig.McpPublicUrl);
+      if aConfig.McpTokenFile <> '' then
+        EGraphDaemon.RaiseUtf8('%: McpTokenFile is not used with ' +
+          'McpPublicUrl: a request has one token only', [self]);
+    end;
     McpScopesFromText(aConfig.McpScopes);
   end;
   users := UsersOf(aConfig);
@@ -470,6 +578,7 @@ begin
     vault := TStoredSecrets.Create(fDatabase.Graphs, master, fSecrets);
     fSecrets := vault;
     fImpl.UseVault(vault);
+    fVault := vault;
   end
   else
     fImpl.Secrets := fSecrets;
@@ -489,15 +598,25 @@ begin
   fTriggers.StartSchedules;
   if aConfig.WebhookPort <> 0 then
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
-  if aConfig.Port <> 0 then
-    try
+  try
+    if aConfig.Port <> 0 then
       fServer := TGraphServer.CreateFor(fImpl, users, aConfig.Port,
         aConfig.Listen);
-    finally
-      for i := 0 to high(users) do
-        FillZero(users[i].Password);
-    end;
-  if aConfig.McpPort <> 0 then
+    if SignsIn(aConfig) then
+      StartOAuth(aConfig, aRoot, users);
+  finally
+    for i := 0 to high(users) do
+      FillZero(users[i].Password);
+  end;
+  if fOAuth <> nil then
+  begin
+    fMcp := TGraphMcpServer.Create(fOAuth.Source,
+      McpScopesFromText(aConfig.McpScopes));
+    fMcp.Protect(fOAuth.Verifier, fOAuth.Address, [fOAuth.Issuer]);
+    fMcp.OnOtherUri := fOAuth.Request;
+    fMcp.StartHttp(aConfig.McpPort, aConfig.McpListen);
+  end
+  else if aConfig.McpPort <> 0 then
   begin
     fMcp := TGraphMcpServer.Create(TGraphSource.Create(
       TGraphLocalGate.Create(fImpl)), McpScopesFromText(aConfig.McpScopes));
@@ -514,7 +633,11 @@ begin
   fMcp.Free;
   fServer.Free;
   if fImpl <> nil then
+  begin
     fImpl.OnTriggerStates := nil;
+    fImpl.Connected := nil;
+  end;
+  fOAuth.Free;
   fTriggers.Free;
   if fRunner <> nil then
     fRunner.OnEvent := nil;
@@ -537,6 +660,12 @@ procedure TGraphDaemon.Idle;
 var
   now: Int64;
 begin
+  if fOAuth <> nil then
+    try
+      fOAuth.Idle;
+    except
+      // tried again later
+    end;
   if (fKeepRuns <= 0) and
      (fKeepVersions <= 0) then
     exit;

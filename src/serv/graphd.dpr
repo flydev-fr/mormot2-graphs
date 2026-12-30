@@ -101,7 +101,11 @@ begin
       if config.WebhookPort <> 0 then
         ConsoleWrite('Webhooks: %:%', [config.WebhookListen,
           config.WebhookPort]);
-      if daemon.Mcp <> nil then
+      if daemon.OAuth <> nil then
+        ConsoleWrite('Agents which sign in: % (% tools, %), listened to on %',
+          [daemon.OAuth.Address, daemon.Mcp.ToolCount, config.McpScopes,
+          daemon.Mcp.Url])
+      else if daemon.Mcp <> nil then
         if config.McpTokenFile = '' then
           ConsoleWrite('Agents of this computer: % (% tools, any program may ' +
             'call them, %)', [daemon.Mcp.Url, daemon.Mcp.ToolCount,
@@ -123,7 +127,8 @@ begin
         daemon.Idle;
         // the users of a configuration which was written again
         inc(ticks);
-        if (config.Port = 0) or
+        if ((config.Port = 0) and
+            (daemon.OAuth = nil)) or
            (ticks mod 10 <> 0) then
           continue;
         now := FileAgeToUnixTimeUtc(name);
