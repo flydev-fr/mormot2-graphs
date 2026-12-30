@@ -115,6 +115,8 @@ type
     fLogin: TGraphLogin;
     fLimit: TOAuth2RateLimiter;
     fSafe: TLightLock;
+    // what a user chooses is written while no user leaves
+    fChoosing: TOSLock;
     fTickets: TConsentTicketDynArray;
     fSecure: boolean;
     fProxyHeader, fHost: RawUtf8;
@@ -352,7 +354,7 @@ var
 begin
   aKeep := nil;
   if not aAuthCtx.IsAuthenticated or
-     (length(aAuthCtx.Roles) <> 1) then
+     (length(aAuthCtx.Roles) <> 2) then
     Open(aService, aKeep);
   row := TOrmGraphClient.Create;
   try
@@ -360,6 +362,10 @@ begin
     if not fOwner.fLogin.RoleOf(aAuthCtx.UserID, role) or
        not fOwner.fRows.Find(aAuthCtx.UserID, aAuthCtx.Roles[0], row) then
       EGraph.RaiseU('This agent was disconnected by its user');
+    // the rights of a choice are never used with the graphs of another one
+    if ToUtf8(row.GrantedAt) <> aAuthCtx.Roles[1] then
+      EGraph.RaiseU('The user of this agent has just changed what it may do: ' +
+        'call again');
     SetMcpCaller(CallerOf(row));
     aService := TGraphAgentGate.Create(fOwner.fService, aAuthCtx.UserID, role,
       row.EveryGraph, GraphsOf(row));
@@ -380,6 +386,7 @@ var
   i: PtrInt;
 begin
   inherited Create;
+  fChoosing.Init;
   fService := aService;
   fRows := aService.Database.Clients;
   fSettings := aSettings;
@@ -425,6 +432,7 @@ begin
   fLogin.Free;
   fLimit.Free;
   fRows := nil;
+  fChoosing.Done;
   inherited Destroy;
 end;
 
@@ -464,9 +472,11 @@ begin
     Context.UserName := Token.Subject;
     Context.Scopes := GraphScopes(ScopesOf(Token.Scopes) * fSettings.Scopes *
       ScopesOf(CsvToRawUtf8DynArray(row.Scopes, ' ')));
-    // the only place there is for the agent: see TGraphOAuthSource
+    // the only place there is for the agent, and for the choice of its user
+    // these rights are from: see TGraphOAuthSource
     Context.Roles := nil;
     AddRawUtf8(Context.Roles, Token.ClientId);
+    AddRawUtf8(Context.Roles, ToUtf8(row.GrantedAt));
     now := UnixMSTimeUtc;
     if abs(now - row.UsedAt) > USED_MS then
       fRows.Touch(Token.Subject, Token.ClientId, now);
@@ -477,8 +487,13 @@ end;
 
 procedure TGraphOAuth.SetUsers(const aUsers: TGraphUserDynArray);
 begin
-  fLogin.SetUsers(aUsers);
-  ForgetWhoLeft;
+  fChoosing.Lock;
+  try
+    fLogin.SetUsers(aUsers);
+    ForgetWhoLeft;
+  finally
+    fChoosing.UnLock;
+  end;
 end;
 
 procedure TGraphOAuth.ForgetWhoLeft;
@@ -816,6 +831,7 @@ var
   scopes: TGraphMcpScopes;
   reach, problem, url, cookie: RawUtf8;
   role: TGraphRole;
+  now: TUnixMSTime;
   i: PtrInt;
 begin
   if not TakeTicket(aRequest, ticket, pending, aResponse) then
@@ -866,10 +882,16 @@ begin
     Show(ConsentPage(page), HTTP_SUCCESS, aResponse, cookie);
     exit;
   end;
+  url := '';
   row := TOrmGraphClient.Create;
+  fChoosing.Lock;
   try
     // when it came last is kept
     fRows.Find(ticket.User, pending.ClientId, row);
+    // two choices never have the same time: see TGraphOAuthSource
+    now := UnixMSTimeUtc;
+    if now <= row.GrantedAt then
+      now := row.GrantedAt + 1;
     row.Owner := ticket.User;
     row.Client := pending.ClientId;
     row.Name := page.Name;
@@ -878,12 +900,16 @@ begin
     row.Scopes := RawUtf8ArrayToCsv(GraphScopes(scopes), ' ');
     row.EveryGraph := reach = REACH_ALL;
     row.Graphs := GraphsText(graphs);
-    row.GrantedAt := UnixMSTimeUtc;
-    // before its code: no token is ever accepted without it
-    fRows.Save(row);
-    url := fServer.ApproveAuthorization(ticket.Request, ticket.User,
-      row.Scopes);
+    row.GrantedAt := now;
+    if fLogin.RoleOf(ticket.User, role) then
+      url := fServer.ApproveAuthorization(ticket.Request, ticket.User,
+        row.Scopes);
+    // a request which is over changes nothing for the tokens of before - and
+    // nobody has the code of this one until this is written
+    if url <> '' then
+      fRows.Save(row);
   finally
+    fChoosing.UnLock;
     row.Free;
   end;
   if url = '' then
