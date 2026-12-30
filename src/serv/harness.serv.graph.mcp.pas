@@ -69,6 +69,7 @@ type
     fScopes: TGraphMcpScopes;
     fToolCount: integer;
     fToken: SpiUtf8;
+    fCaller: RawUtf8;
   public
     /// aScopes is what an agent may do at most: the tools which need another
     // right are not even listed
@@ -91,11 +92,19 @@ type
     /// listen to the agents of this computer, on http://127.0.0.1:aPort/mcp
     // - raise EGraphMcp if aListen is not the loopback address
     procedure StartHttp(aPort: integer; const aListen: RawUtf8 = GRAPH_LOCAL);
+    /// listen on a port of this computer which nobody uses, chosen at random
+    // - for the agent this process starts, which is told the Url
+    procedure StartHttpAnywhere;
     /// serve the program which started this one, until it closes stdin
     // - nothing else may be written on stdout meanwhile
     procedure RunStdio;
     /// where StartHttp listens - '' if it does not
     function Url: RawUtf8;
+    /// the name of all who call StartHttp, in the origin of what they write
+    // - '' by default, for the name each one gives itself: to be set before,
+    // by a program which starts its only agent
+    property Caller: RawUtf8
+      read fCaller write fCaller;
     property ToolCount: integer
       read fToolCount;
     property Server: TMcpServer
@@ -297,6 +306,7 @@ begin
   try
     fHttp.Port := aPort;
     fHttp.BindAddress := GRAPH_LOCAL;
+    fHttp.Caller := fCaller;
     if fToken <> '' then
       fHttp.NeedToken(fToken);
     fHttp.Start;
@@ -304,6 +314,24 @@ begin
     FreeAndNil(fHttp);
     raise;
   end;
+end;
+
+procedure TGraphMcpServer.StartHttpAnywhere;
+var
+  i: integer;
+begin
+  for i := 1 to 50 do
+    try
+      // the range no service is registered in
+      StartHttp(49152 + Random32(16000));
+      exit;
+    except
+      on E: EGraphMcp do
+        raise;
+      on Exception do
+        ; // this port is taken: try another one
+    end;
+  EGraphMcp.RaiseUtf8('%: no port of % is free', [self, GRAPH_LOCAL]);
 end;
 
 procedure TGraphMcpServer.RunStdio;

@@ -60,9 +60,11 @@ type
     // a client may send several requests at once, and "initialize" again
     fSafe: TLightLock;
     fBridge: TMcpLegacyStdioBridge;
-    fName: RawUtf8;
+    fName, fCaller: RawUtf8;
   public
-    constructor Create(aServer: TMcpServer); reintroduce;
+    /// aCaller replaces the name a client gives itself, if it is not ''
+    constructor Create(aServer: TMcpServer;
+      const aCaller: RawUtf8 = ''); reintroduce;
     destructor Destroy; override;
     /// answer one message - returns '' if it wants no answer
     // - aScope is the right which the caller misses, if it does
@@ -96,6 +98,7 @@ type
     fSessions: array of TGraphMcpSession;
     fTokenNeeded: boolean;
     fTokenDigest: TSha256Digest;
+    fCaller: RawUtf8;
     /// false, with the answer, if a request has not the token
     function CheckToken(Ctxt: THttpServerRequestAbstract): boolean;
     function Find(const aId: RawUtf8): TGraphMcpSession;
@@ -118,6 +121,10 @@ type
     procedure Stop; override;
     /// how many clients of an older revision are known
     function Sessions: integer;
+    /// the name of all the clients, whatever they say - '' to believe them
+    // - for a server which has only one, started by its own process
+    property Caller: RawUtf8
+      read fCaller write fCaller;
   end;
 
 const
@@ -164,9 +171,11 @@ end;
 
 { TGraphMcpTalk }
 
-constructor TGraphMcpTalk.Create(aServer: TMcpServer);
+constructor TGraphMcpTalk.Create(aServer: TMcpServer;
+  const aCaller: RawUtf8);
 begin
   inherited Create;
+  fCaller := aCaller;
   fServer := aServer;
   fBridge := TMcpLegacyStdioBridge.Create(aServer);
 end;
@@ -204,6 +213,8 @@ begin
   end;
   if route = lrAnswered then
     exit;
+  if fCaller <> '' then
+    name := fCaller;
   SetMcpCaller(name);
   try
     result := fServer.ExecuteRequest(request, aAuthCtx, aScope);
@@ -469,7 +480,7 @@ begin
     end;
     exit;
   end;
-  talk := TGraphMcpTalk.Create(fServer);
+  talk := TGraphMcpTalk.Create(fServer, fCaller);
   try
     // an "initialize" is answered by the bridge, and nothing else is
     if IsInitialize(body) then
