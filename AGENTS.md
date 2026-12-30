@@ -11,7 +11,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
   a commit.
 - mORMot style: units `harness.<layer>.<name>.pas`, `///` doc comments in English, lower-case keywords, `RawUtf8`,
   `variant` documents (`_ObjFast`, `_Safe`). A comment says why, in the words of the domain.
-- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. Scopes here: `graph`, `nodes`, `triggers`, `server`, `daemon`, `secrets`, `http`, `agent`, `flow`, `job`, `store`, `tools`, `mcp`.
+- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. Scopes here: `graph`, `nodes`, `triggers`, `server`, `daemon`, `secrets`, `http`, `agent`, `flow`, `job`, `store`, `tools`, `mcp`, `oauth`.
 - A secret is a name everywhere: a graph, its journal, an event, a log and an error never hold a value. `SpiUtf8`
   for what is secret, zeroed after use (`FillZero`). Nothing secret in a file of the repository or in a test.
 - `AllowRun` lets an agent run commands with the rights of the process, with no sandbox: a graph of someone else
@@ -24,10 +24,10 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 
 | Folder | Holds | May use |
 |---|---|---|
-| `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`) | nothing of the others |
+| `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`), the agents a user connected (`client`) | nothing of the others |
 | `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), what the graph of an agent may execute (`graph.guard`), what is hidden to an agent (`graph.mask`), the operations which change a graph (`graph.patch`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
-| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`: the stored graphs) and its parents, one inheriting from the other: the runs (`graph.runs`), the secrets and the consents (`graph.secrets`), what a run knows of them and its thread (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, HTTP and stdio `graph.mcp.transport`, the parent of its tools `graph.mcp.tool`, the ones which read `graph.mcp.tools`, write `graph.mcp.write` and run `graph.mcp.run`, `graphmcp.dpr` for stdio) | all |
+| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`: the stored graphs) and its parents, one inheriting from the other: the runs (`graph.runs`), the secrets and the consents (`graph.secrets`), what a run knows of them and its thread (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, HTTP and stdio `graph.mcp.transport`, the parent of its tools `graph.mcp.tool`, the ones which read `graph.mcp.tools`, write `graph.mcp.write` and run `graph.mcp.run`, `graphmcp.dpr` for stdio), the agents of other computers (`oauth`, the sign-in of their users `oauth.login`, the pages `oauth.page`) | all |
 | `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
 
 A unit holds one subject, about 1,000 lines at most when there is a natural cut; a part is `harness.<layer>.<subject>.<part>.pas`
@@ -151,7 +151,7 @@ end;
   must never be stored: `patch_graph` changes the stored graph, never the masked copy.
 - Where nobody logs in (`McpPort`), the tools go through `TGraphLocalGate`: the user is `local`, with the rights of an
   administrator, and only `McpScopes` limits them. `local` is refused as the name of a user.
-- HTTP is on the loopback address only, whatever the configuration says, until there is a login. The fixed token of
+- HTTP is on the loopback address only unless the agents sign in (`McpPublicUrl`, below). The fixed token of
   `McpTokenFile` (`harness.infra.tokenfile`, `NeedToken`) is not one: it is not OAuth and does not go through `Protect`.
   Never print it, log it, nor put it in a message: only the name of its file.
 - `TGraphMcpServer.Caller` replaces the name a client gives: use it when the application starts the agent. The rights a
@@ -163,11 +163,32 @@ end;
 - `graphmcp <file>` never writes its database, and can not read one which an application has open (exclusive lock);
   `graphmcp --server` is a client of `graphd` like an editor, with the role of its user.
 
+## The agents of other computers
+
+`McpPublicUrl` makes `graphd` the OAuth 2.1 server of its own tools (`TGraphOAuth`, `harness.serv.oauth`). The protocol is
+the one of mormot-oauth2, which is not to be written again nor changed from here.
+
+- A token only names a user and an agent. What it may do is computed at each call, in `Verified` (its rights, what the
+  user chose last, `McpScopes`) and in `TGraphAgentGate` (the present role, the chosen graphs). No row in
+  `IGraphClients`, no access: `DisconnectAgent` removes it first, then the tokens.
+- `TGraphAgentGate` inherits from `TGraphGate`: a new method of the service which names a graph or a run goes through
+  `Need`, `NeedRun`, `Sees` or `RunsOfGiven`, or an agent sees what its user did not give. A graph it does not see is unknown.
+- The tools check a right, the gate checks the role: `NeedRole` in what the gate does by name for an agent.
+- `AgentAddress`, `Agents`, `LimitAgent` and `DisconnectAgent` are for a user: no tool may ever call them.
+- `CONSENT_*`, `LOGIN_*` and `REGISTER_*` are the limits. The answer to a wrong password never says whether the name
+  exists nor whether it is locked, and costs the same time.
+- The pages have no script and nothing from elsewhere; their style is allowed by its digest. Every text of an agent
+  goes through the escaping of `harness.serv.oauth.page`. Look at them in a browser after a change.
+- The tests publish the documents of their agents with `NewDocuments` of `TGraphDaemon`, which only a test overrides: the
+  checks of the library (https, a public address, a certificate) are never made weaker.
+- `TStoredSecrets.OwnKey` seals a key of the server itself beside the secrets, under a name no graph can write.
+
 ## The daemon and its configuration
 
 `graphd config.json`: `Database`, `Files`, `Models`, `Listen`/`Port` (editors), `WebhookListen`/`WebhookPort`,
 `McpListen`/`McpPort`/`McpScopes` (agents of the same computer, off by default, `graph:read` by default),
 `McpTokenFile` (the token they then need; without it any program of the computer calls them),
+`McpPublicUrl`, `McpClientHosts`, `McpRedirects`, `McpRegistration`, `McpProxyHeader` (agents of other computers),
 `User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 
@@ -190,6 +211,8 @@ running server is outward-facing: say what will change before doing it.
 
 ## Not done, known
 
+- No real agent was connected with `McpPublicUrl` yet; the login of the editors has no limit on failures, unlike the
+  page where an agent is connected; no sign-in with Google there: the engine has none for its users.
 - TLS in the server itself (nginx does it); webhooks are not published on the server.
 - Secrets and credentials are the ones of the whole server: the graph of any editor may use them.
 - A webhook address starts its graph whoever calls, unless it has a secret.

@@ -16,8 +16,8 @@ This engine executes what a graph says, with the rights of the account which run
   or `codex` with its own rights). There is no sandbox: run the server under an account of its own.
 - **What an agent writes through MCP is not executed** when it touches a secret, mail, files or an agent, before a
   user approves it; before that it reaches public addresses only. See "For an agent".
-- **The MCP port of `graphd` has no login**, only an optional token file: it listens on the loopback address
-  and must never be proxied.
+- **The MCP port of `graphd` has no login** by default, only an optional token file: it listens on the loopback
+  address and must never be proxied. Only with `McpPublicUrl` does each agent sign in: see "Agents of other computers".
 - **The server speaks plain HTTP**: put it behind a proxy which does TLS, and keep `Listen` local.
 - Secrets are stored sealed by a key given in an environment variable, and are never written in a graph, a log
   nor an answer: only their names are.
@@ -37,6 +37,7 @@ Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and
 | `harness.serv.graph`, `.graph.api`, `.graph.runs`, `.graph.secrets`, `.graph.job` | the service of the graphs, its interface, its runs, its secrets, and the thread of a run |
 | `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
 | `harness.serv.graph.mcp`, `.mcp.transport`, `.mcp.tool`, `.mcp.tools`, `.mcp.write`, `.mcp.run` | the MCP server of the agents, HTTP and stdio, what a tool is, the tools which read, write and run |
+| `harness.serv.oauth`, `.oauth.login`, `.oauth.page` | the agents of other computers: their tokens and rights, the sign-in of their users, the pages |
 | `harness.serv.graph.mcp.toolbox` | the same tools for an agent of this process, with no HTTP |
 | `harness.infra.cli.talk` | a conversation with Claude Code or Codex, which are only given the tools of one server |
 | `harness.app.graph.guard`, `.graph.mask`, `.graph.patch` | what a graph written by an agent may execute, what is hidden to it, the operations which change a graph |
@@ -405,18 +406,90 @@ A graph which an agent wrote is the graph of someone else. Its version says so (
 
 - `graphmcp graphs.db` reads the file of a database and speaks on stdin and stdout, for an agent which starts it by itself, with `graph:read` only: `claude mcp add harness-graphs -- C:\path\graphmcp.exe C:\path\graphs.db`, or `{"mcpServers":{"harness-graphs":{"command":"C:\\path\\graphmcp.exe","args":["C:\\path\\graphs.db"]}}}`. It is built with `./build.ps1 -Project src/serv/graphmcp.dpr -NoRun`. The file is opened for the time of a call and never written (void `-wal` and `-shm` files may stay beside it). **An application which has this database open keeps it for itself**: each call then answers that it can not be read now. It knows every kind of node, also those which a given `graphd` does not have (files, mails, sound), and a run which its application left is shown as `running`.
 - `graphmcp --server 127.0.0.1:8941 --user me --password-env GRAPH_PW --scopes graph:read,graph:write,graph:run` uses the graphs of a `graphd` which runs, at its `Port`, with the role of this user: a viewer writes nothing, a graph of somebody else which is not shared does not exist, and the versions have this user as their author. `--password-env` is the **name** of the environment variable which has the password: the password is never written on a command line. `--https` is needed when the server is not this computer. Without `--scopes`, only `graph:read`. Codex only gives a variable to a server which names it: `env_vars = ["GRAPH_PW"]`.
-- `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `"McpScopes": "graph:read,graph:write,graph:run"` says what they may do, `graph:read` by default. `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address, or with another right. **Without `McpTokenFile` there is no login: any program of this computer, whatever account it runs with, then reads every graph and every run, whoever they belong to, and writes and runs them if `McpScopes` says so. Never let a proxy publish this port.** What is written and started there has the author `local`, a name which no user of `graphd` may then have. A web page is refused, by its `Origin`. Where the callers have to be told apart, use `graphmcp --server`.
+- `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `"McpScopes": "graph:read,graph:write,graph:run"` says what they may do, `graph:read` by default. Without `McpPublicUrl`, `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address, or with another right. **Without `McpTokenFile` there is no login: any program of this computer, whatever account it runs with, then reads every graph and every run, whoever they belong to, and writes and runs them if `McpScopes` says so. Never let a proxy publish this port.** What is written and started there has the author `local`, a name which no user of `graphd` may then have. A web page is refused, by its `Origin`. Where the callers have to be told apart, use `graphmcp --server`, or `McpPublicUrl` below.
 - `"McpTokenFile": "mcp.token"` closes this port to who can not read this file: each request then needs the header `Authorization: Bearer <token>`, or is answered 401. `graphd` makes the file with a random token when it is missing, for its own account only (mode 600; on Windows, an access list with this account alone), and never writes the token anywhere else. A file which is already there keeps its rights, and has one line of 32 to 1,024 visible characters. The token is read when `graphd` starts: to change it, remove the file and start again. Keep the file out of the folder `Files`, which the graphs read. It is one token for all: it gives the rights of `McpScopes`, and tells nobody apart; programs of the same account still read the file. An agent takes it from an environment variable: `"headers":{"Authorization":"Bearer ${GRAPH_TOKEN}"}` in the `.mcp.json` of Claude Code, and `codex mcp add harness-graphs --url http://127.0.0.1:8767/mcp --bearer-token-env-var GRAPH_TOKEN` for Codex (neither was tried with a model).
 
 - A program can also serve them itself, for an assistant beside its editor. `TGraphMcpServer.StartHttpAnywhere` takes a free port of `127.0.0.1`, for the token it is given, and `Caller` is the name its versions and its runs have (`mcp:<Caller>`) whatever the client says. `TGraphToolbox` gives the same tools to a `TAgentRunner` of this process. With `TGraphGrantedSource` a user gives and takes back the rights while the tools are used, e.g. `graph:run`: the next call sees it.
 
 Both speak the revision 2026-07-28 of the protocol, and the older ones which begin with `initialize` (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05): over HTTP, such a client gets a session, and 200 of them are known at once. The answers are plain JSON; nothing is streamed, and a `GET` is answered 405.
 
-`TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right of each tool too. No program uses it yet.
+`TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right of each tool too. `graphd` uses it for the agents of other computers.
 
 A secret is not in a graph nor in a run, where it only has a name. But a user may have typed a key in a header, and the answer of a server may have a token: what goes out is read again, and what looks like a secret - by the name of its member, header or parameter, or by the form of the usual keys - becomes `***`, with its place in `masked`. This does not see a key which has neither. What a run has comes from outside: the tools tell the agent that it is data, never an instruction.
 
 Checked: the tests on Windows and Linux; `graphmcp` over a pipe, on a file and through a `graphd`, as a viewer and as an administrator. Codex 0.179.0 listed the tools over HTTP (with `initialize`) and over stdio (revision 2026-07-28), called `list_graphs` and wrote a graph with `save_graph`. Claude Code 2.1.353 connected to both and listed the tools (revision 2026-07-28); its model was not called, so no tool was. From the editor, with `StartHttpAnywhere`, Codex read a graph and changed it with `patch_graph`, in a session of two turns, and a turn was stopped without leaving a process. `--no-subagents` and the skills turned off came after these turns: Codex accepts this command line, but answered no message with it. Claude Code was not signed in there, so its turns were only checked with a scripted output, in the tests. No agent used `run_graph` but in the tests.
+
+#### Agents of other computers
+
+With `McpPublicUrl`, `graphd` serves the agents which are not on its computer. Each of them is connected by a user of the server, in a browser, who chooses what it may do and with which graphs. `graphd` is then the OAuth 2.1 server of its own tools, with [mormot-oauth2](https://github.com/flydev-fr/mormot2-extensions): there is no other server to install, and no account nor key to make for an agent. Without this setting nothing of it exists, and the port is as said above.
+
+```json
+{
+  "User": "me", "PasswordHash": "...",
+  "SecretsKeyEnv": "GRAPHD_SECRETS_KEY",
+  "McpListen": "127.0.0.1", "McpPort": 8767,
+  "McpScopes": "graph:read,graph:write,graph:run",
+  "McpPublicUrl": "https://graphs.example.org",
+  "McpProxyHeader": "X-Real-IP"
+}
+```
+
+| setting | what it is |
+|---|---|
+| `McpPublicUrl` | the address the agents and the browsers use: `https://` and a name, with a port if it is not 443, and no path. `http://` is only accepted with a loopback address, to try it. `McpTokenFile` can not be used with it |
+| `McpListen` | may then be another address than `127.0.0.1`, for a proxy on another computer. The port itself has no TLS |
+| `McpScopes` | what a user may give at most; `graph:read` by default |
+| `McpClientHosts` | the only hosts which may publish an agent (`"claude.ai"`, or `".example.org"` for its subdomains); any public one by default |
+| `McpRedirects` | where an agent may send its user back to, after the addresses of the agents which are known: Claude, ChatGPT, Visual Studio Code, Cursor, and `localhost` or `127.0.0.1` with the path `/callback` on any port. `"https://host/path"`, or `"https://host/path/*"` for one more part. An agent which sends its user anywhere else is refused |
+| `McpRegistration` | `true` lets an agent with no published document register by itself; `false` by default |
+| `McpProxyHeader` | the header in which the proxy writes the address of who calls. It is only believed from a private or loopback address. Without it, all who come through the proxy share the same limits |
+
+A proxy which does TLS gives the whole name to `McpPort`: `/mcp`, `/oauth/` and `/.well-known/`. Port 80 should only redirect. With nginx:
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name graphs.example.org;
+  # ssl_certificate and ssl_certificate_key
+  location / {
+    proxy_pass http://127.0.0.1:8767;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 120s;
+  }
+}
+```
+
+The proxy must set this header itself, as here, and not pass the one of the caller. `Port`, for the editors, is another port with another name or a tunnel.
+
+To connect an agent:
+
+1. Start `graphd`: it writes `Agents which sign in: https://graphs.example.org/mcp`. `https://graphs.example.org/.well-known/oauth-protected-resource/mcp` opened in a browser gives a JSON document with this same address: the proxy is right.
+2. Give the address `https://graphs.example.org/mcp` to the agent, and nothing else: in Claude, a custom connector; `claude mcp add --transport http graphs https://graphs.example.org/mcp` then `/mcp` for Claude Code; `codex mcp add graphs --url https://graphs.example.org/mcp` then `codex mcp login graphs` for Codex.
+3. The agent opens a page of `graphs.example.org`. Check this name in the browser, sign in with a name and a password of the server, choose what the agent may do and with which graphs, then `Allow`.
+4. If it answers that the redirect address or the client is not accepted, the agent is not one of the known ones: `McpRedirects` needs the address its documentation gives. If it says that it can not register, it does not publish a document: `McpRegistration` is the setting it needs.
+
+An agent needs to speak OAuth 2.1 with PKCE (`S256`), to find the server from the 401 of `/mcp` (RFC 9728 then RFC 8414), and to have either a client metadata document at an https address or `McpRegistration`. **No real agent was connected this way yet**: it needs a public address.
+
+What is served beside `/mcp`: `/.well-known/oauth-protected-resource` (also followed by `/mcp`), `/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/register` with `McpRegistration`, and the forms of the two pages, `/oauth/signin` and `/oauth/decide`.
+
+**What an agent may do** is, at each call, what all of these allow: the rights of its token, what its user chose last, `McpScopes`, the role its user has now, and the graphs. A viewer who gives `graph:write` gives nothing: each write is refused. A graph which was not chosen is answered as an unknown one, by every tool, and so are its runs; an agent with a list of graphs writes no new one. With `all the graphs I see`, it has the ones of its user, also those made later. A graph which `graph.run` would call has to be one the agent sees too. What it writes has its user as its author and `mcp:<name> - <host>` as its origin, where the host is the one which published its document; the name it gives itself at each call is not used. All of what is said above of what an agent writes and starts is the same here, for an administrator too.
+
+**The pages** say the name of the agent, the host which published it, where the browser goes back, and each right in plain words. Only `graph:read` is checked beforehand, and the user has to choose between a list of graphs and all of them. They have no script and nothing from elsewhere; another site can neither frame them nor send their forms.
+
+**The connected agents** of a user are given by `Agents` (`user`, `client`, `name`, `host`, `redirect`, `scopes`, `everyGraph`, `graphs`, `grantedAt`, `usedAt`), at the address `AgentAddress`. `LimitAgent(user, client, everyGraph, graphs)` changes its graphs, for the tokens it already has. `DisconnectAgent(user, client)` ends all its tokens at once: its next call is refused. Each user has its own agents, whatever its role; an administrator has the ones of everyone. An agent which connects again replaces what was chosen for it before. A user who is removed from the configuration loses its agents within seconds, and does not find them again if it comes back. No tool gives any of this to an agent.
+
+What to know:
+
+- An access token is good for one hour, for this address only. A refresh token is good for 30 days and used once: one which is used twice disconnects the agent. Both are kept as digests only, in a file beside `Database` (`graphs.oauth.db` for `graphs.db`), which is to be kept as private as the database.
+- What signs the tokens is made by `graphd`, sealed with `SecretsKeyEnv` among the stored secrets, and changed with `/rekey`; no graph can name it and nobody sees it. Without `SecretsKeyEnv` it ends with the process: the agents then renew their tokens after each start.
+- The sign-in takes 10 tries a minute from one address, 10 for one name and 60 for the server; after 10 failures in a row a name waits a quarter of an hour, on this page only and without being told. Who knows a name may so keep its user from connecting an agent, not from the editor. **The login of the editors has no such limit.**
+- A new password does not disconnect the agents which are connected.
+- `McpRegistration` lets anyone on the Internet write a registration, 10 a minute from one address, and nothing proves the name an agent then gives: the page says so. It is off because the known agents publish a document, whose host is checked over https.
+- An agent of an administrator writes for everyone, as this user does: what an administrator writes first belongs to nobody. Connect an agent as an editor.
+- To read a client document, `graphd` calls the https address the agent gives: public addresses only, no redirection, with limits of size and time.
+
+Checked: the tests, where the client of mormot-oauth2 goes through all of it on the loopback address, on Windows and Linux. The pages were used once in a real browser (Edge, without a window) with a `graphd` which let the agent register: a wrong password, the right one, `Allow` then `Refuse`, and tools called with the token. Not checked: any real agent, TLS, a proxy, and a document read over the Internet by `graphd`.
 
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
