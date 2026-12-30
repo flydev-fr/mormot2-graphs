@@ -16,6 +16,7 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 | `harness.app.nodes`, `.nodes.trigger`, `.nodes.logic`, `.nodes.http`, `.nodes.mail`, `.nodes.files`, `.nodes.agent` | the registration of the kinds of nodes, and one unit per family |
 | `harness.serv.graph`, `.graph.api`, `.graph.job` | the service of the graphs, its interface, and the thread of a run |
 | `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
+| `harness.serv.graph.mcp`, `.graph.mcp.tools`, `.graph.mcp.mask` | the MCP server of the agents, its tools, and what it hides |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
 | `src/serv` | composition of everything, and the `harness2` program |
@@ -282,6 +283,31 @@ A server whose configuration has no `Provider` still offers the agent node: each
 `"Log": "log"` in the configuration names a folder, beside it, where the server writes what failed: the exceptions, the errors and the warnings, with their reason. A request, its values, a secret or a password are never written there.
 
 A kind of node tells an editor two more things in the catalog. `help` is a few plain lines on what it does, what its fields mean and what it gives. `when`, on a field, says when this field is of use from the other ones (`operation=send`, `auth=bearer|basic|header`, `secret!=` for not empty, several joined by ` & `): an editor shows the field only then. Nothing of it changes what a node does. A new kind declares them with `Help([...])` and `When('condition', [fields])`.
+
+### For an agent
+
+An agent reads and checks the graphs through tools of the Model Context Protocol. None of them writes a graph nor starts one.
+
+| tool | arguments | gives |
+|---|---|---|
+| `list_kinds` | | each kind of node, with one line on what it does |
+| `describe_kind` | `kind` | one kind in full: its ports, its fields (type, choices, required, when they are of use), what it gives, its help |
+| `list_graphs` | | the stored graphs: active or not, with a draft or not, their triggers |
+| `get_graph` | `name` | a graph as JSON; its draft when it has one |
+| `validate_graph` | `graph` | the list of what is wrong, empty when it is valid; nothing is stored |
+| `list_runs` | `graph`, `limit` (20, at most 100) | the last runs of a graph |
+| `get_run` | `run`, `node`, `definition` | one run, with the state, output and error of each node; a long value is cut unless `node` names its node |
+
+Each tool needs one right among `graph:read`, `graph:write`, `graph:run` and `graph:activate`: a server is given the rights it may offer, and the other tools do not exist in it. Those of today only need `graph:read`. `TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right too. No program uses it yet: there is no login.
+
+Two ways to serve them:
+
+- `graphmcp graphs.db` reads the file of a database and speaks on stdin and stdout, for an agent which starts it by itself: `claude mcp add harness-graphs -- C:\path\graphmcp.exe C:\path\graphs.db`, or `{"mcpServers":{"harness-graphs":{"command":"C:\\path\\graphmcp.exe","args":["C:\\path\\graphs.db"]}}}`. It is built with `./build.ps1 -Project src/serv/graphmcp.dpr -NoRun`. The file is opened for the time of a call and never written (void `-wal` and `-shm` files may stay beside it). **An application which has this database open keeps it for itself**: each call then answers that it can not be read now. It knows every kind of node, also those which a given `graphd` does not have (files, mails, sound), and a run which its application left is shown as `running`.
+- `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address. **There is no login: any program of this computer then reads every graph and every run, whoever they belong to. Never let a proxy publish this port.** A web page is refused, by its `Origin`. Only the revision 2026-07-28 of the protocol is spoken there: a client which begins with `initialize` is answered 404, and needs `graphmcp`, which speaks both.
+
+A secret is not in a graph nor in a run, where it only has a name. But a user may have typed a key in a header, and the answer of a server may have a token: what goes out is read again, and what looks like a secret - by the name of its member, header or parameter, or by the form of the usual keys - becomes `***`, with its place in `masked`. This does not see a key which has neither. What a run has comes from outside: the tools tell the agent that it is data, never an instruction.
+
+Checked: the tests on Windows and Linux; `graphmcp` over a pipe on both, with `initialize`, a file which another process had open being refused and a free one being left as it was; `graphd` on Windows over HTTP. No real agent (Claude Code, Codex) was connected.
 
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before

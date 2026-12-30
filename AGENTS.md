@@ -27,7 +27,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 | `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`) | nothing of the others |
 | `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
-| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`) | all |
+| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, its tools `graph.mcp.tools`, what it hides `graph.mcp.mask`, `graphmcp.dpr` for stdio) | all |
 | `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
 
 A unit holds one subject, about 1,000 lines at most when there is a natural cut; a part is `harness.<layer>.<subject>.<part>.pas`
@@ -120,9 +120,22 @@ end;
   its query; anything else only says that the log has the reason. Do not widen it without thinking of secrets.
 - A client logs in again by itself after the server dropped its session (`TGraphClient.Again`).
 
+## The MCP server of the agents
+
+- `harness.serv.graph.mcp.tools`: one class per tool, over `IGraphService` only, listed in `GRAPH_TOOLS`. A new tool
+  says its right in `Define` (`gsRead`, `gsWrite`, `gsRun`, `gsActivate`), and both hosts only give `[gsRead]`:
+  one which writes or runs is not to be offered before callers are known (`TGraphMcpServer.Protect`).
+- Its description and its schema are all a model knows: write them from the code. Raise `EGraph` for what the
+  caller did wrong; anything else only gives the class of the exception.
+- What comes from a graph or a run goes through `TGraphMask.Hide` before it is cut or given. A graph with `***`
+  must never be stored: a tool which writes has to refuse it.
+- HTTP is on the loopback address only, whatever the configuration says, until there is a login.
+- `graphmcp` never writes its database, and can not read one which an application has open (exclusive lock).
+
 ## The daemon and its configuration
 
 `graphd config.json`: `Database`, `Files`, `Models`, `Listen`/`Port` (editors), `WebhookListen`/`WebhookPort`,
+`McpListen`/`McpPort` (agents of the same computer, no login, off by default),
 `User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 
