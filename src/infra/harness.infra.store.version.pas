@@ -35,6 +35,7 @@ type
     function Current(const aName: RawUtf8; aGraph: TOrmGraph): boolean;
     procedure Store(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
     procedure Activate(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
+    procedure Approve(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
     function Load(const aName: RawUtf8; aNumber: integer;
       aVersion: TOrmGraphVersion): boolean;
     function List(const aName: RawUtf8;
@@ -46,9 +47,11 @@ type
 implementation
 
 const
+  /// what an approval writes of a graph
+  APPROVAL = 'ToApprove,DraftToApprove';
   /// what a change of a graph writes
   // - its owner, and whether it is active, are changed by others
-  WRITTEN = 'Name,Definition,Draft,UpdatedAt,Version';
+  WRITTEN = 'Name,Definition,Draft,UpdatedAt,Version,' + APPROVAL;
 
 
 { TGraphVersionsOrm }
@@ -83,9 +86,15 @@ begin
   aVersion.SavedAt := aGraph.UpdatedAt;
   aVersion.Draft := aGraph.Draft <> '';
   if aVersion.Draft then
-    aVersion.Definition := aGraph.Draft
+  begin
+    aVersion.Definition := aGraph.Draft;
+    aVersion.ToApprove := aGraph.DraftToApprove;
+  end
   else
+  begin
     aVersion.Definition := aGraph.Definition;
+    aVersion.ToApprove := aGraph.ToApprove;
+  end;
 end;
 
 procedure TGraphVersionsOrm.Write(aGraph: TOrmGraph;
@@ -140,6 +149,25 @@ begin
   Write(aGraph, aVersion, WRITTEN + ',Active', states);
 end;
 
+procedure TGraphVersionsOrm.Approve(aGraph: TOrmGraph;
+  aVersion: TOrmGraphVersion);
+var
+  batch: TRestBatch;
+begin
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    batch.Update(aGraph, APPROVAL);
+    if aVersion <> nil then
+      batch.Update(aVersion, 'ToApprove,ApprovedBy,ApprovedAt');
+    if fOrm.BatchSend(batch) <> HTTP_SUCCESS then
+      EHarnessStore.RaiseUtf8('%: the approval of [%] could not be stored',
+        [self, aGraph.Name]);
+  finally
+    batch.Free;
+  end;
+end;
+
 function TGraphVersionsOrm.Load(const aName: RawUtf8; aNumber: integer;
   aVersion: TOrmGraphVersion): boolean;
 begin
@@ -155,7 +183,8 @@ begin
     aLimit := -1; // no limit for SQLite3
   fOrm.RetrieveListObjArray(result, TOrmGraphVersion,
     'Graph=? order by Number desc limit ?', [aName, aLimit],
-    'Graph,Number,SavedAt,Author,Origin,Draft,Restored');
+    'Graph,Number,SavedAt,Author,Origin,Draft,Restored,ToApprove,' +
+    'ApprovedBy,ApprovedAt');
 end;
 
 function TGraphVersionsOrm.Prune(aKeep: integer): integer;

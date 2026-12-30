@@ -111,6 +111,8 @@ type
     function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
     function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
       const aOrigin: RawUtf8): integer;
+    procedure ApproveVersion(const aName: RawUtf8; aVersion: integer);
+    function ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
     function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
@@ -155,12 +157,12 @@ const
   // for grAdmin only
   ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
-    'CanStoreSecrets,Versions,LoadVersion',
+    'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons',
     'Start,Decide,Stop',
     'Save,Remove,Activate,Share,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
-    'SaveVersion,PublishVersion,RestoreVersion');
+    'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 begin
@@ -535,6 +537,17 @@ begin
     NeedCalled(user, fService.LoadVersion(aName, aVersion));
   result := fService.Writer.Restore(aName, aVersion, GraphBy(user, aOrigin,
     aBase));
+end;
+
+procedure TGraphGate.ApproveVersion(const aName: RawUtf8; aVersion: integer);
+begin
+  fService.Writer.Approve(aName, GraphBy(Need(aName), '', aVersion));
+end;
+
+function TGraphGate.ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
+begin
+  Need(aName);
+  result := fService.ApprovalReasons(aName);
 end;
 
 function TGraphGate.PruneVersions(aKeep: integer): integer;

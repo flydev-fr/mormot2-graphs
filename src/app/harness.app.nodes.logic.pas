@@ -160,6 +160,7 @@ begin
   inherited Create('compose', 'Compose',
     'Builds a text or a JSON value', 'Logic',
     'document-edit-symbolic', 'teal');
+  fInfo.Harmless := true;
   Help([
     'Builds a text, or a JSON value when what is written is JSON, with {{...}} in it. Use it to shape what the next node receives.']);
   AddInput('in', 'Value');
@@ -180,6 +181,7 @@ constructor TSwitchNode.Create;
 begin
   inherited Create('switch', 'Switch', 'Follows the first case which matches',
     'Logic', 'view-list-symbolic', 'purple');
+  fInfo.Harmless := true;
   Help([
     'Compares Value with each case, in order, and follows the output of the first which is equal; Otherwise when none is. It gives what it received.']);
   AddInput('in', 'Value');
@@ -222,6 +224,7 @@ constructor TWaitNode.Create;
 begin
   inherited Create('wait', 'Wait', 'Gives its input after some seconds',
     'Logic', 'document-open-recent-symbolic', 'slate');
+  fInfo.Harmless := true;
   Help([
     'Gives what it received after some seconds.']);
   AddInput('in', 'Value');
@@ -269,6 +272,7 @@ constructor TMergeNode.Create;
 begin
   inherited Create('merge', 'Merge', 'One value from several links', 'Logic',
     'view-paged-symbolic', 'teal');
+  fInfo.Harmless := true;
   Help([
     'Makes one value from the several links which arrive on its input.',
     '',
@@ -359,6 +363,7 @@ constructor TMapNode.Create;
 begin
   inherited Create('map', 'Map', 'Builds a value for each item of a list',
     'Logic', 'view-continuous-symbolic', 'teal');
+  fInfo.Harmless := true;
   Help([
     'Builds a list from a list: "For each item" is written once, where {{item}} is the item, and filled for each one. Gives the list of the results.']);
   AddInput('in', 'List');
@@ -390,6 +395,7 @@ constructor TFilterNode.Create;
 begin
   inherited Create('filter', 'Filter', 'Keeps the items which match', 'Logic',
     'edit-find-symbolic', 'teal');
+  fInfo.Harmless := true;
   Help([
     'Keeps the items of a list for which the comparison is true: "Value of an item" is written with {{item}}. Gives the list of the kept items.']);
   When('operator!=is empty|is not empty', ['operand']);
@@ -430,6 +436,7 @@ constructor TStopNode.Create;
 begin
   inherited Create('stop', 'Stop', 'Ends its branch, or fails the run',
     'Logic', 'process-stop-symbolic', 'red');
+  fInfo.Harmless := true;
   Help([
     'Ends here: nothing after it is run. "end the branch" lets the other branches of the run go on and the run completes; "fail the run" fails it with the message.']);
   When('mode=fail the run', ['message']);
@@ -457,6 +464,7 @@ begin
   inherited Create('condition', 'Condition',
     'Follows one of its two outputs', 'Logic',
     'media-playlist-shuffle-symbolic', 'purple');
+  fInfo.Harmless := true;
   Help([
     'Compares Value with "Compared to" and follows its True or its False output, giving what it received to the one it follows. The other output is not followed.']);
   When('operator!=is empty|is not empty', ['operand']);

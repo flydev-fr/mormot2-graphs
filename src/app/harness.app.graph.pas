@@ -86,6 +86,9 @@ type
   // nodes of the graphs which its nodes call become
   TGraphOwner = class
   public
+    /// an agent wrote the graph it owns, and no user approved it since: what
+    // this graph calls has then to be harmless
+    ToApprove: boolean;
     /// aParent is the node which called aGraph, or such nodes separated by /
     // - aItem is -1 unless the graph is called for each item
     // - called from the thread of the node, and should not raise any exception

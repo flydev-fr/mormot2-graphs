@@ -76,6 +76,7 @@ begin
   inherited Create('http.request', 'HTTP request',
     'Calls a server and returns its answer', 'Network',
     'network-transmit-receive-symbolic', 'orange');
+  fInfo.Harmless := true;
   When('auth=credential', ['credential']);
   When('auth=bearer|basic|header', ['secret']);
   When('auth=header', ['authHeader']);

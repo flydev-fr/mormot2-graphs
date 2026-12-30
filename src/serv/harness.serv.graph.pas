@@ -34,6 +34,7 @@ uses
   harness.app.session,
   harness.app.graph,
   harness.app.graph.version,
+  harness.app.graph.guard,
   harness.app.secrets,
   harness.infra.store.orm,
   harness.serv.graph.api,
@@ -42,6 +43,13 @@ uses
 type
   /// who knows what the triggers of a graph say of themselves
   TOnTriggerStates = function(const aGraph: RawUtf8): variant of object;
+
+  /// what starts a run: a user or a trigger, or the failure of a graph which
+  // was approved, or was not
+  TGraphCaller = (
+    gcUser,
+    gcApproved,
+    gcToApprove);
 
   /// IGraphService in the current process
   TGraphService = class(TGraphJobHost, IGraphService)
@@ -70,7 +78,8 @@ type
     procedure SetSecrets(const aValue: ISecretStore);
 
     function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
-      const aNode: RawUtf8; aDraft: boolean): Int64;
+      const aNode: RawUtf8; aDraft: boolean;
+      aCaller: TGraphCaller = gcUser): Int64;
   public
     /// aDatabase and aRegistry are not owned
     // - the runs which the previous process left are stopped as interrupted
@@ -121,12 +130,16 @@ type
     function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
     function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
       const aOrigin: RawUtf8): integer;
+    procedure ApproveVersion(const aName: RawUtf8; aVersion: integer);
+    function ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
     function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant;
-      aRun: Int64): Int64; override;
+      aRun: Int64): Int64;
+    function StartHandler(const aName: RawUtf8; const aInput: variant;
+      aToApprove: boolean): Int64; override;
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8): Int64;
     procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
@@ -615,6 +628,15 @@ begin
   result := fWriter.Remove(aName);
 end;
 
+// what is written of a graph is its draft, when it has one
+function WrittenToApprove(aGraph: TOrmGraph): boolean;
+begin
+  if aGraph.Draft <> '' then
+    result := aGraph.DraftToApprove
+  else
+    result := aGraph.ToApprove;
+end;
+
 function TGraphService.List: variant;
 var
   graphs: TOrmGraphObjArray;
@@ -646,6 +668,7 @@ begin
         'draft', graphs[g].Draft <> '',
         'updatedAt', graphs[g].UpdatedAt,
         'version', graphs[g].Version,
+        'approved', not WrittenToApprove(graphs[g]),
         'triggers', triggers]));
       if graphs[g].Owner <> '' then
         with _Safe(TDocVariantData(result).Values[
@@ -727,6 +750,31 @@ begin
   result := fWriter.Restore(aName, aVersion, GraphBy('', aOrigin, aBase));
 end;
 
+procedure TGraphService.ApproveVersion(const aName: RawUtf8;
+  aVersion: integer);
+begin
+  fWriter.Approve(aName, GraphBy('', '', aVersion));
+end;
+
+function TGraphService.ApprovalReasons(
+  const aName: RawUtf8): TRawUtf8DynArray;
+var
+  json: RawUtf8;
+  toapprove: boolean;
+  def: TGraphDef;
+begin
+  if not fDatabase.Graphs.LoadExecuted(aName, {draft=}true, json,
+       toapprove) then
+    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+  def := TGraphDef.Create;
+  try
+    def.FromJson(json);
+    result := NeedsApproval(def, fRegistry, fDatabase.Graphs);
+  finally
+    def.Free;
+  end;
+end;
+
 function TGraphService.PruneVersions(aKeep: integer): integer;
 begin
   result := fWriter.Prune(aKeep);
@@ -755,6 +803,15 @@ begin
   result := Launch(aName, aInput, aRun, '', {draft=}false);
 end;
 
+function TGraphService.StartHandler(const aName: RawUtf8;
+  const aInput: variant; aToApprove: boolean): Int64;
+const
+  CALLER: array[boolean] of TGraphCaller = (
+    gcApproved, gcToApprove);
+begin
+  result := Launch(aName, aInput, 0, '', {draft=}false, CALLER[aToApprove]);
+end;
+
 function TGraphService.StartUpTo(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8): Int64;
 begin
@@ -763,7 +820,8 @@ begin
 end;
 
 function TGraphService.Launch(const aName: RawUtf8; const aInput: variant;
-  aRun: Int64; const aNode: RawUtf8; aDraft: boolean): Int64;
+  aRun: Int64; const aNode: RawUtf8; aDraft: boolean;
+  aCaller: TGraphCaller): Int64;
 var
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
@@ -785,9 +843,8 @@ begin
       else if name <> rec.Graph then
         EGraph.RaiseUtf8('Run % is a run of [%]', [aRun, rec.Graph]);
     end;
-    if not (aDraft and
-            fDatabase.Graphs.LoadDraft(name, json)) and
-       not fDatabase.Graphs.LoadGraph(name, json) then
+    if not fDatabase.Graphs.LoadExecuted(name, aDraft, json,
+         job.ToApprove) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
     job.Graph := TGraphDef.Create;
     job.Graph.FromJson(json);
@@ -797,6 +854,15 @@ begin
     if (aNode <> '') and
        (job.Graph.IndexOf(aNode) < 0) then
       EGraph.RaiseUtf8('Unknown node [%]', [aNode]);
+    // what an agent wrote does nothing which matters before a user read it,
+    // whoever starts it
+    if aCaller <> gcUser then
+      CheckCalled(aCaller = gcToApprove, job.ToApprove, name, job.Graph,
+        fRegistry, fDatabase.Graphs);
+    if aCaller = gcToApprove then
+      job.ToApprove := true
+    else if job.ToApprove then
+      CheckExecuted(name, job.Graph, fRegistry, fDatabase.Graphs);
     job.Target := aNode;
     fLock.Lock;
     try

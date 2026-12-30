@@ -51,8 +51,10 @@ type
     fOnWake: TOnGraphWake;
   public
     /// a run which failed starts the graph its own one names for this
-    function Start(const aName: RawUtf8; const aInput: variant;
-      aRun: Int64): Int64; virtual; abstract;
+    // - aToApprove is true if an agent wrote the one which failed, and nobody
+    // approved it since
+    function StartHandler(const aName: RawUtf8; const aInput: variant;
+      aToApprove: boolean): Int64; virtual; abstract;
   end;
 
   /// approval: waits for the answer of a user, then follows its "approved"
@@ -164,6 +166,7 @@ constructor TApprovalNode.Create;
 begin
   inherited Create('approval', 'Approval', 'Waits for the answer of a user',
     'Logic', 'emblem-ok-symbolic', 'yellow');
+  fInfo.Harmless := true;
   Help([
     'Stops here and asks its question to a user, in the editor. Approved or Rejected is then followed, with what the node received. With a number of seconds, it gives up after them and the run fails.']);
   AddInput('in', 'Value');
@@ -644,10 +647,10 @@ begin
      (handler <> '') and
      (_Safe(Input)^.GetValueIndex('failed') < 0) then
     try
-      Service.Start(handler, _ObjFast(['failed', _ObjFast([
+      Service.StartHandler(handler, _ObjFast(['failed', _ObjFast([
         'graph', Name,
         'run', Run,
-        'error', error])]), 0);
+        'error', error])]), ToApprove);
     except
       // an unknown or invalid graph handles nothing
     end;

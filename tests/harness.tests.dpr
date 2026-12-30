@@ -29,6 +29,7 @@ uses
   test.harness.graph.mcp,
   test.harness.graph.service,
   test.harness.graph.version,
+  test.harness.graph.approval,
   test.harness.graph.runs,
   test.harness.graph.triggers,
   test.harness.graph.secrets,
@@ -64,8 +65,8 @@ end;
 procedure THarnessTests.Orchestration;
 begin
   AddCase([TTestFlow, TTestGraph, TTestGraphNodes, TTestGraphAgents,
-    TTestGraphMcp, TTestGraphService, TTestGraphVersions, TTestGraphRuns,
-    TTestGraphTriggers, TTestGraphSecrets, TTestGraphServer,
+    TTestGraphMcp, TTestGraphService, TTestGraphVersions, TTestGraphApproval,
+    TTestGraphRuns, TTestGraphTriggers, TTestGraphSecrets, TTestGraphServer,
     TTestGraphDaemon, TTestGraphMcpServer]);
 end;
 

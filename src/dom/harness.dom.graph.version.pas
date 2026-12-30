@@ -13,6 +13,9 @@ unit harness.dom.graph.version;
     A graph which was stored before there were versions is at version 0, until
     it is written again.
 
+    What an agent writes is to be approved by a user before it may do more
+    than compute: see harness.app.graph.guard for what is then refused.
+
   *****************************************************************************
 }
 
@@ -22,6 +25,7 @@ interface
 
 uses
   mormot.core.base,
+  mormot.core.unicode,
   mormot.orm.base,
   mormot.orm.core,
   harness.dom.graph.store;
@@ -31,12 +35,14 @@ const
   GRAPH_ANY_VERSION = -1;
   /// the origin of a change which says none
   GRAPH_EDITOR = 'editor';
+  /// how the origin of a change made by an agent begins
+  GRAPH_AGENT = 'mcp';
   /// the longest origin which is kept, in bytes: a longer one is cut
   GRAPH_ORIGIN_MAX = 100;
 
 type
   /// what a graph was after one change
-  // - never updated once it is stored
+  // - only its approval is updated once it is stored
   TOrmGraphVersion = class(TOrm)
   protected
     fGraph: RawUtf8;
@@ -46,6 +52,9 @@ type
     fOrigin: RawUtf8;
     fDraft: boolean;
     fRestored: integer;
+    fToApprove: boolean;
+    fApprovedBy: RawUtf8;
+    fApprovedAt: TUnixMSTime;
     fDefinition: RawUtf8;
   published
     /// the TOrmGraph.Name
@@ -68,6 +77,15 @@ type
     /// the version whose content this one has again - 0 for a plain change
     property Restored: integer
       read fRestored write fRestored;
+    /// an agent wrote it, and no user approved it since
+    property ToApprove: boolean
+      read fToApprove write fToApprove;
+    /// the user who approved what an agent wrote - '' in a program with no user
+    property ApprovedBy: RawUtf8 index 100
+      read fApprovedBy write fApprovedBy;
+    /// when it was approved - 0 for what never needed it, or was not yet
+    property ApprovedAt: TUnixMSTime
+      read fApprovedAt write fApprovedAt;
     /// TGraphDef.ToJson
     property Definition: RawUtf8
       read fDefinition write fDefinition;
@@ -91,6 +109,12 @@ type
     // - aGraph comes from Current, and aVersion is as for Store
     // - with no aVersion, the time of the graph does not change
     procedure Activate(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
+    /// store whether what a graph is still has to be approved, and who
+    // approved its version: both or none
+    // - aGraph comes from Current, and aVersion from Load - or is nil if this
+    // version is not there
+    // - neither the version nor the time of the graph changes
+    procedure Approve(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
     /// one version of a graph - returns false if it is not there
     function Load(const aName: RawUtf8; aNumber: integer;
       aVersion: TOrmGraphVersion): boolean;
@@ -103,7 +127,18 @@ type
     function Prune(aKeep: integer): integer;
   end;
 
+/// if the origin of a change says that an agent made it
+// - the server of the agents writes this origin, not the agent
+function IsAgentOrigin(const aOrigin: RawUtf8): boolean;
+
 
 implementation
+
+function IsAgentOrigin(const aOrigin: RawUtf8): boolean;
+begin
+  // any word which begins like it: better one approval too many
+  result := IdemPropNameU(copy(TrimU(aOrigin), 1, length(GRAPH_AGENT)),
+    GRAPH_AGENT);
+end;
 
 end.

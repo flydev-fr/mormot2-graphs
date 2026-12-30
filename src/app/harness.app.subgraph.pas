@@ -37,7 +37,8 @@ uses
   harness.dom.graph.kinds,
   harness.dom.graph.store,
   harness.app.flow,
-  harness.app.graph;
+  harness.app.graph,
+  harness.app.graph.guard;
 
 const
   /// how many graphs may call each other, a graph calling itself included
@@ -55,7 +56,6 @@ type
     fRegistry: TNodeRegistry;
     fStampLock: TLightLock;
     fStamping: TRawUtf8DynArray;
-    function Definition(const aName: RawUtf8): RawUtf8;
     function DeepStamp(const aName: RawUtf8; aDepth: integer): RawUtf8;
     function Loop(const aName: RawUtf8; var aChain: TRawUtf8DynArray): boolean;
     function RunOne(aRun: TNodeRun; aDef: TGraphDef;
@@ -130,6 +130,7 @@ begin
   inherited Create('graph.run', 'Run a graph',
     'Executes another graph, once or for each item', 'Logic',
     'media-playlist-repeat-symbolic', 'purple');
+  fInfo.Harmless := true;
   Help([
     'Runs another stored graph and gives what that run gave. Input is what this graph receives as the payload of its start.',
     '',
@@ -143,12 +144,6 @@ begin
   AddField('input', 'Input', nfJson, '{{in}}');
   AddField('mode', 'Mode', nfChoice, 'once', 'once,for each item');
   Required(['graph']);
-end;
-
-function TSubGraphNode.Definition(const aName: RawUtf8): RawUtf8;
-begin
-  if not fGraphs.LoadGraph(aName, result) then
-    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
 end;
 
 function TSubGraphNode.Loop(const aName: RawUtf8;
@@ -325,13 +320,14 @@ end;
 
 procedure TSubGraphNode.Execute(aRun: TNodeRun);
 var
-  name, base: RawUtf8;
+  name, base, json: RawUtf8;
   def: TGraphDef;
   errors, chain: TRawUtf8DynArray;
   input: variant;
   items: PDocVariantData;
   i, depth: PtrInt;
   owner: TObject;
+  toapprove, caller: boolean;
   id: RawUtf8;
   follow: TSubFollower;
 begin
@@ -351,20 +347,27 @@ begin
   if Loop(name, chain) then
     EGraph.RaiseUtf8('[%] calls itself: %', [name,
       RawUtf8ArrayToCsv(chain, ' > ')]);
+  if not fGraphs.LoadExecuted(name, {draft=}false, json, toapprove) then
+    EGraph.RaiseUtf8('Unknown graph [%]', [name]);
   // who follows this run is told what the called graph does
+  caller := false;
   follow := nil;
   if CurrentGraphNode(owner, id) and
      (owner is TGraphOwner) then
   begin
+    caller := TGraphOwner(owner).ToApprove;
     follow := TSubFollower.Create;
     follow.Owner := TGraphOwner(owner);
+    // so are the graphs it calls in turn
+    follow.ToApprove := caller;
     follow.Parent := id;
     follow.Graph := name;
     follow.Item := -1;
   end;
   def := TGraphDef.Create;
   try
-    def.FromJson(Definition(name));
+    def.FromJson(json);
+    CheckCalled(caller, toapprove, name, def, fRegistry, fGraphs);
     errors := ValidateGraph(def, fRegistry);
     if errors <> nil then
       EGraph.RaiseUtf8('[%] is not valid: %', [name,

@@ -90,6 +90,7 @@ begin
   inherited Create('trigger.manual', 'Manual start',
     'Starts when a user runs the graph', 'Triggers',
     'media-playback-start-symbolic', 'green');
+  fInfo.Harmless := true;
   Help([
     'Where a run starts when a user presses Run. Gives its Payload, a JSON object, or what the run was started with when it was given something.']);
   AddOutput('out', 'Start');
@@ -244,6 +245,7 @@ begin
   inherited Create('trigger.schedule', 'Schedule',
     'Starts every so often, or every day at a time', 'Triggers',
     'alarm-symbolic', 'green');
+  fInfo.Harmless := true;
   Help([
     'Starts its graph by itself, when the graph is active: every so many seconds, minutes, hours or days, or every day at a time (HH:MM), which then replaces the interval.',
     '',
@@ -271,6 +273,7 @@ begin
   inherited Create('trigger.webhook', 'Webhook',
     'Starts when its address is called', 'Triggers',
     'network-receive-symbolic', 'green');
+  fInfo.Harmless := true;
   Help([
     'Starts its graph when its address is called, when the graph is active. What the caller sent is given to the graph.',
     '',

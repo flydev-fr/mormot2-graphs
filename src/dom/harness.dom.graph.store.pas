@@ -39,6 +39,8 @@ type
     fOwner: RawUtf8;
     fShared: boolean;
     fVersion: integer;
+    fToApprove: boolean;
+    fDraftToApprove: boolean;
   published
     property Name: RawUtf8 index 250
       read fName write fName stored AS_UNIQUE;
@@ -65,6 +67,13 @@ type
     // since there are versions
     property Version: integer
       read fVersion write fVersion;
+    /// an agent wrote its Definition, and no user approved it since
+    // - false for what was stored before agents could write
+    property ToApprove: boolean
+      read fToApprove write fToApprove;
+    /// the same of its Draft - false without one
+    property DraftToApprove: boolean
+      read fDraftToApprove write fDraftToApprove;
   end;
   TOrmGraphObjArray = array of TOrmGraph;
 
@@ -158,6 +167,11 @@ type
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
     /// returns false if this graph has no draft
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
+    /// what an execution of a graph executes, and whether an agent wrote it
+    // and nobody approved it since: both read at once
+    // - with aDraft, its draft if it has one - false if there is no such graph
+    function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
     /// remove a graph with its versions
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;

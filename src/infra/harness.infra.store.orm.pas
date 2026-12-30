@@ -82,6 +82,8 @@ type
     procedure SaveGraph(const aName, aDefinition: RawUtf8);
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
+    function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     procedure SaveRun(aRun: TOrmGraphRun);
@@ -405,6 +407,8 @@ begin
     rec.Name := aName;
     rec.Definition := aDefinition;
     rec.Draft := '';
+    rec.ToApprove := false;
+    rec.DraftToApprove := false;
     rec.UpdatedAt := UnixMSTimeUtc;
     if rec.IDValue = 0 then
       ok := fOrm.Add(rec, {senddata=}true) <> 0
@@ -427,6 +431,33 @@ begin
     result := fOrm.Retrieve('Name=?', [], [aName], rec);
     if result then
       aDefinition := rec.Definition;
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.LoadExecuted(const aName: RawUtf8;
+  aDraft: boolean; out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+var
+  rec: TOrmGraph;
+begin
+  aToApprove := true;
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec);
+    if not result then
+      exit;
+    if aDraft and
+       (rec.Draft <> '') then
+    begin
+      aDefinition := rec.Draft;
+      aToApprove := rec.DraftToApprove;
+    end
+    else
+    begin
+      aDefinition := rec.Definition;
+      aToApprove := rec.ToApprove;
+    end;
   finally
     rec.Free;
   end;

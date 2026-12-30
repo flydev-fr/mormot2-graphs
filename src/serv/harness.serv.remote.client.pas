@@ -60,6 +60,8 @@ type
     function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
     function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
       const aOrigin: RawUtf8): integer;
+    procedure ApproveVersion(const aName: RawUtf8; aVersion: integer);
+    function ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
     function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
@@ -297,6 +299,27 @@ begin
   result := 0;
   try
     result := fRemote.RestoreVersion(aName, aVersion, aBase, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.ApproveVersion(const aName: RawUtf8; aVersion: integer);
+begin
+  try
+    fRemote.ApproveVersion(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
+begin
+  result := nil;
+  try
+    result := fRemote.ApprovalReasons(aName);
   except
     on E: Exception do
       Fail(E);

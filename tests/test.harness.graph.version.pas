@@ -690,6 +690,8 @@ var
           svc[aRole].RestoreVersion('g', 1, GRAPH_ANY_VERSION, '');
         3:
           svc[aRole].PruneVersions(1);
+        4:
+          svc[aRole].ApproveVersion('g', Listed('g'));
       end;
     except
       on E: Exception do
@@ -756,6 +758,7 @@ begin
       Check(Refused(role, 1), NAMES[role]);
       Check(Refused(role, 2), NAMES[role]);
       Check(Refused(role, 3), NAMES[role]);
+      Check(Refused(role, 4), NAMES[role]);
     end;
     Check(Refused(grEditor, 3), 'forgetting is for the administrators');
     CheckEqual(Listed('g'), 2);
@@ -768,6 +771,15 @@ begin
     CheckEqual(TextOf(svc[grEditor].Load('g')), 'two');
     all := svc[grEditor].Versions('g', 1);
     CheckEqual(_Safe(_Safe(all)^.Values[0])^.I['restored'], 2);
+    // what an agent of edith wrote is approved by who may write it
+    Check(not _Safe(_Safe(all)^.Values[0])^.B['approved']);
+    CheckEqual(RawUtf8ArrayToCsv(svc[grViewer].ApprovalReasons('g')),
+      '[e] is of the kind [test.echo], which does more than compute');
+    svc[grAdmin].ApproveVersion('g', 4);
+    all := svc[grEditor].Versions('g', 1);
+    Check(_Safe(_Safe(all)^.Values[0])^.B['approved']);
+    CheckEqual(_Safe(_Safe(all)^.Values[0])^.U['approvedBy'], 'adam');
+    CheckEqual(LastAuthor(grEditor), 'edith');
     // what changes a graph in another way has its author too
     svc[grAdmin].Activate('g', true);
     svc[grEditor].Save('g', Said('four'));
@@ -786,6 +798,13 @@ begin
     // an old version is not a way to call what its writer does not see
     svc[grAdmin].Save('hidden', Said('x'));
     svc[grAdmin].Share('hidden', false);
+    try
+      svc[grEditor].ApprovalReasons('hidden');
+      Check(false, 'hidden');
+    except
+      on E: EGraph do
+        CheckEqual(StringToUtf8(E.Message), 'Unknown graph [hidden]');
+    end;
     svc[grAdmin].Save('g', Said('hidden', 'graph.run', 'graph'));
     svc[grAdmin].Save('g', Said('eight'));
     try

@@ -12,6 +12,10 @@ unit harness.app.graph.version;
     the graph is not at this version any more, so that nobody writes over what
     it did not see.
 
+    What an agent writes has to be approved. A user approves what a graph is
+    by saving, restoring or publishing it, or by Approve - and what an agent
+    writes next has to be approved again.
+
   *****************************************************************************
 }
 
@@ -59,7 +63,9 @@ type
       aBase: integer);
     function Change(const aBy: TGraphBy; aRestored: integer): TOrmGraphVersion;
     function Put(aGraph: TOrmGraph; const aDefinition, aDraft: RawUtf8;
-      const aBy: TGraphBy; aRestored: integer = 0): integer;
+      aToApprove, aDraftToApprove: boolean; const aBy: TGraphBy;
+      aRestored: integer = 0): integer;
+    procedure Approved(aGraph: TOrmGraph; const aBy: TGraphBy);
     function Write(const aName, aJson: RawUtf8; const aBy: TGraphBy;
       aRestored: integer = 0): integer;
   public
@@ -71,11 +77,16 @@ type
     // - returns its version: the one it had if nothing changed
     function Save(const aName: RawUtf8; const aGraph: variant;
       const aBy: TGraphBy): integer;
+    /// a user approves what an agent wrote
+    // - aBy.Base is the version which was read: it is required, or something
+    // which nobody read could be approved
+    procedure Approve(const aName: RawUtf8; const aBy: TGraphBy);
     /// what was written of an active graph becomes what it executes
     function Publish(const aName: RawUtf8; const aBy: TGraphBy): integer;
     /// forget what was written of an active graph since it was published
     function Discard(const aName: RawUtf8; const aBy: TGraphBy): integer;
     /// let the triggers of a graph start it, or not
+    // - they do not start what an agent wrote and nobody approved
     procedure Activate(const aName: RawUtf8; aActive: boolean;
       const aBy: TGraphBy);
     /// write again what a graph was at a version
@@ -84,6 +95,7 @@ type
     /// remove a graph with its versions - false if there is no such graph
     function Remove(const aName: RawUtf8): boolean;
     /// what is written of a graph, with its "version" - null if unknown
+    // - and "approved": false if an agent wrote it and nobody approved it
     function Load(const aName: RawUtf8): variant;
     /// what a graph was at a version, as Load gives it - null if unknown
     function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
@@ -95,6 +107,12 @@ type
 /// who changes a graph, for the methods of TGraphWriter
 function GraphBy(const aAuthor: RawUtf8; const aOrigin: RawUtf8 = '';
   aBase: integer = GRAPH_ANY_VERSION): TGraphBy;
+
+/// raise EGraph if a graph is not at the version which its writer read
+// - aVersion is 0 for a graph which was never written, or is not stored:
+// see aStored
+procedure CheckGraphBase(const aName: RawUtf8; aStored: boolean;
+  aVersion, aBase: integer);
 
 
 implementation
@@ -109,13 +127,30 @@ begin
   result.Base := aBase;
 end;
 
+procedure CheckGraphBase(const aName: RawUtf8; aStored: boolean;
+  aVersion, aBase: integer);
+begin
+  if (aBase < 0) or
+     (aBase = aVersion) then
+    exit;
+  if not aStored then
+    EGraph.RaiseUtf8('[%] was removed since its version % was read', [aName,
+      aBase]);
+  EGraph.RaiseUtf8('[%] changed: it is at version %, and version % was read. ' +
+    'Load it again before writing it', [aName, aVersion, aBase]);
+end;
+
 // a stored graph, with the number of its version
-function Written(const aJson: RawUtf8; aVersion: integer): variant;
+function Written(const aJson: RawUtf8; aVersion: integer;
+  aToApprove: boolean): variant;
 begin
   // a number is still a number once it is saved again
   result := _Json(aJson, JSON_FAST_FLOAT);
-  if _Safe(result)^.IsObject then
-    _Safe(result)^.AddOrUpdateValue('version', aVersion);
+  if not _Safe(result)^.IsObject then
+    exit;
+  _Safe(result)^.AddOrUpdateValue('version', aVersion);
+  if aToApprove then
+    _Safe(result)^.AddOrUpdateValue('approved', false);
 end;
 
 
@@ -146,14 +181,7 @@ end;
 procedure TGraphWriter.CheckBase(const aName: RawUtf8; aGraph: TOrmGraph;
   aBase: integer);
 begin
-  if (aBase < 0) or
-     (aBase = aGraph.Version) then
-    exit;
-  if aGraph.IDValue = 0 then
-    EGraph.RaiseUtf8('[%] was removed since its version % was read', [aName,
-      aBase]);
-  EGraph.RaiseUtf8('[%] changed: it is at version %, and version % was read. ' +
-    'Load it again before writing it', [aName, aGraph.Version, aBase]);
+  CheckGraphBase(aName, aGraph.IDValue <> 0, aGraph.Version, aBase);
 end;
 
 function TGraphWriter.Change(const aBy: TGraphBy;
@@ -166,10 +194,16 @@ begin
 end;
 
 function TGraphWriter.Put(aGraph: TOrmGraph; const aDefinition,
-  aDraft: RawUtf8; const aBy: TGraphBy; aRestored: integer): integer;
+  aDraft: RawUtf8; aToApprove, aDraftToApprove: boolean; const aBy: TGraphBy;
+  aRestored: integer): integer;
 var
   version: TOrmGraphVersion;
+  changed: boolean;
 begin
+  changed := (aGraph.ToApprove <> aToApprove) or
+             (aGraph.DraftToApprove <> aDraftToApprove);
+  aGraph.ToApprove := aToApprove;
+  aGraph.DraftToApprove := aDraftToApprove;
   version := nil;
   try
     // an editor saves before each run: what did not change is no new version
@@ -180,8 +214,33 @@ begin
       version := Change(aBy, aRestored);
     aGraph.Definition := aDefinition;
     aGraph.Draft := aDraft;
-    fVersions.Store(aGraph, version);
+    if changed and
+       (version = nil) then
+      // a user saved what an agent wrote, as it is
+      Approved(aGraph, aBy)
+    else
+      fVersions.Store(aGraph, version);
     result := aGraph.Version;
+  finally
+    version.Free;
+  end;
+end;
+
+procedure TGraphWriter.Approved(aGraph: TOrmGraph; const aBy: TGraphBy);
+var
+  version: TOrmGraphVersion;
+begin
+  version := TOrmGraphVersion.Create;
+  try
+    if not fVersions.Load(aGraph.Name, aGraph.Version, version) then
+      FreeAndNil(version)
+    else
+    begin
+      version.ToApprove := false;
+      version.ApprovedBy := aBy.Author;
+      version.ApprovedAt := UnixMSTimeUtc;
+    end;
+    fVersions.Approve(aGraph, version);
   finally
     version.Free;
   end;
@@ -191,18 +250,30 @@ function TGraphWriter.Write(const aName, aJson: RawUtf8; const aBy: TGraphBy;
   aRestored: integer): integer;
 var
   graph: TOrmGraph;
+  toapprove: boolean;
 begin
   graph := TOrmGraph.Create;
   try
     fVersions.Current(aName, graph);
     CheckBase(aName, graph, aBy.Base);
+    // what a user writes is approved - an agent takes nothing back from what
+    // is there by writing it again
+    toapprove := IsAgentOrigin(aBy.Origin);
+    if toapprove and
+       (aRestored = 0) and
+       (graph.IDValue <> 0) then
+      if graph.Definition = aJson then
+        toapprove := graph.ToApprove
+      else if graph.Draft = aJson then
+        toapprove := graph.DraftToApprove;
     graph.Name := aName;
     if graph.Active and
        (graph.Definition <> aJson) then
       // its triggers go on with what was published
-      result := Put(graph, graph.Definition, aJson, aBy, aRestored)
+      result := Put(graph, graph.Definition, aJson, graph.ToApprove,
+        toapprove, aBy, aRestored)
     else
-      result := Put(graph, aJson, '', aBy, aRestored);
+      result := Put(graph, aJson, '', toapprove, false, aBy, aRestored);
   finally
     graph.Free;
   end;
@@ -233,6 +304,40 @@ begin
   end;
 end;
 
+procedure TGraphWriter.Approve(const aName: RawUtf8; const aBy: TGraphBy);
+var
+  graph: TOrmGraph;
+begin
+  if aBy.Base < 0 then
+    EGraph.RaiseUtf8('The approval of [%] should say the version which was ' +
+      'read', [aName]);
+  if IsAgentOrigin(aBy.Origin) then
+    EGraph.RaiseUtf8('Only a user may approve [%]', [aName]);
+  graph := TOrmGraph.Create;
+  fLock.Lock;
+  try
+    Need(aName, graph);
+    CheckBase(aName, graph, aBy.Base);
+    if graph.Draft <> '' then
+    begin
+      // what it executes meanwhile is another graph
+      if not graph.DraftToApprove then
+        exit;
+      graph.DraftToApprove := false;
+    end
+    else
+    begin
+      if not graph.ToApprove then
+        exit;
+      graph.ToApprove := false;
+    end;
+    Approved(graph, aBy);
+  finally
+    fLock.UnLock;
+    graph.Free;
+  end;
+end;
+
 function TGraphWriter.Publish(const aName: RawUtf8;
   const aBy: TGraphBy): integer;
 var
@@ -252,7 +357,9 @@ begin
     errors := ValidateGraph(g, fRegistry);
     if errors <> nil then
       EGraph.RaiseUtf8('Invalid graph: %', [RawUtf8ArrayToCsv(errors, '; ')]);
-    result := Put(graph, graph.Draft, '', aBy);
+    // who publishes it approves it, unless it is an agent
+    result := Put(graph, graph.Draft, '', IsAgentOrigin(aBy.Origin) and
+      graph.DraftToApprove, false, aBy);
   finally
     fLock.UnLock;
     g.Free;
@@ -270,7 +377,7 @@ begin
   try
     Need(aName, graph);
     CheckBase(aName, graph, aBy.Base);
-    result := Put(graph, graph.Definition, '', aBy);
+    result := Put(graph, graph.Definition, '', graph.ToApprove, false, aBy);
   finally
     fLock.UnLock;
     graph.Free;
@@ -288,6 +395,11 @@ begin
   fLock.Lock;
   try
     Need(aName, graph);
+    if aActive and
+       graph.ToApprove then
+      EGraph.RaiseUtf8('An agent wrote version % of [%], and nobody approved ' +
+        'it: approve it, or save it, before its triggers start it',
+        [graph.Version, aName]);
     graph.Active := aActive;
     // nothing starts it any more: what was written of it is what it is
     if not aActive and
@@ -295,6 +407,8 @@ begin
     begin
       graph.Definition := graph.Draft;
       graph.Draft := '';
+      graph.ToApprove := graph.DraftToApprove;
+      graph.DraftToApprove := false;
       version := Change(aBy, {restored=}0);
     end;
     // what came while it was not active is not new
@@ -344,9 +458,9 @@ begin
       exit;
     // what is being written of it, if it is not what it executes
     if graph.Draft <> '' then
-      result := Written(graph.Draft, graph.Version)
+      result := Written(graph.Draft, graph.Version, graph.DraftToApprove)
     else
-      result := Written(graph.Definition, graph.Version);
+      result := Written(graph.Definition, graph.Version, graph.ToApprove);
   finally
     graph.Free;
   end;
@@ -361,7 +475,8 @@ begin
   version := TOrmGraphVersion.Create;
   try
     if fVersions.Load(aName, aVersion, version) then
-      result := Written(version.Definition, version.Number);
+      result := Written(version.Definition, version.Number,
+        version.ToApprove);
   finally
     version.Free;
   end;
@@ -383,7 +498,10 @@ begin
         'author', list[i].Author,
         'origin', list[i].Origin,
         'draft', list[i].Draft,
-        'restored', list[i].Restored]));
+        'restored', list[i].Restored,
+        'approved', not list[i].ToApprove,
+        'approvedBy', list[i].ApprovedBy,
+        'approvedAt', list[i].ApprovedAt]));
   finally
     ObjArrayClear(list);
   end;

@@ -47,6 +47,8 @@ type
     // - whatever its version is now: see SaveVersion
     procedure Save(const aName: RawUtf8; const aGraph: variant);
     /// what is written of a graph, with its present number as "version"
+    // - it also has "approved": false if an agent wrote it, and no user
+    // approved it since
     // - returns null if there is no such graph
     function Load(const aName: RawUtf8): variant;
     function Names: TRawUtf8DynArray;
@@ -54,12 +56,15 @@ type
     function Remove(const aName: RawUtf8): boolean;
     /// the stored graphs, as an array of objects with "name", "active",
     // "updatedAt", "version" and the kinds of their "triggers"
+    // - "approved" is false if an agent wrote what is written of it, and no
+    // user approved it since: see ApproveVersion
     function List: variant;
     /// let the triggers of a graph start it, or not
     // - Save then keeps what is written of it as a draft: its triggers, and
     // the graphs which call it, execute what was published
     // - a graph which is not active any more has no draft: what was written
     // of it is what it is
+    // - raise EGraph if an agent wrote it and no user approved it
     procedure Activate(const aName: RawUtf8; aActive: boolean);
     /// let the other users of a server see and use a graph, or keep it to
     // its owner and to the administrators
@@ -85,12 +90,15 @@ type
     function PublishVersion(const aName: RawUtf8; aBase: integer;
       const aOrigin: RawUtf8): integer;
     /// the last versions of a graph, last one first, as an array of objects
-    // with "number", "savedAt", "author", "origin", "draft" and "restored"
+    // with "number", "savedAt", "author", "origin", "draft", "restored",
+    // "approved", "approvedBy" and "approvedAt"
     // - every change of what is written of a graph is a version: when it is
     // saved, published, discarded or restored, and when a graph which has a
     // draft stops being active
     // - "draft" is true if its triggers did not execute it, "restored" is the
     // version whose content it has again, or 0
+    // - "approved" is false for what an agent wrote until a user approves it,
+    // "approvedAt" is 0 for what never needed it
     // - aLimit is 0 for all of them
     function Versions(const aName: RawUtf8; aLimit: integer): variant;
     /// what a graph was at a version, as Load gives it
@@ -101,6 +109,21 @@ type
     // - raise EGraph if this version is not there
     function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
       const aOrigin: RawUtf8): integer;
+    /// a user approves what an agent wrote, which may then use secrets,
+    // send mails, run programs or write files - and be activated
+    // - a change is the one of an agent if its origin begins with 'mcp' - what
+    // a user saves, restores or publishes needs no other approval
+    // - aVersion is what the user read, and should be the present version:
+    // raise EGraph if it is not
+    // - the server of the agents never calls this
+    procedure ApproveVersion(const aName: RawUtf8; aVersion: integer);
+    /// what is written of a graph does more than compute and read public
+    // addresses: one line per reason, e.g. "[send] uses the credential [me]",
+    // or nothing for a harmless graph
+    // - this is what a user approves with ApproveVersion, and what a graph
+    // written by an agent does not do before
+    // - whoever wrote it, approved or not - raise EGraph if it is unknown
+    function ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
     /// forget the versions of every graph but its aKeep last ones
     // - the last one is always kept, and the numbers go on
     // - returns how many were forgotten
@@ -113,6 +136,8 @@ type
     function Prune(aKeep: integer): integer;
     /// execute a stored graph, and returns the identifier of its run
     // - aInput is given to the trigger of the graph
+    // - raise EGraph if an agent wrote it, no user approved it since, and it
+    // does more than compute and read public addresses
     // - aRun is 0 for a new run, or a previous run to execute again: only
     // the nodes which changed, failed or were not reached are executed
     function Start(const aName: RawUtf8; const aInput: variant;

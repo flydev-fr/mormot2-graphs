@@ -82,6 +82,11 @@ type
     /// the members of what this kind gives, when they are always the same
     // - an editor offers them before the node ever ran
     Gives: TRawUtf8DynArray;
+    /// a node of this kind only computes, waits, or reads public addresses:
+    // a graph which an agent wrote may execute it before a user approves it
+    // - as long as it names no secret nor credential: see
+    // harness.app.graph.guard - false for a kind which does not say so
+    Harmless: boolean;
   end;
   TNodeKindInfoDynArray = array of TNodeKindInfo;
 
@@ -529,6 +534,7 @@ begin
     'outputs', PortsToVariant(aInfo.Outputs),
     'gives', gives,
     'help', aInfo.Help,
+    'harmless', aInfo.Harmless,
     'fields', fields]);
 end;
 
