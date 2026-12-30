@@ -36,7 +36,7 @@ uses
   mormot.ai.mcp,
   harness.dom.graph.value,
   harness.serv.graph.api,
-  harness.serv.graph.mcp.mask;
+  harness.app.graph.mask;
 
 type
   /// what an agent may do with the graphs

@@ -24,7 +24,7 @@ uses
   harness.serv.graph,
   harness.serv.graph.api,
   harness.serv.remote.client,
-  harness.serv.graph.mcp.mask,
+  harness.app.graph.mask,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp,
   test.harness.graph.utils;

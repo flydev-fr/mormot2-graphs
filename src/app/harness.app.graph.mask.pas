@@ -1,6 +1,6 @@
 /// hide what looks like a secret in what an agent reads of the graphs
 // - part of the harness2-pascal project
-unit harness.serv.graph.mcp.mask;
+unit harness.app.graph.mask;
 
 {
   *****************************************************************************
