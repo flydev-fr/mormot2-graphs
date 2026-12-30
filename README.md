@@ -52,14 +52,22 @@ disk only to execute a command, or by `--export`.
 
 ## Build
 
-FPC 3.2.3 or later (Win64, Linux x86_64) or Delphi (Win64). Set `mormot2`, `mormot2ai`,
-`mormot2ext` and `fpc3` in the environment or in `build.local.ps1`: see `build.ps1`.
-`mormot2ext` is the root folder of
-[mormot2-extensions](https://github.com/flydev-fr/mormot2-extensions), whose `mormot-oauth2` is
-used for the sign-in of the agents.
+The libraries are submodules, in `lib/`: [mORMot 2](https://github.com/synopse/mORMot2), [mormot2-ai](https://github.com/landrix/mormot2-ai) and [mormot2-extensions](https://github.com/flydev-fr/mormot2-extensions), whose `mormot-oauth2` signs the agents in. The build runs from PowerShell 7 on Windows, with Free Pascal 3.2.3 or later; the Linux programs are built and tested through WSL, with its own `fpc`. In a terminal of PowerShell:
 
-    ./build.ps1 -Compiler fpc                                          # or linux, dcc64
-    ./build.ps1 -Compiler fpc -Project src/serv/harness2.dpr -NoRun
+    git clone --recurse-submodules https://github.com/flydev-fr/mormot2-graphs
+    cd mormot2-graphs
+    ./tools/fetch-mormot-static.ps1                                    # once
+    $env:fpc3 = 'C:\fpc\3.2.3'                                         # the folder of Free Pascal
+    ./build.ps1                                                        # builds and runs the tests
+    ./build.ps1 -Project src/serv/graphd.dpr -NoRun                    # or graphmcp.dpr, harness2.dpr
+    ./build.ps1 -Compiler linux                                        # through WSL
+
+- In a clone which has an empty `lib/`: `git submodule update --init`. After a `git pull`, the same.
+- `fetch-mormot-static.ps1` downloads the binaries which mORMot 2 links (SQLite3, zlib...) and which are not in its repository. It extracts them only if the archive has the SHA-256 which `lib/mORMot2/static` gives. `-Archive FILE` takes a `mormot2static.tgz` which is already there. The archive on the Internet follows the last mORMot 2: when it is not the one of `lib/mORMot2` any more, the script says so and extracts nothing, and the submodule has to be moved to a newer commit.
+- `$env:fpc3` has `bin/i386-win32/ppcrossx64.exe` and `units/x86_64-win64`: the 32-bit Free Pascal of Windows with its cross compiler to Win64.
+- To work on a library beside this one, `$env:mormot2` (the `src` folder of mORMot 2), `$env:mormot2ai` (the `src` folder of mormot2-ai) and `$env:mormot2ext` (the root folder of mormot2-extensions) replace the submodules. They, and `$env:fpc3`, may be set in a `build.local.ps1` beside `build.ps1`, which git ignores.
+- `-Compiler dcc64` and `dcc32` are for Delphi, which was not checked.
+- With Gemini, a model which calls tools needs one commit of mormot2-ai which is not in its public repository yet: it keeps the `extra_content` of a call and sends it back. Everything else works with the submodule as it is.
 
 ## Use
 

@@ -35,7 +35,10 @@ and never uses the unit it was cut from.
 
 ## Build and tests
 
-`build.local.ps1` (untracked) sets `$env:mormot2ai`, `$env:mormot2ext` (the root folder of mormot2-extensions) and `$env:fpc3`; `$env:mormot2` is the `src` of mORMot 2.
+The libraries are the submodules of `lib/` (`git submodule update --init`), pinned at commits of their public repositories, and
+`tools/fetch-mormot-static.ps1` gets the binaries of mORMot 2. `build.local.ps1` (untracked) sets `$env:fpc3`; `$env:mormot2`,
+`$env:mormot2ai` and `$env:mormot2ext` replace a submodule by a library which is elsewhere: what is committed has to build without them.
+Never commit in a submodule from here. To take a newer library: check it out in `lib/`, pass the suite, commit the pointer.
 
 ```powershell
 .\build.ps1 -Compiler fpc -NoRun *>&1 | Select-String 'Error|Fatal|rror:'      # Windows tests
