@@ -20,6 +20,7 @@ interface
 
 uses
   sysutils,
+  variants,
   mormot.core.base,
   mormot.core.unicode,
   mormot.core.text,
@@ -37,6 +38,7 @@ type
   TGraphProxy = class(TInterfacedObject, IGraphService)
   protected
     fRemote: IGraphService;
+    /// always raises: what the caller has is what it set before
     procedure Fail(E: Exception);
   public
     constructor Create(const aRemote: IGraphService); reintroduce;
@@ -143,6 +145,7 @@ end;
 
 function TGraphProxy.Catalog: variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Catalog;
   except
@@ -153,6 +156,7 @@ end;
 
 function TGraphProxy.Validate(const aGraph: variant): TRawUtf8DynArray;
 begin
+  result := nil;
   try
     result := fRemote.Validate(aGraph);
   except
@@ -173,6 +177,7 @@ end;
 
 function TGraphProxy.Load(const aName: RawUtf8): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Load(aName);
   except
@@ -183,6 +188,7 @@ end;
 
 function TGraphProxy.Names: TRawUtf8DynArray;
 begin
+  result := nil;
   try
     result := fRemote.Names;
   except
@@ -193,6 +199,7 @@ end;
 
 function TGraphProxy.Remove(const aName: RawUtf8): boolean;
 begin
+  result := false;
   try
     result := fRemote.Remove(aName);
   except
@@ -203,6 +210,7 @@ end;
 
 function TGraphProxy.List: variant;
 begin
+  VarClear(result);
   try
     result := fRemote.List;
   except
@@ -277,6 +285,7 @@ end;
 
 function TGraphProxy.Versions(const aName: RawUtf8; aLimit: integer): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Versions(aName, aLimit);
   except
@@ -288,6 +297,7 @@ end;
 function TGraphProxy.LoadVersion(const aName: RawUtf8;
   aVersion: integer): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.LoadVersion(aName, aVersion);
   except
@@ -353,6 +363,7 @@ end;
 
 function TGraphProxy.Prune(aKeep: integer): integer;
 begin
+  result := 0;
   try
     result := fRemote.Prune(aKeep);
   except
@@ -363,6 +374,7 @@ end;
 
 function TGraphProxy.Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
 begin
+  result := 0;
   try
     result := fRemote.Start(aName, aInput, aRun);
   except
@@ -373,6 +385,7 @@ end;
 
 function TGraphProxy.StartUpTo(const aName: RawUtf8; const aInput: variant; aRun: Int64; const aNode: RawUtf8): Int64;
 begin
+  result := 0;
   try
     result := fRemote.StartUpTo(aName, aInput, aRun, aNode);
   except
@@ -403,6 +416,7 @@ end;
 
 function TGraphProxy.Events(aRun: Int64; aAfter: integer): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Events(aRun, aAfter);
   except
@@ -413,6 +427,7 @@ end;
 
 function TGraphProxy.Run(aRun: Int64): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Run(aRun);
   except
@@ -423,6 +438,7 @@ end;
 
 function TGraphProxy.Runs(const aName: RawUtf8; aLimit: integer): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Runs(aName, aLimit);
   except
@@ -431,9 +447,9 @@ begin
   end;
 end;
 
-
 function TGraphProxy.Active: TInt64DynArray;
 begin
+  result := nil;
   try
     result := fRemote.Active;
   except
@@ -444,6 +460,7 @@ end;
 
 function TGraphProxy.CanStoreSecrets: boolean;
 begin
+  result := false;
   try
     result := fRemote.CanStoreSecrets;
   except
@@ -454,6 +471,7 @@ end;
 
 function TGraphProxy.SecretNames: TRawUtf8DynArray;
 begin
+  result := nil;
   try
     result := fRemote.SecretNames;
   except
@@ -485,6 +503,7 @@ end;
 
 function TGraphProxy.TriggerStates(const aGraph: RawUtf8): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.TriggerStates(aGraph);
   except
@@ -496,6 +515,7 @@ end;
 function TGraphProxy.FieldChoices(const aKind, aField: RawUtf8;
   const aParams: variant): variant;
 begin
+  VarClear(result);
   try
     result := fRemote.FieldChoices(aKind, aField, aParams);
   except
@@ -506,6 +526,7 @@ end;
 
 function TGraphProxy.SecretHosts(const aName: RawUtf8): RawUtf8;
 begin
+  result := '';
   try
     result := fRemote.SecretHosts(aName);
   except
@@ -516,6 +537,7 @@ end;
 
 function TGraphProxy.Credentials: variant;
 begin
+  VarClear(result);
   try
     result := fRemote.Credentials;
   except
@@ -537,6 +559,7 @@ end;
 
 function TGraphProxy.RemoveCredential(const aName: RawUtf8): boolean;
 begin
+  result := false;
   try
     result := fRemote.RemoveCredential(aName);
   except
@@ -547,6 +570,7 @@ end;
 
 function TGraphProxy.ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
 begin
+  result := '';
   try
     result := fRemote.ConsentUrl(aName, aRedirect);
   except
@@ -557,6 +581,7 @@ end;
 
 function TGraphProxy.ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
 begin
+  result := '';
   try
     result := fRemote.ConsentCode(aState, aCode);
   except
@@ -567,6 +592,7 @@ end;
 
 function TGraphProxy.RemoveSecret(const aName: RawUtf8): boolean;
 begin
+  result := false;
   try
     result := fRemote.RemoveSecret(aName);
   except
