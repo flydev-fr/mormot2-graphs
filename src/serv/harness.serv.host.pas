@@ -40,6 +40,7 @@ uses
   harness.app.native,
   harness.app.evidence,
   harness.app.improve,
+  harness.app.improve.result,
   harness.infra.folder,
   harness.infra.process,
   harness.infra.cli,

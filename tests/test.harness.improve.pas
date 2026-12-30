@@ -27,6 +27,7 @@ uses
   harness.dom.bench,
   harness.app.evidence,
   harness.app.improve,
+  harness.app.improve.result,
   harness.app.report,
   harness.serv.demo,
   harness.infra.store.orm;

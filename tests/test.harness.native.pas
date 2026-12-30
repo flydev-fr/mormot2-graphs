@@ -24,7 +24,7 @@ uses
   harness.dom.bench,
   harness.app.session,
   harness.app.native,
-  harness.app.improve,
+  harness.app.improve.result,
   harness.app.report,
   harness.infra.folder,
   harness.infra.process,

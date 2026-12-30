@@ -19,6 +19,7 @@ uses
   mormot.db.raw.sqlite3.static,
   harness.dom.bench,
   harness.app.improve,
+  harness.app.improve.result,
   harness.app.report,
   harness.infra.store.orm,
   harness.serv.demo,

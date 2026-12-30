@@ -13,7 +13,7 @@ uses
   mormot.core.text,
   harness.dom.flow,
   harness.dom.bench,
-  harness.app.improve;
+  harness.app.improve.result;
 
 type
   /// figures of all tasks for one improvement mode

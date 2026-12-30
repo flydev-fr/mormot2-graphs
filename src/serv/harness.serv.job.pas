@@ -35,6 +35,7 @@ uses
   harness.app.flow,
   harness.app.session,
   harness.app.improve,
+  harness.app.improve.result,
   harness.app.report,
   harness.infra.store.orm,
   harness.serv.demo,
