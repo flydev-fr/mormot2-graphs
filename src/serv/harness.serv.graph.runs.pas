@@ -32,6 +32,8 @@ uses
   harness.app.session,
   harness.app.graph,
   harness.app.graph.guard,
+  harness.dom.graph.version,
+  harness.app.graph.version,
   harness.serv.graph.job,
   harness.serv.graph.secrets;
 
@@ -62,7 +64,8 @@ type
     procedure SetAttempts(aValue: integer);
     function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
       const aNode: RawUtf8; aDraft: boolean;
-      aCaller: TGraphCaller = gcUser): Int64;
+      aCaller: TGraphCaller = gcUser; const aOrigin: RawUtf8 = '';
+      const aAuthor: RawUtf8 = ''): Int64;
   public
     /// to be set to TAgentRunner.OnEvent, to follow what the agents do
     procedure AgentEvent(const aEvent: TAgentEvent);
@@ -82,6 +85,10 @@ type
     function WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
     function StartHandler(const aName: RawUtf8; const aInput: variant;
       aToApprove: boolean): Int64; override;
+    /// StartByAgent and StopByAgent, for who knows the user of the agent
+    function StartFor(const aName: RawUtf8; const aInput: variant;
+      aDraft: boolean; const aBy: TGraphBy): Int64;
+    procedure StopFor(aRun: Int64; const aBy: TGraphBy);
     // IGraphService methods
     function Start(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
@@ -89,9 +96,12 @@ type
       aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8): Int64;
+    function StartByAgent(const aName: RawUtf8; const aInput: variant;
+      aDraft: boolean; const aOrigin: RawUtf8): Int64;
     procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
       const aNote: RawUtf8);
     procedure Stop(aRun: Int64);
+    procedure StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
@@ -198,6 +208,7 @@ end;
 function TGraphRunHost.Recover: integer;
 var
   runs: TInt64DynArray;
+  rec: TOrmGraphRun;
   input: variant;
   i: PtrInt;
 begin
@@ -206,13 +217,23 @@ begin
   runs := fWaited;
   fWaited := nil;
   fLock.UnLock;
-  for i := 0 to high(runs) do
-    try
-      Start('', input, runs[i]);
-      inc(result);
-    except
-      // its graph was removed, or is not valid any more: it stays interrupted
-    end;
+  rec := TOrmGraphRun.Create;
+  try
+    for i := 0 to high(runs) do
+      try
+        if not fDatabase.Graphs.LoadRun(runs[i], rec) then
+          continue;
+        // the run of an agent is still its own
+        Launch('', input, runs[i], '', {draft=}false, gcUser, rec.Origin,
+          rec.Author);
+        inc(result);
+      except
+        // its graph was removed, or is not valid any more: it stays
+        // interrupted
+      end;
+  finally
+    rec.Free;
+  end;
 end;
 
 function TGraphRunHost.GetConcurrency: integer;
@@ -386,9 +407,61 @@ begin
   result := Launch(aName, aInput, aRun, aNode, {draft=}true);
 end;
 
+// who calls for an agent has to say so
+procedure NeedAgent(const aBy: TGraphBy);
+begin
+  if not IsAgentOrigin(aBy.Origin) then
+    EGraph.RaiseUtf8('[%] is not the origin of an agent: it should begin ' +
+      'with [%]', [aBy.Origin, GRAPH_AGENT]);
+end;
+
+function TGraphRunHost.StartFor(const aName: RawUtf8; const aInput: variant;
+  aDraft: boolean; const aBy: TGraphBy): Int64;
+begin
+  NeedAgent(aBy);
+  result := Launch(aName, aInput, 0, '', aDraft, gcUser, aBy.Origin,
+    aBy.Author);
+end;
+
+function TGraphRunHost.StartByAgent(const aName: RawUtf8;
+  const aInput: variant; aDraft: boolean; const aOrigin: RawUtf8): Int64;
+begin
+  result := StartFor(aName, aInput, aDraft, GraphBy('', aOrigin));
+end;
+
+procedure TGraphRunHost.StopFor(aRun: Int64; const aBy: TGraphBy);
+var
+  rec: TOrmGraphRun;
+begin
+  NeedAgent(aBy);
+  rec := TOrmGraphRun.Create;
+  try
+    if not fDatabase.Graphs.LoadRun(aRun, rec) then
+      EGraph.RaiseUtf8('Unknown run %', [aRun]);
+    if not IsAgentOrigin(rec.Origin) then
+      EGraph.RaiseUtf8('No agent started the run %: only a user stops it',
+        [aRun]);
+    // the name of an agent is what it says: it only tells the agents of a
+    // same user apart, where nobody logs in
+    if not IdemPropNameU(rec.Author, aBy.Author) or
+       ((aBy.Author = '') and
+        (rec.Origin <> aBy.Origin)) then
+      EGraph.RaiseUtf8('Another agent started the run %: only this one, or ' +
+        'a user, stops it', [aRun]);
+  finally
+    rec.Free;
+  end;
+  Stop(aRun);
+end;
+
+procedure TGraphRunHost.StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
+begin
+  StopFor(aRun, GraphBy('', aOrigin));
+end;
+
 function TGraphRunHost.Launch(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8; aDraft: boolean;
-  aCaller: TGraphCaller): Int64;
+  aCaller: TGraphCaller; const aOrigin, aAuthor: RawUtf8): Int64;
 var
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
@@ -444,6 +517,9 @@ begin
       end;
       rec.Graph := name;
       rec.State := grRunning;
+      // a user who executes the run of an agent again makes it its own
+      rec.Origin := aOrigin;
+      rec.Author := aAuthor;
       rec.Error := '';
       if (aRun = 0) or
          not VarIsEmptyOrNull(aInput) then
@@ -602,7 +678,9 @@ begin
     'usd', aRun.Usd,
     'input', aRun.Input,
     'startedAt', aRun.StartedAt,
-    'endedAt', aRun.EndedAt]);
+    'endedAt', aRun.EndedAt,
+    'origin', aRun.Origin,
+    'author', aRun.Author]);
 end;
 
 function TGraphRunHost.Run(aRun: Int64): variant;

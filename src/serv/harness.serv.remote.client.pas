@@ -69,8 +69,11 @@ type
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant; aRun: Int64; const aNode: RawUtf8): Int64;
+    function StartByAgent(const aName: RawUtf8; const aInput: variant;
+      aDraft: boolean; const aOrigin: RawUtf8): Int64;
     procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean; const aNote: RawUtf8);
     procedure Stop(aRun: Int64);
+    procedure StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
@@ -394,6 +397,18 @@ begin
   end;
 end;
 
+function TGraphProxy.StartByAgent(const aName: RawUtf8;
+  const aInput: variant; aDraft: boolean; const aOrigin: RawUtf8): Int64;
+begin
+  result := 0;
+  try
+    result := fRemote.StartByAgent(aName, aInput, aDraft, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
 procedure TGraphProxy.Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean; const aNote: RawUtf8);
 begin
   try
@@ -408,6 +423,16 @@ procedure TGraphProxy.Stop(aRun: Int64);
 begin
   try
     fRemote.Stop(aRun);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
+begin
+  try
+    fRemote.StopByAgent(aRun, aOrigin);
   except
     on E: Exception do
       Fail(E);

@@ -146,17 +146,28 @@ type
     // - the other nodes stay pending, and the run completes without them
     function StartUpTo(const aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8): Int64;
+    /// as Start, or StartDraft with aDraft, for an agent: always a new run
+    // - aOrigin says which agent, and begins with 'mcp' as for SaveVersion:
+    // Run and Runs give it as "origin", with its user as "author"
+    function StartByAgent(const aName: RawUtf8; const aInput: variant;
+      aDraft: boolean; const aOrigin: RawUtf8): Int64;
     /// answer an approval node which is waiting
     // - raise EGraph if this node of this run asked nothing
     procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
       const aNote: RawUtf8);
     /// no new node is started - running ones are not interrupted
     procedure Stop(aRun: Int64);
+    /// as Stop, for an agent: only a run which StartByAgent started, for the
+    // same user - and for the same aOrigin where the users do not log in
+    // - raise EGraph for any other run
+    procedure StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
     /// the events of a run of this process after a sequence number, as an
     // array of objects with "seq" and "kind": "node", "agent", "state",
     // "approval", or "child" for a node of a graph called by the "parent" node
     function Events(aRun: Int64; aAfter: integer): variant;
     /// the state of a run and of its nodes, from the journal
+    // - "origin" and "author" are the agent which started it and its user:
+    // both are '' for a run which no agent started
     // - returns null if there is no such run
     function Run(aRun: Int64): variant;
     /// the last runs of a graph, or of all graphs if aName is ''

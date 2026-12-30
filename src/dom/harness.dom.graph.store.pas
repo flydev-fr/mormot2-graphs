@@ -123,6 +123,7 @@ type
     fError: RawUtf8;
     fUsd: double;
     fStartedAt, fEndedAt: TUnixMSTime;
+    fOrigin, fAuthor: RawUtf8;
   published
     /// the TOrmGraph.Name
     property Graph: RawUtf8 index 250
@@ -154,6 +155,13 @@ type
     /// how many times it was executed
     property Execution: integer
       read fExecution write fExecution;
+    /// the agent which started its last execution, e.g. 'mcp:claude' - ''
+    // for a user, a trigger, or the failure of another graph
+    property Origin: RawUtf8 index 100
+      read fOrigin write fOrigin;
+    /// the user this agent works for - '' without an agent
+    property Author: RawUtf8 index 100
+      read fAuthor write fAuthor;
   end;
   TOrmGraphRunObjArray = array of TOrmGraphRun;
 

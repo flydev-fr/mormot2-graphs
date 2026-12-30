@@ -294,7 +294,7 @@ begin
     g.AddNode('slow', 'test.echo', '{"text":"working"}');
     g.AddLink('t', 'out', 'slow', 'in');
     svc.Save('busy', g.ToVariant);
-    ask := svc.Start('ask', input, 0);
+    ask := svc.StartByAgent('ask', input, {draft=}false, 'mcp:a');
     Check(Asked(ask));
     waited := svc.Start('wait', input, 0);
     // a node which waits is stored at once, not with the next one
@@ -320,6 +320,7 @@ begin
     Check(Asked(ask), 'asks again');
     CheckEqual(_Safe(res)^.U['state'], 'running');
     CheckEqual(_Safe(res)^.I['execution'], 2);
+    CheckEqual(_Safe(res)^.U['origin'], 'mcp:a', 'still the one of its agent');
     svc.Decide(ask, 'ask', true, 'ok');
     Check(impl.WaitFor(ask, 10000));
     res := svc.Run(ask);

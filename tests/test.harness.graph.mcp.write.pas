@@ -637,6 +637,50 @@ begin
     res := Call('stop_run', FormatUtf8('{"run":%}', [id]));
     Check(_Safe(res)^.U['state'] <> 'running', fText);
     Check(_Safe(res)^.U['state'] <> 'completed', fText);
+    // the one of a user is not stopped by an agent
+    id := fService.Start('slow', _ObjFast([]), 0);
+    Check(Refused('stop_run', FormatUtf8('{"run":%}', [id]),
+      'No agent started the run'), fText);
+    CheckEqual(_Safe(fService.Run(id))^.U['state'], 'running');
+    fService.Stop(id);
+    Check(fImpl.WaitFor(id, 15000));
+    // nor the one of another agent, where nobody logs in
+    res := Call('run_graph', '{"name":"slow"}');
+    id := _Safe(res)^.I['run'];
+    Call('get_run', FormatUtf8('{"run":%}', [id]));
+    Check(PosEx('"origin":"mcp:test","author":""', fText) > 0, fText);
+    Call('list_runs', '{"graph":"slow","limit":1}');
+    Check(PosEx('"origin":"mcp:test"', fText) > 0, fText);
+    fClient := 'other';
+    Check(Refused('stop_run', FormatUtf8('{"run":%}', [id]),
+      'Another agent started the run'), fText);
+    CheckEqual(_Safe(fService.Run(id))^.U['state'], 'running');
+    fClient := 'test';
+    Call('stop_run', FormatUtf8('{"run":%}', [id]));
+    Check(not fFailed, fText);
+    Check(fImpl.WaitFor(id, 15000));
+    // a user who executes it again makes it its own
+    fService.Start('', _ObjFast([]), id);
+    Check(Refused('stop_run', FormatUtf8('{"run":%}', [id]),
+      'No agent started the run'), fText);
+    CheckEqual(_Safe(fService.Run(id))^.U['origin'], '');
+    fService.Stop(id);
+    Check(fImpl.WaitFor(id, 15000));
+    // who calls for an agent says so
+    try
+      fService.StartByAgent('slow', _ObjFast([]), false, 'editor');
+      Check(false, 'not an agent');
+    except
+      on E: EGraph do
+        Check(PosEx('not the origin of an agent', StringToUtf8(E.Message)) > 0);
+    end;
+    try
+      fService.StopByAgent(id, '');
+      Check(false, 'not an agent');
+    except
+      on E: EGraph do
+        Check(PosEx('not the origin of an agent', StringToUtf8(E.Message)) > 0);
+    end;
   finally
     CloseServer;
   end;
@@ -812,6 +856,7 @@ var
   server: TGraphServer;
   local: TGraphMcpServer;
   res: variant;
+  id: Int64;
   i: PtrInt;
 
   /// the tools with the rights of this user
@@ -896,10 +941,29 @@ begin
     // an operator runs, and does not write
     As_('oscar');
     CheckEqual(RunIt('shared'), '');
+    Check(Refused('run_graph', '{"name":"shared","draft":true}',
+      'role of this user'), fText);
     Call('patch_graph', '{"name":"shared","base":1,"operations":[' +
       '{"op":"set_title","id":"n","title":"x"}]}');
     Check(fFailed, fText);
     CheckEqual(_Safe(fService.Load('shared'))^.I['version'], 1);
+    // a run belongs to the user whose agent started it, whatever this agent
+    // says of itself
+    fService.Save('slow', _JsonFast(One('test.echo', '{"text":"x"}')));
+    fEcho.DelayMs := 20000;
+    res := Call('run_graph', '{"name":"slow"}');
+    id := _Safe(res)^.I['run'];
+    Check(id > 0, fText);
+    As_('eddy');
+    Check(Refused('stop_run', FormatUtf8('{"run":%}', [id]),
+      'Another agent started the run'), fText);
+    CheckEqual(_Safe(fService.Run(id))^.U['state'], 'running');
+    CheckEqual(_Safe(fService.Run(id))^.U['author'], 'oscar');
+    As_('oscar');
+    fClient := 'renamed';
+    Call('stop_run', FormatUtf8('{"run":%}', [id]));
+    Check(not fFailed, fText);
+    Check(fImpl.WaitFor(id, 15000));
     // what can not be connected to
     NoServer('127.0.0.1', 'eddy', 'PW_eddy', 'the address and the port');
     NoServer('example.org:443', 'eddy', 'PW_eddy', 'only reached with https');

@@ -300,7 +300,7 @@ With `graph:read`:
 | `list_versions` | `name`, `limit` (20, at most 100) | the versions, the last first: when, by whom, by which program (`origin`), approved or not |
 | `get_version` | `name`, `version` | what a graph was |
 | `validate_graph` | `graph` | the list of what is wrong, empty when it is valid; nothing is stored |
-| `list_runs` | `graph`, `limit` (20, at most 100) | the last runs of a graph |
+| `list_runs` | `graph`, `limit` (20, at most 100) | the last runs of a graph, with the agent (`origin`) which started each and its user (`author`) |
 | `get_run` | `run`, `node`, `definition` | one run, with the state, output and error of each node; a long value is cut unless `node` names its node |
 
 With `graph:write`:
@@ -316,7 +316,7 @@ With `graph:run`:
 | tool | arguments | does |
 |---|---|---|
 | `run_graph` | `name`, `input`, `draft` | starts what is published, or the draft; gives the number of the run at once |
-| `stop_run` | `run` | stops a run |
+| `stop_run` | `run` | stops a run which the same caller started with `run_graph`, and no other one |
 
 `base` is the version which the agent read: nothing is written if the graph changed since. What is written of an active graph is its draft, and a graph which is not valid is refused with what is wrong. An operation of `patch_graph` is one of `add_node` (`node`), `remove_node` (`id`), `set_params` (`id`, `params`), `set_settings` (`id`, `settings`), `set_title` (`id`, `title`), `rename_node` (`id`, `to`), `move_node` (`id`, `x`, `y`), `connect` and `disconnect` (`from`, `to`, `fromPort`, `toPort`), `set_graph_settings` (`settings`):
 
@@ -325,6 +325,8 @@ With `graph:run`:
  {"op":"connect","from":"start","to":"get"},
  {"op":"set_params","id":"write","params":{"value":"{{$get.status}}","old":null}}]
 ```
+
+A run keeps the agent which started it: `origin` is `mcp:<its name>` and `author` its user, both void for a user or a trigger. `stop_run` only stops a run of the same user; where the agents do not log in, of the same `origin` too. This name is only what the agent says of itself: it avoids a mistake, not a lie. A user stops any run, and one which a user executes again is not the one of the agent any more.
 
 `null` removes a parameter or a setting. What is not named stays as it is, also what the agent only saw as `***`.
 

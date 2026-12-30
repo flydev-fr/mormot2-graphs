@@ -6,7 +6,7 @@ unit harness.serv.graph.mcp.run;
   *****************************************************************************
 
     - TRunGraphTool: run_graph starts a graph
-    - TStopRunTool: stop_run stops a run
+    - TStopRunTool: stop_run stops a run which the same agent started
 
     What an agent wrote and no user approved is refused by the service itself
     when it does more than compute: see harness.app.graph.guard. These tools
@@ -76,15 +76,11 @@ function TRunGraphTool.Work(const aService: IGraphService;
   aArgs: PDocVariantData): variant;
 var
   name: RawUtf8;
-  input: variant;
   run: Int64;
 begin
   name := aArgs^.U['name'];
-  input := Member(aArgs, 'input');
-  if aArgs^.B['draft'] then
-    run := aService.StartDraft(name, input, {run=}0)
-  else
-    run := aService.Start(name, input, {run=}0);
+  run := aService.StartByAgent(name, Member(aArgs, 'input'),
+    aArgs^.B['draft'], McpOrigin);
   result := _ObjFast([
     'name', name,
     'run', run,
@@ -99,9 +95,9 @@ constructor TStopRunTool.Create(aServer: TMcpServer;
 begin
   inherited Create(aServer, aSource);
   Define(gsRun, 'stop_run', [
-    'Stops a run: no other node of it is started, and the ones which are being executed end by themselves. Gives the state of the run now: call get_run for its end.'],
+    'Stops a run which you started with run_graph, and no other one: no other node of it is started, and the ones which are being executed end by themselves. Gives the state of the run now: call get_run for its end.'],
     '{"run":{"type":"integer","description":"the number of the run, as ' +
-    'run_graph or list_runs gives it"}}', 'run');
+    'run_graph gives it"}}', 'run');
 end;
 
 function TStopRunTool.Work(const aService: IGraphService;
@@ -118,7 +114,7 @@ begin
     EGraph.RaiseUtf8('There is no run %: list_runs gives them', [id]);
   if _Safe(run)^.U['state'] = 'running' then
   begin
-    aService.Stop(id);
+    aService.StopByAgent(id, McpOrigin);
     run := aService.Run(id);
   end;
   result := _ObjFast([

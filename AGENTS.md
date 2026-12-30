@@ -138,6 +138,8 @@ end;
 - What an agent writes goes through `SaveVersion` or `RestoreVersion` with the version it read and `McpOrigin`, after
   the checks of `TGraphWriteTool` (`***`, `AllowRun`, a typed secret, `program`, validity). A new parameter which
   starts a program goes in `PROGRAM_PARAMS`.
+- A tool starts and stops a run with `StartByAgent` and `StopByAgent` and `McpOrigin`, never with `Start` nor `Stop`: the
+  run keeps who started it, and its agent stops no other one. The gate gives the user (`StartFor`, `StopFor`).
 - The name of the client is only known by the transport (`SetMcpCaller`): a new one has to go through `TGraphMcpTalk`.
 - Codex begins with `initialize` over HTTP, Claude Code with `server/discover`: keep both. The HTTP transport of
   mormot2-ai only knows the second one.

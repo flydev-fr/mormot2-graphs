@@ -78,6 +78,7 @@ type
     fSafe: TLightLock;
     fRuns: TInt64DynArray;
     fRunGraphs: TRawUtf8DynArray;
+    function Writes(const aUser: RawUtf8): boolean;
     procedure Who(out aUser: RawUtf8; out aAdmin: boolean);
     function Sees(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: RawUtf8): boolean;
@@ -118,8 +119,11 @@ type
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function StartUpTo(const aName: RawUtf8; const aInput: variant; aRun: Int64; const aNode: RawUtf8): Int64;
+    function StartByAgent(const aName: RawUtf8; const aInput: variant;
+      aDraft: boolean; const aOrigin: RawUtf8): Int64;
     procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean; const aNote: RawUtf8);
     procedure Stop(aRun: Int64);
+    procedure StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
     function Events(aRun: Int64; aAfter: integer): variant;
     function Run(aRun: Int64): variant;
     function Runs(const aName: RawUtf8; aLimit: integer): variant;
@@ -158,7 +162,7 @@ const
   ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
     'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons',
-    'Start,Decide,Stop',
+    'Start,Decide,Stop,StartByAgent,StopByAgent',
     'Save,Remove,Activate,Share,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
@@ -587,6 +591,33 @@ begin
   result := fService.StartUpTo(aName, aInput, aRun, aNode);
 end;
 
+function TGraphGate.Writes(const aUser: RawUtf8): boolean;
+var
+  i: PtrInt;
+begin
+  fSafe.Lock;
+  i := FindPropName(fNames, aUser);
+  result := (i >= 0) and
+            (fRoles[i] >= grEditor);
+  fSafe.UnLock;
+end;
+
+function TGraphGate.StartByAgent(const aName: RawUtf8; const aInput: variant;
+  aDraft: boolean; const aOrigin: RawUtf8): Int64;
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
+  Need(aName);
+  Who(user, admin);
+  // as StartDraft, which is not for an operator
+  if aDraft and
+     not admin and
+     not Writes(user) then
+    EGraph.RaiseU('The role of this user does not allow it to start a draft');
+  result := fService.StartFor(aName, aInput, aDraft, GraphBy(user, aOrigin));
+end;
+
 procedure TGraphGate.Decide(aRun: Int64; const aNode: RawUtf8;
   aApproved: boolean; const aNote: RawUtf8);
 begin
@@ -598,6 +629,16 @@ procedure TGraphGate.Stop(aRun: Int64);
 begin
   NeedRun(aRun);
   fService.Stop(aRun);
+end;
+
+procedure TGraphGate.StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
+  NeedRun(aRun);
+  Who(user, admin);
+  fService.StopFor(aRun, GraphBy(user, aOrigin));
 end;
 
 function TGraphGate.Events(aRun: Int64; aAfter: integer): variant;
