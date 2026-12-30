@@ -7,6 +7,8 @@ unit harness.serv.graph.mcp.tool;
 
     - TGraphMcpScope: the rights an agent is given
     - IGraphSource: where the tools find the service, for the time of a call
+    - TGraphGrantedSource: one whose user gives and takes back the rights
+      while the tools are served
     - TGraphMcpTool: parent of each tool
     - McpCaller: the program which calls, as it says itself
 
@@ -24,6 +26,7 @@ uses
   sysutils,
   variants,
   mormot.core.base,
+  mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.datetime,
@@ -65,6 +68,38 @@ type
     constructor Create(const aService: IGraphService); reintroduce;
     // IGraphSource methods
     procedure Open(out aService: IGraphService; out aKeep: IInterface);
+  end;
+
+  /// what a source may also be: one which says what is allowed right now
+  // - asked at each call, after the rights the tools were registered with
+  IGraphGrant = interface
+    ['{0B9D3F52-6C1E-4A87-9E24-7D5F1C8A3B60}']
+    /// false, with the reason for the model, if this right is not given now
+    function Granted(aScope: TGraphMcpScope; out aWhy: RawUtf8): boolean;
+  end;
+
+  /// a service whose user sits at this computer, and gives or takes back the
+  // rights of an agent while it works
+  // - thread-safe
+  TGraphGrantedSource = class(TGraphSource, IGraphSource, IGraphGrant)
+  protected
+    fSafe: TLightLock;
+    fScopes: TGraphMcpScopes;
+    fRefusal: RawUtf8;
+  public
+    /// aRefusal is told to the model for a right which is not in aScopes: it
+    // may say where the user gives it
+    constructor Create(const aService: IGraphService; aScopes: TGraphMcpScopes;
+      const aRefusal: RawUtf8); reintroduce;
+    /// what is allowed from now on, also to the agent which is working
+    procedure Grant(aScopes: TGraphMcpScopes);
+    /// forget the service: each later call is refused
+    // - one which is being answered keeps it until its end
+    procedure Close;
+    // IGraphSource methods
+    procedure Open(out aService: IGraphService; out aKeep: IInterface);
+    // IGraphGrant methods
+    function Granted(aScope: TGraphMcpScope; out aWhy: RawUtf8): boolean;
   end;
 
   /// one tool over the graphs
@@ -348,6 +383,57 @@ begin
 end;
 
 
+{ TGraphGrantedSource }
+
+constructor TGraphGrantedSource.Create(const aService: IGraphService;
+  aScopes: TGraphMcpScopes; const aRefusal: RawUtf8);
+begin
+  inherited Create(aService);
+  fScopes := aScopes;
+  fRefusal := aRefusal;
+end;
+
+procedure TGraphGrantedSource.Grant(aScopes: TGraphMcpScopes);
+begin
+  fSafe.Lock;
+  fScopes := aScopes;
+  fSafe.UnLock;
+end;
+
+procedure TGraphGrantedSource.Close;
+var
+  service: IGraphService;
+begin
+  fSafe.Lock;
+  service := fService;
+  fService := nil;
+  fSafe.UnLock;
+  // released out of the lock: it may be the last one
+  service := nil;
+end;
+
+procedure TGraphGrantedSource.Open(out aService: IGraphService;
+  out aKeep: IInterface);
+begin
+  aKeep := nil;
+  fSafe.Lock;
+  aService := fService;
+  fSafe.UnLock;
+  if aService = nil then
+    EGraph.RaiseU('The graphs were closed by their user');
+end;
+
+function TGraphGrantedSource.Granted(aScope: TGraphMcpScope;
+  out aWhy: RawUtf8): boolean;
+begin
+  fSafe.Lock;
+  result := aScope in fScopes;
+  fSafe.UnLock;
+  if not result then
+    FormatUtf8('% is not given: %', [GRAPH_SCOPE_TXT[aScope], fRefusal], aWhy);
+end;
+
+
 { TGraphMcpTool }
 
 constructor TGraphMcpTool.Create(aServer: TMcpServer;
@@ -425,6 +511,7 @@ function TGraphMcpTool.Execute(const aArgs: variant;
   const aAuthCtx: TMcpAuthContext): variant;
 var
   service: IGraphService;
+  grant: IGraphGrant;
   keep: IInterface;
   said: RawUtf8;
   failed: boolean;
@@ -437,6 +524,9 @@ begin
     raise EMcpInsufficientScope.CreateScope(GRAPH_SCOPE_TXT[fScope]);
   failed := false;
   try
+    if Supports(fSource, IGraphGrant, grant) and
+       not grant.Granted(fScope, said) then
+      EGraph.RaiseU(said);
     CheckArguments(_Safe(aArgs));
     fSource.Open(service, keep);
     try
