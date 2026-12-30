@@ -51,6 +51,7 @@ uses
   harness.serv.graph,
   harness.serv.graph.api,
   harness.serv.remote,
+  harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools;
 
 type

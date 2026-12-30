@@ -5,14 +5,15 @@ unit harness.serv.graph.mcp.tools;
 {
   *****************************************************************************
 
-    - TGraphMcpScope: the rights an agent is given
-    - IGraphSource: where the tools find the service, for the time of a call
-    - TGraphMcpTool and its classes: one tool each
+    - TListKindsTool and the others: the tools which read and check, and
+      change nothing
+    - GRAPH_TOOLS: these, the ones which write (harness.serv.graph.mcp.write)
+      and the ones which run (harness.serv.graph.mcp.run)
     - RegisterGraphTools: give a server the tools of some rights
 
-    The tools only know IGraphService: they are the same over the service of
-    this process and over the one of a server. Those which exist read and
-    check, and change nothing.
+    No tool removes a graph, shares it, activates it, publishes or approves
+    what is written of it, answers a question of a run, or gives a secret a
+    value: only a user does.
 
     The names, the descriptions and the schemas are read by a model: they say
     all it needs to write a graph which is right.
@@ -36,74 +37,12 @@ uses
   mormot.ai.mcp,
   harness.dom.graph.value,
   harness.serv.graph.api,
-  harness.app.graph.mask;
+  harness.app.graph.mask,
+  harness.serv.graph.mcp.tool,
+  harness.serv.graph.mcp.write,
+  harness.serv.graph.mcp.run;
 
 type
-  /// what an agent may do with the graphs
-  // - gsRead reads the kinds of nodes, the graphs and their runs, and checks
-  // a graph which is not stored
-  // - gsWrite is to store a graph, gsRun to start one, gsActivate to let its
-  // triggers start it: no tool needs them yet
-  TGraphMcpScope = (
-    gsRead,
-    gsWrite,
-    gsRun,
-    gsActivate);
-  TGraphMcpScopes = set of TGraphMcpScope;
-
-  /// where the tools find the graphs
-  IGraphSource = interface
-    ['{5D0C7E1B-94A2-4F36-8B7D-E2C61A3F9054}']
-    /// aKeep is released by the caller once it does not use aService any more
-    // - raise EGraph if the graphs can not be read now
-    procedure Open(out aService: IGraphService; out aKeep: IInterface);
-  end;
-
-  /// a service which is always there
-  TGraphSource = class(TInterfacedObject, IGraphSource)
-  protected
-    fService: IGraphService;
-  public
-    constructor Create(const aService: IGraphService); reintroduce;
-    // IGraphSource methods
-    procedure Open(out aService: IGraphService; out aKeep: IInterface);
-  end;
-
-  /// one tool over the graphs
-  // - a failure is an answer for the model, which may then do better: only a
-  // missing right is an error of the protocol
-  TGraphMcpTool = class(TInterfacedObject, IMcpTool)
-  protected
-    fServer: TMcpServer;
-    fSource: IGraphSource;
-    fScope: TGraphMcpScope;
-    fName, fDescription: RawUtf8;
-    fSchema: variant;
-    /// to be called by Create: aSchema is the "properties" of the arguments
-    procedure Define(aScope: TGraphMcpScope; const aName: RawUtf8;
-      const aDescription: array of RawUtf8; const aProperties: RawUtf8 = '{}';
-      const aRequired: RawUtf8 = '');
-    procedure CheckArguments(aArgs: PDocVariantData);
-    /// the answer of the tool - raise EGraph for what the caller did wrong
-    function Work(const aService: IGraphService;
-      aArgs: PDocVariantData): variant; virtual; abstract;
-  public
-    /// aServer is the one which has this tool: it says if its callers have
-    // to be known
-    constructor Create(aServer: TMcpServer;
-      const aSource: IGraphSource); reintroduce; virtual;
-    // IMcpTool methods
-    function GetName: RawUtf8;
-    function GetDescription: RawUtf8;
-    function GetInputSchema: variant;
-    function Execute(const aArgs: variant;
-      const aAuthCtx: TMcpAuthContext): variant;
-    /// the right this tool needs
-    property Scope: TGraphMcpScope
-      read fScope;
-  end;
-  TGraphMcpToolClass = class of TGraphMcpTool;
-
   /// list_kinds
   TListKindsTool = class(TGraphMcpTool)
   protected
@@ -174,16 +113,34 @@ type
       const aSource: IGraphSource); override;
   end;
 
+  /// list_versions
+  TListVersionsTool = class(TGraphMcpTool)
+  protected
+    function Work(const aService: IGraphService;
+      aArgs: PDocVariantData): variant; override;
+  public
+    constructor Create(aServer: TMcpServer;
+      const aSource: IGraphSource); override;
+  end;
+
+  /// get_version
+  TGetVersionTool = class(TGraphMcpTool)
+  protected
+    function Work(const aService: IGraphService;
+      aArgs: PDocVariantData): variant; override;
+  public
+    constructor Create(aServer: TMcpServer;
+      const aSource: IGraphSource); override;
+  end;
+
 const
-  /// how each right is written in a token
-  // - none contains another one: they are compared as they are, and "graph"
-  // alone gives nothing
-  GRAPH_SCOPE_TXT: array[TGraphMcpScope] of RawUtf8 = (
-    'graph:read', 'graph:write', 'graph:run', 'graph:activate');
   /// the tools which exist, whatever the right they need
-  GRAPH_TOOLS: array[0..6] of TGraphMcpToolClass = (
+  GRAPH_TOOLS: array[0..13] of TGraphMcpToolClass = (
     TListKindsTool, TDescribeKindTool, TListGraphsTool, TGetGraphTool,
-    TValidateGraphTool, TListRunsTool, TGetRunTool);
+    TValidateGraphTool, TListRunsTool, TGetRunTool, TListVersionsTool,
+    TGetVersionTool,
+    TSaveGraphTool, TPatchGraphTool, TRestoreVersionTool,
+    TRunGraphTool, TStopRunTool);
   /// how many runs list_runs gives, by default and at most
   RUNS_DEFAULT = 20;
   RUNS_MAX = 100;
@@ -199,21 +156,8 @@ const
 function RegisterGraphTools(aServer: TMcpServer; const aSource: IGraphSource;
   aScopes: TGraphMcpScopes): integer;
 
-/// some rights as they are written in a token
-function GraphScopes(aScopes: TGraphMcpScopes): TRawUtf8DynArray;
-
 
 implementation
-
-function GraphScopes(aScopes: TGraphMcpScopes): TRawUtf8DynArray;
-var
-  s: TGraphMcpScope;
-begin
-  result := nil;
-  for s := low(s) to high(s) do
-    if s in aScopes then
-      AddRawUtf8(result, GRAPH_SCOPE_TXT[s]);
-end;
 
 function RegisterGraphTools(aServer: TMcpServer; const aSource: IGraphSource;
   aScopes: TGraphMcpScopes): integer;
@@ -234,194 +178,16 @@ begin
   end;
 end;
 
-/// a time as text, which a model reads better than a number
-function TimeText(aTime: Int64): RawUtf8;
+/// the argument [limit] of a list
+function LimitOf(aArgs: PDocVariantData): integer;
 begin
-  if aTime <= 0 then
-    result := ''
-  else
-    result := UnixMSTimeToString(aTime, {expanded=}true, 'T', 'Z');
-end;
-
-/// a member of an object as a value of its own - null if it is not there
-function Member(aDoc: PDocVariantData; const aName: RawUtf8): variant;
-var
-  i: PtrInt;
-begin
-  SetVariantNull(result);
-  i := aDoc^.GetValueIndex(aName);
-  if i >= 0 then
-    result := aDoc^.Values[i];
-end;
-
-/// a value which is not longer than aMax, and than what is left for all
-function Shortened(const aValue: variant; aMax: integer;
-  var aLeft: integer): variant;
-var
-  json: RawUtf8;
-  size: PtrInt;
-begin
-  result := aValue;
-  if aMax > aLeft then
-    aMax := aLeft;
-  json := VariantSaveJson(aValue);
-  size := length(json);
-  if size > aMax then
-  begin
-    json := ValueText(aValue);
-    Utf8TruncateToLength(json, aMax);
-    result := _ObjFast([
-      'cut', true,
-      'bytes', size,
-      'begins', json]);
-    size := length(json);
-  end;
-  dec(aLeft, size);
-end;
-
-/// say where something was hidden, if anything was
-procedure AddMasked(var aAnswer: variant; aMask: TGraphMask);
-var
-  paths: variant;
-begin
-  if aMask.Paths = nil then
+  result := RUNS_DEFAULT;
+  if aArgs^.GetValueIndex('limit') < 0 then
     exit;
-  TDocVariantData(paths).InitArrayFrom(aMask.Paths, JSON_FAST);
-  _Safe(aAnswer)^.AddValue('masked', paths);
-end;
-
-
-{ TGraphSource }
-
-constructor TGraphSource.Create(const aService: IGraphService);
-begin
-  inherited Create;
-  fService := aService;
-end;
-
-procedure TGraphSource.Open(out aService: IGraphService;
-  out aKeep: IInterface);
-begin
-  aService := fService;
-  aKeep := nil;
-end;
-
-
-{ TGraphMcpTool }
-
-constructor TGraphMcpTool.Create(aServer: TMcpServer;
-  const aSource: IGraphSource);
-begin
-  inherited Create;
-  fServer := aServer;
-  fSource := aSource;
-end;
-
-procedure TGraphMcpTool.Define(aScope: TGraphMcpScope; const aName: RawUtf8;
-  const aDescription: array of RawUtf8; const aProperties, aRequired: RawUtf8);
-var
-  required: TRawUtf8DynArray;
-  names: variant;
-  i: PtrInt;
-begin
-  fScope := aScope;
-  fName := aName;
-  fDescription := '';
-  for i := 0 to high(aDescription) do
-  begin
-    if i > 0 then
-      fDescription := fDescription + #10;
-    fDescription := fDescription + aDescription[i];
-  end;
-  required := nil;
-  CsvToRawUtf8DynArray(pointer(aRequired), required);
-  TDocVariantData(names).InitArrayFrom(required, JSON_FAST);
-  fSchema := _ObjFast([
-    'type', 'object',
-    'properties', _JsonFast(aProperties),
-    'required', names,
-    'additionalProperties', false]);
-end;
-
-function TGraphMcpTool.GetName: RawUtf8;
-begin
-  result := fName;
-end;
-
-function TGraphMcpTool.GetDescription: RawUtf8;
-begin
-  result := fDescription;
-end;
-
-function TGraphMcpTool.GetInputSchema: variant;
-begin
-  // a copy: some clients need it changed, and the calls are concurrent
-  result := DetachedCopy(fSchema);
-end;
-
-procedure TGraphMcpTool.CheckArguments(aArgs: PDocVariantData);
-var
-  known, needed: PDocVariantData;
-  value: variant;
-  i: PtrInt;
-begin
-  known := _Safe(fSchema)^.O['properties'];
-  for i := 0 to aArgs^.Count - 1 do
-    if known^.GetValueIndex(aArgs^.Names[i]) < 0 then
-      EGraph.RaiseUtf8('% has no argument [%]: it takes %', [fName,
-        aArgs^.Names[i], RawUtf8ArrayToCsv(known^.GetNames, ', ')]);
-  needed := _Safe(fSchema)^.A['required'];
-  for i := 0 to needed^.Count - 1 do
-  begin
-    value := Member(aArgs, VariantToUtf8(needed^.Values[i]));
-    if VarIsEmptyOrNull(value) or
-       (ValueText(value) = '') then
-      EGraph.RaiseUtf8('% needs the argument [%]', [fName, needed^.Values[i]]);
-  end;
-end;
-
-function TGraphMcpTool.Execute(const aArgs: variant;
-  const aAuthCtx: TMcpAuthContext): variant;
-var
-  service: IGraphService;
-  keep: IInterface;
-  said: RawUtf8;
-  failed: boolean;
-begin
-  // an agent which is known has the rights of its token, and no other one
-  // - the context is not trusted to say by itself that nobody is known
-  if fServer.IsProtected and
-     not McpScopeSatisfied(aAuthCtx.Scopes, GRAPH_SCOPE_TXT[fScope],
-       {hierarchical=}false) then
-    raise EMcpInsufficientScope.CreateScope(GRAPH_SCOPE_TXT[fScope]);
-  failed := false;
-  try
-    CheckArguments(_Safe(aArgs));
-    fSource.Open(service, keep);
-    try
-      said := VariantSaveJson(Work(service, _Safe(aArgs)));
-    finally
-      // the service first: it uses what is kept
-      service := nil;
-      keep := nil;
-    end;
-  except
-    on E: Exception do
-    begin
-      failed := true;
-      if E is EGraph then
-        said := MaskText(StringToUtf8(E.Message))
-      else
-        // it may have the address of a server, or a value: not for an agent
-        said := FormatUtf8('% failed (%): the log of the server may have ' +
-          'the reason', [fName, E.ClassType]);
-    end;
-  end;
-  result := _ObjFast([
-    'content', _ArrFast([
-      _ObjFast(['type', 'text', 'text', said])])]);
-  if failed then
-    _Safe(result)^.AddValue('isError', true);
+  result := NumberOf(aArgs, 'limit');
+  if (result < 1) or
+     (result > RUNS_MAX) then
+    EGraph.RaiseUtf8('[limit] is a number from 1 to %', [RUNS_MAX]);
 end;
 
 
@@ -433,7 +199,7 @@ begin
   inherited Create(aServer, aSource);
   Define(gsRead, 'list_kinds', [
     'Lists the kinds of nodes a graph can be made of, each with one line on what it does.',
-    'A graph is a workflow: nodes which each do one thing, joined by links which carry JSON values. Start here before writing a graph, then call describe_kind for each kind you use: its parameters can not be guessed.',
+    'A graph is a workflow: nodes which each do one thing, joined by links which carry JSON values. "harmless" is true for a kind which only computes, waits or reads public addresses: a graph you write is executed at once if it only has such nodes and names no secret, and otherwise once a user approved it. Start here before writing a graph, then call describe_kind for each kind you use: its parameters can not be guessed.',
     'Kinds named trigger.* start a graph; the other ones receive what the nodes before them give.']);
 end;
 
@@ -453,7 +219,8 @@ begin
       'kind', kind^.U['id'],
       'title', kind^.U['title'],
       'category', kind^.U['category'],
-      'help', kind^.U['description']]));
+      'help', kind^.U['description'],
+      'harmless', kind^.B['harmless']]));
   end;
   result := _ObjFast(['kinds', list]);
 end;
@@ -517,6 +284,7 @@ begin
     'help', kind^.U['help'],
     'inputs', Member(kind, 'inputs'),
     'outputs', Member(kind, 'outputs'),
+    'harmless', kind^.B['harmless'],
     'fields', fields]);
   if kind^.A['gives']^.Count > 0 then
     _Safe(result)^.AddValue('gives', Member(kind, 'gives'));
@@ -531,7 +299,8 @@ begin
   inherited Create(aServer, aSource);
   Define(gsRead, 'list_graphs', [
     'Lists the stored graphs: their name, whether they are active (their triggers start them), whether they have a draft, when they were last written (UTC) and the kinds of their triggers.',
-    'A graph which is active executes what was published; its draft is what is being written, and is not executed by its triggers.']);
+    'A graph which is active executes what was published; its draft is what is being written, and is not executed by its triggers.',
+    '"approved" is false when an agent wrote what is written of it, and no user approved it since.']);
 end;
 
 function TListGraphsTool.Work(const aService: IGraphService;
@@ -560,7 +329,8 @@ begin
   inherited Create(aServer, aSource);
   Define(gsRead, 'get_graph', [
     'Gives a stored graph, in the form which validate_graph describes. When the graph has a draft, the draft is given.',
-    'A secret which was typed in the graph is replaced by *** and "masked" says where: a graph with *** is not the stored one, and should not be stored in its place.'],
+    '"version" is the number to give as "base" to the tools which write it. "approved" is false when an agent wrote it and no user approved it since: "toApprove" then says what it does which needs it.',
+    'A secret which was typed in the graph is replaced by *** and "masked" says where: such a graph is not the stored one, and save_graph refuses it. Change it with patch_graph, which keeps what you do not name.'],
     '{"name":{"type":"string","description":"the name of the graph, as ' +
     'list_graphs gives it"}}', 'name');
 end;
@@ -570,21 +340,85 @@ function TGetGraphTool.Work(const aService: IGraphService;
 var
   graph: variant;
   name: RawUtf8;
-  mask: TGraphMask;
 begin
   name := aArgs^.U['name'];
   graph := aService.Load(name);
   if not _Safe(graph)^.IsObject then
     EGraph.RaiseUtf8('There is no graph [%]: list_graphs gives them', [name]);
-  mask := TGraphMask.Create(aService.Catalog);
-  try
-    result := _ObjFast([
-      'name', name,
-      'graph', mask.Hide(graph)]);
-    AddMasked(result, mask);
-  finally
-    mask.Free;
+  result := GraphAnswer(aService, name, graph);
+  AddApproval(result, aService, name);
+end;
+
+
+{ TListVersionsTool }
+
+constructor TListVersionsTool.Create(aServer: TMcpServer;
+  const aSource: IGraphSource);
+begin
+  inherited Create(aServer, aSource);
+  Define(gsRead, 'list_versions', [
+    'Lists the versions of a graph, the newest first: each change of a graph is one. number, savedAt (UTC), author (the user), origin (editor, or mcp:<program> for an agent), draft (true if its triggers did not execute it), restored (the version whose content it has again, or 0), approved (false for what an agent wrote and no user approved), approvedBy and approvedAt.',
+    'Then get_version gives what the graph was, and restore_version writes it again.'],
+    FormatUtf8('{"name":{"type":"string","description":"the name of the ' +
+    'graph"},"limit":{"type":"integer","minimum":1,"maximum":%,' +
+    '"description":"how many versions, % by default"}}',
+    [RUNS_MAX, RUNS_DEFAULT]), 'name');
+end;
+
+function TListVersionsTool.Work(const aService: IGraphService;
+  aArgs: PDocVariantData): variant;
+var
+  name: RawUtf8;
+  list: variant;
+  one: PDocVariantData;
+  i: PtrInt;
+begin
+  name := aArgs^.U['name'];
+  list := aService.Versions(name, LimitOf(aArgs));
+  if (_Safe(list)^.Count = 0) and
+     (FindRawUtf8(aService.Names, name) < 0) then
+    EGraph.RaiseUtf8('There is no graph [%]: list_graphs gives them', [name]);
+  for i := 0 to _Safe(list)^.Count - 1 do
+  begin
+    one := _Safe(_Safe(list)^.Values[i]);
+    one^.AddOrUpdateValue('savedAt',
+      RawUtf8ToVariant(TimeText(one^.I['savedAt'])));
+    one^.AddOrUpdateValue('approvedAt',
+      RawUtf8ToVariant(TimeText(one^.I['approvedAt'])));
   end;
+  result := _ObjFast([
+    'name', name,
+    'versions', list]);
+end;
+
+
+{ TGetVersionTool }
+
+constructor TGetVersionTool.Create(aServer: TMcpServer;
+  const aSource: IGraphSource);
+begin
+  inherited Create(aServer, aSource);
+  Define(gsRead, 'get_version', [
+    'Gives what a graph was at one of its versions, as get_graph does for the present one. "approved" is false if an agent wrote it and no user approved it.'],
+    '{"name":{"type":"string","description":"the name of the graph"},' +
+    '"version":{"type":"integer","description":"its number, as ' +
+    'list_versions gives it"}}', 'name,version');
+end;
+
+function TGetVersionTool.Work(const aService: IGraphService;
+  aArgs: PDocVariantData): variant;
+var
+  name: RawUtf8;
+  graph: variant;
+  version: integer;
+begin
+  name := aArgs^.U['name'];
+  version := NumberOf(aArgs, 'version');
+  graph := aService.LoadVersion(name, version);
+  if not _Safe(graph)^.IsObject then
+    EGraph.RaiseUtf8('[%] has no version %: list_versions gives them', [name,
+      version]);
+  result := GraphAnswer(aService, name, graph);
 end;
 
 
@@ -602,16 +436,7 @@ begin
     '- a node may have "settings": retries, retryDelay (seconds), retryBackoff, onError ("stop" or "continue"), cache ("never"), cacheSeconds, disabled (boolean), pin (a value which is its output, without executing it), pinRoute. The graph too: onFailure (the name of a graph to start when it fails), maxUsd.',
     '- "layout" is where an editor draws a node: keep it when you change a graph.',
     'It checks the structure, the kinds, the ports and the parameters, not that an address answers nor that a secret is stored.'],
-    '{"graph":{"type":"object","description":"the whole graph",' +
-    '"properties":{"nodes":{"type":"array","items":{"type":"object",' +
-    '"properties":{"id":{"type":"string"},"kind":{"type":"string"},' +
-    '"title":{"type":"string"},"params":{"type":"object"},' +
-    '"settings":{"type":"object"},"layout":{"type":"object"}},' +
-    '"required":["id","kind"]}},"links":{"type":"array","items":' +
-    '{"type":"object","properties":{"from":{"type":"string"},' +
-    '"fromPort":{"type":"string"},"to":{"type":"string"},' +
-    '"toPort":{"type":"string"}},"required":["from","fromPort","to",' +
-    '"toPort"]}},"settings":{"type":"object"}},"required":["nodes"]}}',
+    '{"graph":' + GRAPH_ARGUMENT + '}',
     'graph');
 end;
 
@@ -620,13 +445,9 @@ function TValidateGraphTool.Work(const aService: IGraphService;
 var
   graph: variant;
   problems: TRawUtf8DynArray;
-  list: variant;
   i: PtrInt;
 begin
-  graph := Member(aArgs, 'graph');
-  // some models write an object as a text
-  if VarIsStr(graph) then
-    graph := _Json(VariantToUtf8(graph), JSON_FAST_FLOAT);
+  graph := JsonOf(aArgs, 'graph');
   problems := nil;
   if not _Safe(graph)^.IsObject then
     AddRawUtf8(problems, 'A graph should be a JSON object')
@@ -637,10 +458,9 @@ begin
     problems := aService.Validate(graph);
   for i := 0 to high(problems) do
     problems[i] := MaskText(problems[i]);
-  TDocVariantData(list).InitArrayFrom(problems, JSON_FAST);
   result := _ObjFast([
     'valid', problems = nil,
-    'problems', list]);
+    'problems', TextsToVariant(problems)]);
 end;
 
 
@@ -665,17 +485,10 @@ var
   name: RawUtf8;
   runs, list: variant;
   run: PDocVariantData;
-  limit: Int64;
   i: PtrInt;
 begin
   name := aArgs^.U['graph'];
-  limit := RUNS_DEFAULT;
-  if aArgs^.GetValueIndex('limit') >= 0 then
-    if not VariantToInt64(Member(aArgs, 'limit'), limit) or
-       (limit < 1) or
-       (limit > RUNS_MAX) then
-      EGraph.RaiseUtf8('[limit] is a number from 1 to %', [RUNS_MAX]);
-  runs := aService.Runs(name, limit);
+  runs := aService.Runs(name, LimitOf(aArgs));
   // a graph which was removed may still have runs
   if (_Safe(runs)^.Count = 0) and
      (FindRawUtf8(aService.Names, name) < 0) then

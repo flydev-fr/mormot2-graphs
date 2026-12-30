@@ -46,6 +46,7 @@ uses
   harness.infra.native,
   harness.serv.graph,
   harness.serv.graph.api,
+  harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp,
   harness.serv.triggers,

@@ -25,6 +25,7 @@ uses
   harness.serv.graph.api,
   harness.serv.remote.client,
   harness.app.graph.mask,
+  harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp,
   test.harness.graph.utils;
@@ -192,7 +193,8 @@ begin
   OpenServer;
   g := TGraphDef.Create;
   try
-    CheckEqual(fServer.ToolCount, length(GRAPH_TOOLS));
+    CheckEqual(fServer.ToolCount, 9);
+    CheckEqual(length(GRAPH_TOOLS), 14);
     // the kinds
     res := Call('list_kinds');
     Check(not fFailed, fText);
@@ -278,7 +280,7 @@ begin
         try
           Check(length(GetDescription) > 40, GetName);
           CheckEqual(_Safe(GetInputSchema)^.U['type'], 'object', GetName);
-          Check(Scope = gsRead, 'only reads');
+          Check(Scope in [gsRead, gsWrite, gsRun], 'only a user activates');
         finally
           Free;
         end;
@@ -364,9 +366,15 @@ begin
   CheckEqual(RawUtf8ArrayToCsv(GraphScopes([gsRead, gsActivate])),
     'graph:read,graph:activate');
   // the tools of a right which was not given do not exist
+  OpenServer([gsActivate]);
+  try
+    CheckEqual(fServer.ToolCount, 0, 'only a user activates');
+  finally
+    CloseServer;
+  end;
   OpenServer([gsWrite, gsRun, gsActivate]);
   try
-    CheckEqual(fServer.ToolCount, 0);
+    CheckEqual(fServer.ToolCount, 5);
     Call('list_graphs');
     CheckEqual(fText, '', 'no such tool');
   finally
@@ -461,7 +469,7 @@ begin
       client.Open;
       Check(client.Modern);
       answer := client.Tools;
-      CheckEqual(_Safe(answer)^.Count, length(GRAPH_TOOLS));
+      CheckEqual(_Safe(answer)^.Count, fServer.ToolCount);
       Check(PosEx('"validate_graph"', VariantSaveJson(answer)) > 0);
       answer := client.Call('validate_graph', _JsonFast(
         '{"graph":{"nodes":[{"id":"a","kind":"nope"}]}}'));

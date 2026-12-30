@@ -15,6 +15,7 @@ uses
   mormot.core.os,
   mormot.core.text,
   mormot.db.raw.sqlite3.static,
+  harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp;
 
