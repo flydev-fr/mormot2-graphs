@@ -1,0 +1,352 @@
+/// the kind of node where a model works
+// - part of the harness2-pascal project
+unit harness.app.nodes.agent;
+
+{
+  *****************************************************************************
+
+    - agent: a model working on a prompt, and optionally on some stored files
+
+    Who can open the tools of a server, run a program or reach a provider is
+    given by callbacks: this unit knows none of them.
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  variants,
+  mormot.core.base,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.variants,
+  mormot.ai.llm,
+  mormot.ai.agent,
+  harness.dom.bench,
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.kinds,
+  harness.app.tools,
+  harness.app.flow,
+  harness.app.stage;
+
+type
+  /// who opens the tools of a server for an agent
+  // - aTools are the only ones the agent may call, separated by commas
+  TOnAgentTools = function(const aStore: ICredentialStore;
+    const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox of object;
+  /// who runs an agent through a program: as TCliPrograms.Proposer
+  TOnAgentProgram = function(const aProgram, aModel, aAccount: RawUtf8;
+    aMaxUsd: double; const aMcpUrl, aMcpTools: RawUtf8): IProposer of object;
+  /// who makes the client of a provider of models: 'openai' for any
+  // compatible server, or 'anthropic' - aUrl is '' for the official one
+  TOnAgentClient = function(const aKind, aUrl: RawUtf8;
+    const aKey: SpiUtf8): ILlmClient of object;
+  /// who names the model files of this computer
+  TOnAgentModels = function: TRawUtf8DynArray of object;
+  /// who says which tools a server has: as IFieldChoices.Choices
+  TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
+    const aCredentials: ICredentialStore): variant of object;
+
+  /// agent
+  // - its output is {"answer":"...","tree":"...","session":123}
+  // - its "files" input is the hash of some stored files, or the output of
+  // another agent
+  TAgentNode = class(TNodeKind, IFieldChoices)
+  protected
+    fStage: TAgentStage;
+    fOnTools: TOnAgentTools;
+    fOnChoices: TOnAgentChoices;
+    fOnProgram: TOnAgentProgram;
+    fOnClient: TOnAgentClient;
+    fOnModels: TOnAgentModels;
+  public
+    /// aStage is not owned
+    constructor Create(aStage: TAgentStage); reintroduce;
+    procedure Execute(aRun: TNodeRun); override;
+    // IFieldChoices methods
+    /// the tools of the server, for the "mcpTools" field
+    function Choices(const aField: RawUtf8; const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
+    /// set by who knows the Model Context Protocol - without it, an agent
+    // which names a server fails
+    property OnTools: TOnAgentTools
+      read fOnTools write fOnTools;
+    property OnChoices: TOnAgentChoices
+      read fOnChoices write fOnChoices;
+    /// set by who can run programs - without it, an agent which names one
+    // fails
+    property OnProgram: TOnAgentProgram
+      read fOnProgram write fOnProgram;
+    /// set by who can reach providers - without it, an agent which names
+    // one fails
+    property OnClient: TOnAgentClient
+      read fOnClient write fOnClient;
+    /// e.g. TNativeModels.Names: what the editor offers as models of this
+    // computer
+    property OnModels: TOnAgentModels
+      read fOnModels write fOnModels;
+  end;
+
+
+implementation
+
+{ TAgentNode }
+
+constructor TAgentNode.Create(aStage: TAgentStage);
+begin
+  inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
+    'avatar-default-symbolic', 'blue');
+  When('program=the provider', ['provider', 'maxTurns']);
+  When('program=claude|codex|agy', ['account']);
+  When('program=the provider & provider=openai compatible|anthropic',
+    ['providerUrl', 'providerKey']);
+  When('program=the provider & provider=this computer',
+    ['localModel', 'localDevice']);
+  When('mcpUrl!=', ['mcpCredential', 'mcpTools']);
+  Help([
+    'A model works on the prompt, in turns, until it answers. Gives answer (its last text), tree (the files it wrote, when it may) and session.',
+    '',
+    'Prompt is what it is asked; {{in}} puts what the node receives in it. System prompt says how it should behave. Max turns and Max cost stop it.',
+    '',
+    'Where the model runs: "the provider" calls an API with the Provider, its address and the name of the stored secret which has its key; a program of this computer; or a model file of this computer.',
+    '',
+    'With "May write files" it has the write_file tool, and its files are kept with the run. Tools of a MCP server can be added by its address.']);
+  Gives(['answer', 'tree', 'session']);
+  fStage := aStage;
+  AddInput('in', 'Task');
+  AddInput('files', 'Files', 'files');
+  AddOutput('out', 'Answer');
+  AddField('model', 'Model');
+  AddField('system', 'System prompt', nfMultiline);
+  AddField('prompt', 'Prompt', nfMultiline, '{{in}}');
+  AddField('maxTurns', 'Max turns', nfNumber, '20');
+  AddField('maxUsd', 'Max cost, USD', nfNumber, '0');
+  AddField('write', 'May write files', nfBoolean, 'true');
+  AddField('program', 'Runs through', nfChoice, 'the provider',
+    'the provider,claude,codex,agy');
+  AddField('account', 'Folder of its account');
+  AddField('provider', 'Provider', nfChoice, 'the default one',
+    'the default one,openai compatible,anthropic,this computer');
+  AddField('providerUrl', 'Address (empty: the official one)');
+  AddField('providerKey', 'Secret which has its key', nfSecret);
+  AddField('localModel', 'File of the model', nfLookup);
+  AddField('localDevice', 'Computes on', nfChoice, 'cpu',
+    'cpu,gpu');
+  AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
+  AddField('mcpCredential', 'Credential of this server', nfCredential);
+  AddField('mcpTools', 'Tools it may call', nfLookups);
+end;
+
+function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+var
+  names: TRawUtf8DynArray;
+  list: TDocVariantData;
+  i: PtrInt;
+begin
+  if aField = 'localModel' then
+  begin
+    if not Assigned(fOnModels) then
+      EGraph.RaiseU('No model of this computer can be run here');
+    names := fOnModels();
+    list.InitFast(length(names), dvArray);
+    for i := 0 to high(names) do
+      list.AddItem(_ObjFast(['value', names[i], 'text', names[i]]));
+    result := variant(list);
+    exit;
+  end;
+  if (aField <> 'mcpTools') or
+     not Assigned(fOnChoices) then
+    EGraph.RaiseUtf8('The agent node has nothing to offer for [%]', [aField]);
+  result := fOnChoices('tool', _ObjFast([
+    'url', _Safe(aParams)^.U['mcpUrl'],
+    'credential', _Safe(aParams)^.U['mcpCredential']]), aCredentials);
+end;
+
+procedure TAgentNode.Execute(aRun: TNodeRun);
+var
+  def: TAgentStageDef;
+  res: TAgentStageResult;
+  files: variant;
+  tree, prompt, txt, server, tools, prog, kind, address, sent: RawUtf8;
+  key: SpiUtf8;
+  err: integer;
+  cap, left: double;
+begin
+  if not (aRun.Host is TFlowContext) then
+    EGraph.RaiseUtf8('% needs a workflow step', [self]);
+  // the node identifier, not its title: renaming should not run it again
+  def := AgentStageDef(aRun.NodeId, TrimU(aRun.Param('model')),
+    aRun.Param('system'));
+  // a program has its own default model
+  prog := TrimU(aRun.Param('program'));
+  if prog = 'the provider' then
+    prog := '';
+  if (prog = '') and
+     (TrimU(aRun.Param('account')) <> '') then
+    EGraph.RaiseUtf8('Node [%] names the account of a program, and no ' +
+      'program', [aRun.NodeId]);
+  // a model of this computer is its file
+  if (def.Model = '') and
+     (aRun.Param('provider') = 'this computer') then
+    def.Model := TrimU(aRun.Param('localModel'));
+  if (def.Model = '') and
+     (prog = '') then
+    EGraph.RaiseUtf8('Node [%] has no model', [aRun.NodeId]);
+  if not aRun.ParamBool('write') then
+    def.Rights := [wrRead];
+  def.Limits.MaxTurns := aRun.ParamInt('maxTurns', 20);
+  txt := TrimU(aRun.Param('maxUsd'));
+  def.Limits.MaxUsd := GetExtended(pointer(txt), err);
+  if (txt = '') or
+     (err <> 0) then
+    def.Limits.MaxUsd := 0;
+  tree := '';
+  if aRun.Input('files', files) then
+    if VarIsStr(files) then
+      tree := ValueText(files)
+    else
+      tree := _Safe(files)^.U['tree'];
+  prompt := aRun.Param('prompt');
+  if TrimU(prompt) = '' then
+    EGraph.RaiseUtf8('Node [%] has an empty prompt', [aRun.NodeId]);
+  if aRun.PreviousError <> '' then
+    prompt := FormatUtf8('%'#10#10'Your previous attempt failed: %',
+      [prompt, aRun.PreviousError]);
+  // the tools of a server: only the ones which are named
+  server := TrimU(aRun.Param('mcpUrl'));
+  tools := TrimU(aRun.Param('mcpTools'));
+  if (server = '') and
+     (tools <> '') then
+    EGraph.RaiseUtf8('Node [%] names tools, and no server', [aRun.NodeId]);
+  if server <> '' then
+  begin
+    if tools = '' then
+      EGraph.RaiseUtf8('Node [%] names a server: say which of its tools ' +
+        'the agent may call', [aRun.NodeId]);
+    if not Assigned(fOnTools) then
+      EGraph.RaiseUtf8('Node [%]: nobody here calls a server of tools',
+        [aRun.NodeId]);
+    def.Tools := fOnTools(aRun.Credentials, server,
+      TrimU(aRun.Param('mcpCredential')), tools, '');
+  end;
+  // a provider of its own, e.g. a model on this computer
+  kind := aRun.Param('provider');
+  if kind = 'openai compatible' then
+    kind := 'openai'
+  else if kind = 'this computer' then
+    if aRun.Param('localDevice') = 'gpu' then
+      kind := 'native-gpu'
+    else
+      kind := 'native'
+  else if kind <> 'anthropic' then
+    kind := '';
+  address := TrimU(aRun.Param('providerUrl'));
+  if (kind = 'native') or
+     (kind = 'native-gpu') then
+  begin
+    if (address <> '') or
+       (TrimU(aRun.Param('providerKey')) <> '') then
+      EGraph.RaiseUtf8('Node [%]: a model of this computer has no address ' +
+        'and no key', [aRun.NodeId]);
+    if prog <> '' then
+      EGraph.RaiseUtf8('Node [%] runs through a program: it has no provider',
+        [aRun.NodeId]);
+    if not Assigned(fOnClient) then
+      EGraph.RaiseUtf8('Node [%]: nobody here reaches a provider',
+        [aRun.NodeId]);
+    address := TrimU(aRun.Param('localModel'));
+    if address = '' then
+      EGraph.RaiseUtf8('Node [%] does not say which model of this computer',
+        [aRun.NodeId]);
+    def.Client := fOnClient(kind, address, '');
+    // what the journal and the costs show
+    if def.Model = '' then
+      def.Model := address;
+    kind := '';
+    address := '';
+  end
+  else if TrimU(aRun.Param('localModel')) <> '' then
+    if kind <> '' then
+      EGraph.RaiseUtf8('Node [%] names a model of this computer, and ' +
+        'another provider', [aRun.NodeId]);
+  if (kind = '') and
+     ((address <> '') or
+      (TrimU(aRun.Param('providerKey')) <> '')) then
+    EGraph.RaiseUtf8('Node [%] gives the address or the key of a provider, ' +
+      'and does not say which', [aRun.NodeId]);
+  if kind <> '' then
+  begin
+    if prog <> '' then
+      EGraph.RaiseUtf8('Node [%] runs through a program: it has no provider',
+        [aRun.NodeId]);
+    if not Assigned(fOnClient) then
+      EGraph.RaiseUtf8('Node [%]: nobody here reaches a provider',
+        [aRun.NodeId]);
+    if (address <> '') and
+       not IdemPChar(pointer(address), 'HTTP://') and
+       not IdemPChar(pointer(address), 'HTTPS://') then
+      EGraph.RaiseUtf8('[%] is not an http or https URL', [address]);
+    // the key is only given for the server it is kept for
+    sent := address;
+    if sent = '' then
+      if kind = 'anthropic' then
+        sent := 'https://api.anthropic.com'
+      else
+        sent := 'https://api.openai.com';
+    key := '';
+    if TrimU(aRun.Param('providerKey')) <> '' then
+      key := aRun.Secret('providerKey', sent);
+    try
+      def.Client := fOnClient(kind, address, key);
+    finally
+      FillZero(key);
+    end;
+  end;
+  if prog <> '' then
+  begin
+    if not Assigned(fOnProgram) then
+      EGraph.RaiseUtf8('Node [%]: nobody here runs a program', [aRun.NodeId]);
+    if TrimU(aRun.Param('mcpCredential')) <> '' then
+      EGraph.RaiseUtf8('Node [%]: a program can not be given the credential ' +
+        'of a server of tools', [aRun.NodeId]);
+    // the server was asked, and has these tools: the program calls it itself
+    def.Tools := nil;
+    if TrimU(def.SystemPrompt) <> '' then
+      prompt := FormatUtf8('%'#10#10'%', [def.SystemPrompt, prompt]);
+    // a program tells its cost at its end: what it may spend is kept aside
+    // from now, for the nodes which run at the same time
+    cap := def.Limits.MaxUsd;
+    left := TFlowContext(aRun.Host).Flow.LeftUsd;
+    if left < NO_FLOW_LIMIT then
+    begin
+      if left <= 0 then
+        EGraph.RaiseUtf8('Node [%] is not executed: the budget is spent',
+          [aRun.NodeId]);
+      if (cap <= 0) or
+         (cap > left) then
+        cap := left;
+      TFlowContext(aRun.Host).Spending(cap);
+    end;
+    res := fStage.ExecuteWith(TFlowContext(aRun.Host),
+      fOnProgram(prog, def.Model, TrimU(aRun.Param('account')),
+        cap, server, tools),
+      aRun.NodeId, prompt, tree, aRun.ParamBool('write'));
+    aRun.Output := _ObjFast([
+      'answer', res.Answer,
+      'tree', res.Tree,
+      'session', res.Session]);
+    exit;
+  end;
+  res := fStage.Execute(TFlowContext(aRun.Host), def, prompt, tree);
+  aRun.Output := _ObjFast([
+    'answer', res.Answer,
+    'tree', res.Tree,
+    'session', res.Session]);
+end;
+
+end.

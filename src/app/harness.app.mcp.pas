@@ -38,7 +38,7 @@ uses
   harness.dom.graph.value,
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
-  harness.app.nodes;
+  harness.app.nodes.http;
 
 const
   /// the revision without a handshake

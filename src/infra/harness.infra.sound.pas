@@ -17,7 +17,7 @@ uses
   mormot.core.variants,
   harness.dom.graph.value,
   harness.dom.graph.kinds,
-  harness.app.nodes;
+  harness.app.nodes.files;
 
 const
   /// sound.play refuses a larger file

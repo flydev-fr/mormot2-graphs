@@ -39,7 +39,7 @@ uses
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
   harness.dom.graph.store,
-  harness.app.nodes,
+  harness.app.nodes.trigger,
   harness.serv.graph;
 
 const
