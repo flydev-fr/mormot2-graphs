@@ -541,7 +541,8 @@ begin
     for i := 0 to high(rows) do
       if (now - rows[i].GrantedAt > DAY_MS) and
          not Alive(rows[i].Owner, rows[i].Client) then
-        fRows.Remove(rows[i].Owner, rows[i].Client);
+        // its user may have connected it again since it was read
+        fRows.Remove(rows[i].Owner, rows[i].Client, rows[i].GrantedAt);
   finally
     ObjArrayClear(rows);
   end;

@@ -32,8 +32,13 @@ type
     fTicks: integer;
     // the request of an agent ends once its form was accepted
     function ExpiresMeanwhile: TUnixTime;
+    // an agent connects again once it was found without any token
+    function ConnectsMeanwhile: TUnixTime;
+    procedure SetGrantedAt(aAt: TUnixMSTime);
+    function GrantedAt: TUnixMSTime;
   published
     procedure ChooseAgain;
+    procedure Forgotten;
   end;
 
 
@@ -49,6 +54,81 @@ begin
   inc(fTicks);
   if fTicks > 1 then
     inc(result, 3600);
+end;
+
+function TTestGraphOAuthChange.GrantedAt: TUnixMSTime;
+var
+  row: TOrmGraphClient;
+begin
+  result := 0;
+  row := TOrmGraphClient.Create;
+  try
+    if fDaemon.Database.Clients.Find('edith', AGENT, row) then
+      result := row.GrantedAt;
+  finally
+    row.Free;
+  end;
+end;
+
+procedure TTestGraphOAuthChange.SetGrantedAt(aAt: TUnixMSTime);
+var
+  row: TOrmGraphClient;
+begin
+  row := TOrmGraphClient.Create;
+  try
+    Check(fDaemon.Database.Clients.Find('edith', AGENT, row));
+    row.GrantedAt := aAt;
+    fDaemon.Database.Clients.Save(row);
+  finally
+    row.Free;
+  end;
+end;
+
+function TTestGraphOAuthChange.ConnectsMeanwhile: TUnixTime;
+begin
+  result := UnixTimeUtc;
+  inc(fTicks);
+  if fTicks = 1 then
+    SetGrantedAt(UnixMSTimeUtc);
+end;
+
+procedure TTestGraphOAuthChange.Forgotten;
+const
+  DAYS = 40 * 24 * 3600 * Int64(1000);
+var
+  client: TOAuth2Client;
+  old: TUnixMSTime;
+  meanwhile: boolean;
+begin
+  for meanwhile := false to true do
+  begin
+    Open;
+    client := NewClient('graph:read');
+    try
+      client.Revoke(Connect(client, 'edith', READ_ALL).RefreshToken);
+      old := UnixMSTimeUtc - DAYS;
+      SetGrantedAt(old);
+      fTicks := 0;
+      if meanwhile then
+        fDaemon.OAuth.Server.Clock := ConnectsMeanwhile;
+      fDaemon.OAuth.Idle;
+      fDaemon.OAuth.Server.Clock := nil;
+      if meanwhile then
+      begin
+        // what was examined is not there any more
+        CheckEqual(fTicks, 1);
+        Check(GrantedAt > old, 'kept');
+        Check(not fDaemon.Database.Clients.Remove('edith', AGENT, old));
+        Check(GrantedAt > old);
+        Check(fDaemon.Database.Clients.Remove('edith', AGENT, GrantedAt));
+      end;
+      CheckEqual(GrantedAt, 0, 'forgotten');
+      Check(not fDaemon.Database.Clients.Remove('edith', AGENT));
+    finally
+      client.Free;
+      Close;
+    end;
+  end;
 end;
 
 procedure TTestGraphOAuthChange.ChooseAgain;

@@ -72,6 +72,8 @@ type
   public
     property Vault: TStoredSecrets
       read fVault;
+    property Database: THarnessDatabase
+      read fDatabase;
   end;
 
   /// what a browser keeps and shows of the pages of a server

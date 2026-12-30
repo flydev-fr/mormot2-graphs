@@ -86,7 +86,11 @@ type
     /// change the graphs of an agent, and nothing else of it
     function SetGraphs(const aOwner, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: RawUtf8): boolean;
-    function Remove(const aOwner, aClient: RawUtf8): boolean;
+    /// forget an agent - false if there was nothing to forget
+    // - aGrantedAt is the GrantedAt of what was read before: what its user
+    // chose since is then kept; 0 removes it in any case
+    function Remove(const aOwner, aClient: RawUtf8;
+      aGrantedAt: TUnixMSTime = 0): boolean;
     /// the agents of a user, or of everyone if aOwner is '', by name
     // - to be freed by ObjArrayClear()
     function List(const aOwner: RawUtf8): TOrmGraphClientObjArray;

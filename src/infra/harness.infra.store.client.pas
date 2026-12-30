@@ -35,7 +35,8 @@ type
     procedure Touch(const aOwner, aClient: RawUtf8; aAt: TUnixMSTime);
     function SetGraphs(const aOwner, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: RawUtf8): boolean;
-    function Remove(const aOwner, aClient: RawUtf8): boolean;
+    function Remove(const aOwner, aClient: RawUtf8;
+      aGrantedAt: TUnixMSTime = 0): boolean;
     function List(const aOwner: RawUtf8): TOrmGraphClientObjArray;
   end;
 
@@ -127,14 +128,19 @@ begin
   end;
 end;
 
-function TGraphClientsOrm.Remove(const aOwner, aClient: RawUtf8): boolean;
+function TGraphClientsOrm.Remove(const aOwner, aClient: RawUtf8;
+  aGrantedAt: TUnixMSTime): boolean;
 var
   id: TID;
 begin
   fSafe.Lock;
   try
     id := IdOf(aOwner, aClient);
+    // Save() waits for the same lock: what is compared is what is deleted
     result := (id <> 0) and
+              ((aGrantedAt = 0) or
+               (GetInt64(pointer(fOrm.OneFieldValue(TOrmGraphClient,
+                 'GrantedAt', 'RowID=?', [], [id]))) = aGrantedAt)) and
               fOrm.Delete(TOrmGraphClient, id);
   finally
     fSafe.UnLock;
