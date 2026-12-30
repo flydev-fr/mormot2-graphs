@@ -1,0 +1,150 @@
+/// what an editor or a remote client calls to draw and run graphs
+// - part of the harness2-pascal project
+unit harness.serv.graph.api;
+
+{
+  *****************************************************************************
+
+    IGraphService only exchanges names, numbers and JSON values, so that the
+    same interface is used in the same process, or over HTTP as a mORMot
+    interface-based service.
+
+    This unit is all a client needs: nothing of what executes the graphs.
+    - harness.serv.graph implements it in a process
+    - harness.serv.remote publishes it, harness.serv.remote.client calls it
+
+  *****************************************************************************
+}
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  mormot.core.base,
+  mormot.core.interfaces;
+
+type
+  /// draw, store, execute and follow graphs
+  // - every method is thread-safe, and raises an exception on error
+  IGraphService = interface(IInvokable)
+    ['{9A3E5F17-6B2C-4D80-A1F4-3C7E8B9D0E26}']
+    /// the kinds of nodes, as an array of objects - see ToVariant()
+    function Catalog: variant;
+    /// what is wrong in a graph - returns nothing if it can be executed
+    function Validate(const aGraph: variant): TRawUtf8DynArray;
+    /// store a graph, which may not be valid yet
+    procedure Save(const aName: RawUtf8; const aGraph: variant);
+    /// returns null if there is no such graph
+    function Load(const aName: RawUtf8): variant;
+    function Names: TRawUtf8DynArray;
+    function Remove(const aName: RawUtf8): boolean;
+    /// the stored graphs, as an array of objects with "name", "active",
+    // "updatedAt" and the kinds of their "triggers"
+    function List: variant;
+    /// let the triggers of a graph start it, or not
+    // - Save then keeps what is written of it as a draft: its triggers, and
+    // the graphs which call it, execute what was published
+    // - a graph which is not active any more has no draft: what was written
+    // of it is what it is
+    procedure Activate(const aName: RawUtf8; aActive: boolean);
+    /// let the other users of a server see and use a graph, or keep it to
+    // its owner and to the administrators
+    // - raise EGraph where the graphs have no owner: a program with no user
+    procedure Share(const aName: RawUtf8; aShared: boolean);
+    /// what was written of an active graph becomes what it executes
+    // - raise EGraph if it has no draft, or if its draft is not valid
+    procedure Publish(const aName: RawUtf8);
+    /// forget what was written of an active graph since it was published
+    procedure Discard(const aName: RawUtf8);
+    /// as Start, with what is written of the graph, published or not
+    function StartDraft(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
+    /// forget the runs of every graph but its aKeep last ones
+    // - returns how many were forgotten
+    function Prune(aKeep: integer): integer;
+    /// execute a stored graph, and returns the identifier of its run
+    // - aInput is given to the trigger of the graph
+    // - aRun is 0 for a new run, or a previous run to execute again: only
+    // the nodes which changed, failed or were not reached are executed
+    function Start(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64): Int64;
+    /// as Start, but only for a node and the nodes it needs
+    // - the other nodes stay pending, and the run completes without them
+    function StartUpTo(const aName: RawUtf8; const aInput: variant;
+      aRun: Int64; const aNode: RawUtf8): Int64;
+    /// answer an approval node which is waiting
+    // - raise EGraph if this node of this run asked nothing
+    procedure Decide(aRun: Int64; const aNode: RawUtf8; aApproved: boolean;
+      const aNote: RawUtf8);
+    /// no new node is started - running ones are not interrupted
+    procedure Stop(aRun: Int64);
+    /// the events of a run of this process after a sequence number, as an
+    // array of objects with "seq" and "kind": "node", "agent", "state",
+    // "approval", or "child" for a node of a graph called by the "parent" node
+    function Events(aRun: Int64; aAfter: integer): variant;
+    /// the state of a run and of its nodes, from the journal
+    // - returns null if there is no such run
+    function Run(aRun: Int64): variant;
+    /// the last runs of a graph, or of all graphs if aName is ''
+    function Runs(const aName: RawUtf8; aLimit: integer): variant;
+    /// the runs of this process which are not finished
+    function Active: TInt64DynArray;
+    /// the names of the stored secrets - their values are never given
+    function SecretNames: TRawUtf8DynArray;
+    /// false when this service has no key to store secrets with
+    function CanStoreSecrets: boolean;
+    /// store or replace a secret - raise EGraph if this process stores none
+    // - it may then be sent to any server
+    procedure SetSecret(const aName: RawUtf8; const aValue: SpiUtf8);
+    /// store or replace a secret which is kept for some servers
+    // - aHosts has 'name', 'name:port' or '*.domain' separated by commas: a
+    // node which would send this secret elsewhere fails
+    // - they are only changed with the value: who can not write the secret
+    // again can not send it elsewhere
+    procedure SetSecretFor(const aName: RawUtf8; const aValue: SpiUtf8;
+      const aHosts: RawUtf8);
+    /// what the triggers of a graph which ask a server say of themselves: an
+    // array of {"node":"..","askedAt":"..","error":"..","ready":true}
+    // - ready is false until the first answer, which starts nothing
+    function TriggerStates(const aGraph: RawUtf8): variant;
+    /// what a nfLookup field of a kind of node may be, as an array of
+    // {"value":"..","text":".."} - aParams is how the node is written now
+    // - raise EGraph if this kind has nothing to offer, or could not ask
+    function FieldChoices(const aKind, aField: RawUtf8;
+      const aParams: variant): variant;
+    /// the servers a stored secret is kept for - '' for any
+    function SecretHosts(const aName: RawUtf8): RawUtf8;
+    function RemoveSecret(const aName: RawUtf8): boolean;
+    /// the stored credentials, as an array of objects with their "name",
+    // "kind", "hosts" and what is not secret - "renewable" is true for an
+    // oauth2 one which has a refresh token
+    function Credentials: variant;
+    /// store or replace a credential: what a node needs to be known by a
+    // server, which only its name is written in a graph
+    // - aFields is a JSON object with its "kind": "bearer" with "token",
+    // "basic" with "user" and "password", "header" with "header" and
+    // "value", or "oauth2" with "tokenUrl", "clientId", and if needed
+    // "clientSecret", "refreshToken", "scope" and "authUrl"
+    // - aHosts is where it may be sent, as for SetSecretFor - '' for any
+    procedure SetCredential(const aName: RawUtf8; const aFields: SpiUtf8;
+      const aHosts: RawUtf8);
+    function RemoveCredential(const aName: RawUtf8): boolean;
+    /// the address a user opens in a browser to consent to an oauth2
+    // credential which has an "authUrl"
+    // - aRedirect is where the browser is then sent with a "code" and a
+    // "state": http://127.0.0.1:port/path on the machine of the user, or an
+    // https address
+    function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
+    /// give what came back: the code is exchanged for a refresh token, which
+    // is stored in the credential - returns the name of this credential
+    function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
+  end;
+
+
+implementation
+
+initialization
+  TInterfaceFactory.RegisterInterfaces([TypeInfo(IGraphService)]);
+
+end.

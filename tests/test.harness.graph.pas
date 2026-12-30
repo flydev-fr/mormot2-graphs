@@ -56,6 +56,7 @@ uses
   harness.serv.daemon,
   harness.infra.store.orm,
   harness.serv.graph,
+  harness.serv.graph.api,
   test.harness.agent;
 
 type

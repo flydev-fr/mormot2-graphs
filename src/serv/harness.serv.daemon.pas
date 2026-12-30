@@ -45,6 +45,7 @@ uses
   harness.serv.host,
   harness.infra.native,
   harness.serv.graph,
+  harness.serv.graph.api,
   harness.serv.triggers,
   harness.serv.remote;
 

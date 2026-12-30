@@ -40,7 +40,7 @@ uses
   harness.dom.graph.kinds,
   harness.dom.graph.store,
   harness.app.nodes.trigger,
-  harness.serv.graph;
+  harness.serv.graph.api;
 
 const
   /// the address of this machine for itself

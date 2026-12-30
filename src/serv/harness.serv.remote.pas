@@ -32,7 +32,6 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
-  mormot.core.interfaces,
   mormot.crypt.secure,
   mormot.crypt.other,
   mormot.orm.base,
@@ -46,7 +45,8 @@ uses
   mormot.soa.core,
   harness.dom.graph.value,
   harness.dom.graph.store,
-  harness.serv.graph;
+  harness.serv.graph,
+  harness.serv.graph.api;
 
 const
   /// the first part of the address of the service
@@ -1409,9 +1409,5 @@ begin
   FillZero(fPassword);
   inherited Destroy;
 end;
-
-
-initialization
-  TInterfaceFactory.RegisterInterfaces([TypeInfo(IGraphService)]);
 
 end.
