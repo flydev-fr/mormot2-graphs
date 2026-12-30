@@ -163,8 +163,6 @@ type
     function GraphNames: TRawUtf8DynArray;
     /// every graph, or the active ones - to be freed by ObjArrayClear()
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
-    /// returns false if there is no such graph
-    function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
     /// who a graph belongs to - false if there is no such graph
     function GraphOwner(const aName: RawUtf8; out aOwner: RawUtf8;
       out aShared: boolean): boolean;
@@ -187,8 +185,6 @@ type
     /// what a trigger remembers - '' forgets it
     procedure SaveTriggerState(const aKey, aState: RawUtf8);
     function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
-    /// forget what the triggers of a graph remember
-    procedure DeleteTriggerStates(const aGraph: RawUtf8);
     /// add a new run, or update an existing one
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;

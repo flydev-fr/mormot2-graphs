@@ -11,6 +11,7 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.json,
   mormot.db.core,
   mormot.orm.base,
   mormot.orm.core,
@@ -25,11 +26,15 @@ type
   TGraphVersionsOrm = class(TInterfacedObject, IGraphVersions)
   protected
     fOrm: IRestOrm;
+    procedure Number(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
+    procedure Write(aGraph: TOrmGraph; aVersion: TOrmGraphVersion;
+      const aFields: RawUtf8; const aStates: TInt64DynArray);
   public
     constructor Create(const aOrm: IRestOrm); reintroduce;
     // IGraphVersions methods
     function Current(const aName: RawUtf8; aGraph: TOrmGraph): boolean;
     procedure Store(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
+    procedure Activate(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
     function Load(const aName: RawUtf8; aNumber: integer;
       aVersion: TOrmGraphVersion): boolean;
     function List(const aName: RawUtf8;
@@ -39,6 +44,11 @@ type
 
 
 implementation
+
+const
+  /// what a change of a graph writes
+  // - its owner, and whether it is active, are changed by others
+  WRITTEN = 'Name,Definition,Draft,UpdatedAt,Version';
 
 
 { TGraphVersionsOrm }
@@ -55,34 +65,38 @@ begin
   result := fOrm.Retrieve('Name=?', [], [aName], aGraph);
 end;
 
-procedure TGraphVersionsOrm.Store(aGraph: TOrmGraph;
+procedure TGraphVersionsOrm.Number(aGraph: TOrmGraph;
   aVersion: TOrmGraphVersion);
 var
-  batch: TRestBatch;
   last: Int64;
 begin
-  if aGraph.Name = '' then
-    EHarnessStore.RaiseUtf8('%.Store: a name is required', [self]);
-  aGraph.UpdatedAt := UnixMSTimeUtc;
+  // a program which knew no version may have removed this graph, and have
+  // left them: their numbers are not given again
+  last := 0;
+  fOrm.OneFieldValue(TOrmGraphVersion, 'max(Number)', 'Graph=?', [],
+    [aGraph.Name], last);
+  if last < aGraph.Version then
+    last := aGraph.Version;
+  aGraph.Version := last + 1;
+  aVersion.Graph := aGraph.Name;
+  aVersion.Number := aGraph.Version;
+  aVersion.SavedAt := aGraph.UpdatedAt;
+  aVersion.Draft := aGraph.Draft <> '';
+  if aVersion.Draft then
+    aVersion.Definition := aGraph.Draft
+  else
+    aVersion.Definition := aGraph.Definition;
+end;
+
+procedure TGraphVersionsOrm.Write(aGraph: TOrmGraph;
+  aVersion: TOrmGraphVersion; const aFields: RawUtf8;
+  const aStates: TInt64DynArray);
+var
+  batch: TRestBatch;
+  i: PtrInt;
+begin
   if aVersion <> nil then
-  begin
-    // a program which knew no version may have removed this graph, and have
-    // left them: their numbers are not given again
-    last := 0;
-    fOrm.OneFieldValue(TOrmGraphVersion, 'max(Number)', 'Graph=?', [],
-      [aGraph.Name], last);
-    if last < aGraph.Version then
-      last := aGraph.Version;
-    aGraph.Version := last + 1;
-    aVersion.Graph := aGraph.Name;
-    aVersion.Number := aGraph.Version;
-    aVersion.SavedAt := aGraph.UpdatedAt;
-    aVersion.Draft := aGraph.Draft <> '';
-    if aVersion.Draft then
-      aVersion.Definition := aGraph.Draft
-    else
-      aVersion.Definition := aGraph.Definition;
-  end;
+    Number(aGraph, aVersion);
   // a batch is one transaction, which waits for the ones of the other threads
   batch := TRestBatch.Create(fOrm, nil, 1000,
     [boExtendedJson, boRollbackOnError]);
@@ -90,15 +104,40 @@ begin
     if aGraph.IDValue = 0 then
       batch.Add(aGraph, {senddata=}true)
     else
-      // its owner, and whether it is active, are changed by others
-      batch.Update(aGraph, 'Name,Definition,Draft,UpdatedAt,Version');
+      batch.Update(aGraph, aFields);
     if aVersion <> nil then
       batch.Add(aVersion, {senddata=}true);
+    for i := 0 to high(aStates) do
+      batch.Delete(TOrmTriggerState, aStates[i]);
     if fOrm.BatchSend(batch) <> HTTP_SUCCESS then
-      EHarnessStore.RaiseUtf8('%.Store failed for [%]', [self, aGraph.Name]);
+      EHarnessStore.RaiseUtf8('%: [%] could not be stored', [self,
+        aGraph.Name]);
   finally
     batch.Free;
   end;
+end;
+
+procedure TGraphVersionsOrm.Store(aGraph: TOrmGraph;
+  aVersion: TOrmGraphVersion);
+begin
+  if aGraph.Name = '' then
+    EHarnessStore.RaiseUtf8('%.Store: a name is required', [self]);
+  aGraph.UpdatedAt := UnixMSTimeUtc;
+  Write(aGraph, aVersion, WRITTEN, nil);
+end;
+
+procedure TGraphVersionsOrm.Activate(aGraph: TOrmGraph;
+  aVersion: TOrmGraphVersion);
+var
+  states: TInt64DynArray;
+begin
+  if aVersion <> nil then
+    aGraph.UpdatedAt := UnixMSTimeUtc;
+  // a key is the graph, a slash, the node - and '0' follows '/'
+  states := nil;
+  fOrm.OneFieldValues(TOrmTriggerState, 'RowID', FormatUtf8(
+    'Key>=? and Key<?', [], [aGraph.Name + '/', aGraph.Name + '0']), states);
+  Write(aGraph, aVersion, WRITTEN + ',Active', states);
 end;
 
 function TGraphVersionsOrm.Load(const aName: RawUtf8; aNumber: integer;

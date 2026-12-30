@@ -89,7 +89,6 @@ type
     function RunningRuns: TInt64DynArray;
     procedure CloseRuns;
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
-    function SetActive(const aName: RawUtf8; aActive: boolean): boolean;
     function GraphOwner(const aName: RawUtf8; out aOwner: RawUtf8;
       out aShared: boolean): boolean;
     function SetGraphOwner(const aName, aOwner: RawUtf8;
@@ -104,7 +103,6 @@ type
     function SecretNames: TRawUtf8DynArray;
     procedure SaveTriggerState(const aKey, aState: RawUtf8);
     function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
-    procedure DeleteTriggerStates(const aGraph: RawUtf8);
   end;
 
   /// owns the SQLite3 database, and publishes its repositories
@@ -585,12 +583,6 @@ begin
   end;
 end;
 
-procedure TGraphRepositoryOrm.DeleteTriggerStates(const aGraph: RawUtf8);
-begin
-  // a key is the graph, a slash, the node - and '0' follows '/'
-  fOrm.Delete(TOrmTriggerState, 'Key>=? and Key<?', [aGraph + '/', aGraph + '0']);
-end;
-
 function TGraphRepositoryOrm.SecretNames: TRawUtf8DynArray;
 begin
   result := nil;
@@ -657,23 +649,6 @@ begin
     fOrm.RetrieveListObjArray(result, TOrmGraph, 'Active=? order by Name', [1])
   else
     fOrm.RetrieveListObjArray(result, TOrmGraph, '1=1 order by Name', []);
-end;
-
-function TGraphRepositoryOrm.SetActive(const aName: RawUtf8;
-  aActive: boolean): boolean;
-var
-  rec: TOrmGraph;
-begin
-  rec := TOrmGraph.Create;
-  try
-    result := fOrm.Retrieve('Name=?', [], [aName], rec);
-    if not result then
-      exit;
-    rec.Active := aActive;
-    result := fOrm.Update(rec, 'Active');
-  finally
-    rec.Free;
-  end;
 end;
 
 function TGraphRepositoryOrm.GraphOwner(const aName: RawUtf8;

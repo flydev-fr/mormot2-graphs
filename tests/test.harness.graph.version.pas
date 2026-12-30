@@ -475,9 +475,34 @@ begin
     Check(fDb.Orm.Execute('drop trigger NoGraph'));
     // and the next change is as if nothing happened
     CheckEqual(fSvc.SaveVersion('g', Said('two'), 1, ''), 2);
+    // nor does a graph stop being active when its draft can not become what
+    // it is
+    fSvc.Activate('g', true);
+    fDb.Graphs.SaveTriggerState('g/t', 'seen');
+    fSvc.Save('g', Said('drafted'));
+    Check(fDb.Orm.Execute('create trigger NoVersion before insert on ' +
+      'GraphVersion begin select raise(abort,''no version''); end'));
+    try
+      fSvc.Activate('g', false);
+      Check(false, 'not stored');
+    except
+      on EHarnessStore do
+        ;
+    end;
+    Check(_Safe(_Safe(fSvc.List)^.Values[0])^.B['active'], 'still active');
+    Check(_Safe(_Safe(fSvc.List)^.Values[0])^.B['draft']);
+    Check(fDb.Graphs.LoadGraph('g', json));
+    Check(PosEx('"two"', json) > 0, 'and it executes the same graph');
+    Check(fDb.Graphs.LoadTriggerState('g/t', json));
+    CheckEqual(Listed('g'), 3);
+    Check(fDb.Orm.Execute('drop trigger NoVersion'));
+    fSvc.Activate('g', false);
+    CheckEqual(Listed('g'), 4);
+    Check(not _Safe(_Safe(fSvc.List)^.Values[0])^.B['active']);
+    Check(not fDb.Graphs.LoadTriggerState('g/t', json));
     // versions left by a program which knew none and removed their graph
     Check(fDb.Orm.Execute('delete from Graph where Name=''g'''));
-    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 3);
+    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 5);
     CheckEqual(TextOf(fSvc.Load('g')), 'three');
   finally
     CloseService;

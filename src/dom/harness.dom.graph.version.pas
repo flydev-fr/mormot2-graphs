@@ -86,6 +86,11 @@ type
     // number and its time are set here, and the number is the one of aGraph
     // - with no aVersion, only the time of the graph changes
     procedure Store(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
+    /// store as well whether the triggers of a graph start it, and forget what
+    // they remember: all of it, or none
+    // - aGraph comes from Current, and aVersion is as for Store
+    // - with no aVersion, the time of the graph does not change
+    procedure Activate(aGraph: TOrmGraph; aVersion: TOrmGraphVersion);
     /// one version of a graph - returns false if it is not there
     function Load(const aName: RawUtf8; aNumber: integer;
       aVersion: TOrmGraphVersion): boolean;

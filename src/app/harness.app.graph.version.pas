@@ -57,6 +57,7 @@ type
     procedure Need(const aName: RawUtf8; aGraph: TOrmGraph);
     procedure CheckBase(const aName: RawUtf8; aGraph: TOrmGraph;
       aBase: integer);
+    function Change(const aBy: TGraphBy; aRestored: integer): TOrmGraphVersion;
     function Put(aGraph: TOrmGraph; const aDefinition, aDraft: RawUtf8;
       const aBy: TGraphBy; aRestored: integer = 0): integer;
     function Write(const aName, aJson: RawUtf8; const aBy: TGraphBy;
@@ -155,6 +156,15 @@ begin
     'Load it again before writing it', [aName, aGraph.Version, aBase]);
 end;
 
+function TGraphWriter.Change(const aBy: TGraphBy;
+  aRestored: integer): TOrmGraphVersion;
+begin
+  result := TOrmGraphVersion.Create;
+  result.Author := aBy.Author;
+  result.Origin := aBy.Origin;
+  result.Restored := aRestored;
+end;
+
 function TGraphWriter.Put(aGraph: TOrmGraph; const aDefinition,
   aDraft: RawUtf8; const aBy: TGraphBy; aRestored: integer): integer;
 var
@@ -167,12 +177,7 @@ begin
        (aRestored > 0) or
        (aGraph.Definition <> aDefinition) or
        (aGraph.Draft <> aDraft) then
-    begin
-      version := TOrmGraphVersion.Create;
-      version.Author := aBy.Author;
-      version.Origin := aBy.Origin;
-      version.Restored := aRestored;
-    end;
+      version := Change(aBy, aRestored);
     aGraph.Definition := aDefinition;
     aGraph.Draft := aDraft;
     fVersions.Store(aGraph, version);
@@ -276,21 +281,27 @@ procedure TGraphWriter.Activate(const aName: RawUtf8; aActive: boolean;
   const aBy: TGraphBy);
 var
   graph: TOrmGraph;
+  version: TOrmGraphVersion;
 begin
   graph := TOrmGraph.Create;
+  version := nil;
   fLock.Lock;
   try
-    if not fGraphs.SetActive(aName, aActive) then
-      EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
-    // what came while it was not active is not new
-    fGraphs.DeleteTriggerStates(aName);
+    Need(aName, graph);
+    graph.Active := aActive;
     // nothing starts it any more: what was written of it is what it is
     if not aActive and
-       fVersions.Current(aName, graph) and
        (graph.Draft <> '') then
-      Put(graph, graph.Draft, '', aBy);
+    begin
+      graph.Definition := graph.Draft;
+      graph.Draft := '';
+      version := Change(aBy, {restored=}0);
+    end;
+    // what came while it was not active is not new
+    fVersions.Activate(graph, version);
   finally
     fLock.UnLock;
+    version.Free;
     graph.Free;
   end;
 end;
