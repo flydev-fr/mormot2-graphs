@@ -54,6 +54,7 @@ type
     procedure CalledGraphs;
     procedure WhenItFails;
     procedure PublicAddresses;
+    procedure RemovedMeanwhile;
   end;
 
 
@@ -471,6 +472,40 @@ begin
     fSvc.Save('handler', fSvc.Load('handler'));
     Check(Refusal('g') <> '');
     CheckEqual(Handled, 3);
+  finally
+    CloseService;
+  end;
+end;
+
+procedure TTestGraphApproval.RemovedMeanwhile;
+
+  function Approved(aVersion: integer): boolean;
+  begin
+    try
+      fSvc.ApproveVersion('g', aVersion);
+      result := true;
+    except
+      on EGraph do
+        result := false;
+    end;
+  end;
+
+begin
+  OpenService;
+  try
+    // a user reads version 1, which is harmless
+    Agent('g', One('compose', '{"value":"1"}'));
+    CheckEqual(Listed('g', 'version'), 1);
+    // the graph is another one when this user approves what was read
+    Check(fSvc.Remove('g'));
+    Agent('g', One('test.echo', '{"text":"x"}'));
+    CheckEqual(Listed('g', 'version'), 2);
+    Check(not Approved(1));
+    Check(PosEx('[test.echo]', Refusal('g')) > 0);
+    CheckEqual(fEcho.Count, 0);
+    Check(Approved(2));
+    CheckEqual(Refusal('g'), '');
+    CheckEqual(fEcho.Count, 1);
   finally
     CloseService;
   end;

@@ -172,7 +172,8 @@ type
     // - with aDraft, its draft if it has one - false if there is no such graph
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
       out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
-    /// remove a graph with its versions
+    /// remove a graph with its versions, but the number of the last one: it
+    // is not given again to another graph of this name
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     /// every graph, or the active ones - to be freed by ObjArrayClear()

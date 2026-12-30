@@ -73,8 +73,9 @@ procedure TGraphVersionsOrm.Number(aGraph: TOrmGraph;
 var
   last: Int64;
 begin
-  // a program which knew no version may have removed this graph, and have
-  // left them: their numbers are not given again
+  // a graph of this name may have been removed: its last number is still there
+  // (or all its versions, if a program which knew none removed it), and is not
+  // given again
   last := 0;
   fOrm.OneFieldValue(TOrmGraphVersion, 'max(Number)', 'Graph=?', [],
     [aGraph.Name], last);
@@ -171,8 +172,8 @@ end;
 function TGraphVersionsOrm.Load(const aName: RawUtf8; aNumber: integer;
   aVersion: TOrmGraphVersion): boolean;
 begin
-  result := fOrm.Retrieve('Graph=? and Number=?', [], [aName, aNumber],
-    aVersion);
+  result := fOrm.Retrieve('Graph=? and Number=? and SavedAt>0', [],
+    [aName, aNumber], aVersion);
 end;
 
 function TGraphVersionsOrm.List(const aName: RawUtf8;
@@ -182,7 +183,7 @@ begin
   if aLimit <= 0 then
     aLimit := -1; // no limit for SQLite3
   fOrm.RetrieveListObjArray(result, TOrmGraphVersion,
-    'Graph=? order by Number desc limit ?', [aName, aLimit],
+    'Graph=? and SavedAt>0 order by Number desc limit ?', [aName, aLimit],
     'Graph,Number,SavedAt,Author,Origin,Draft,Restored,ToApprove,' +
     'ApprovedBy,ApprovedAt');
 end;
@@ -195,9 +196,10 @@ var
 begin
   if aKeep < 1 then
     aKeep := 1;
+  // the last number of a graph which was removed is not one of its versions
   ids := nil;
   fOrm.OneFieldValues(TOrmGraphVersion, 'RowID', FormatUtf8(
-    '(select count(*) from GraphVersion n where n.Graph=GraphVersion.Graph ' +
+    'SavedAt>0 and (select count(*) from GraphVersion n where n.Graph=GraphVersion.Graph ' +
     'and n.Number>GraphVersion.Number)>=%', [aKeep]), ids);
   result := length(ids);
   if result = 0 then

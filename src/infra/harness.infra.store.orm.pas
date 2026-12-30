@@ -481,31 +481,48 @@ end;
 
 function TGraphRepositoryOrm.DeleteGraph(const aName: RawUtf8): boolean;
 var
-  id: TID;
+  graph: TOrmGraph;
+  last: TOrmGraphVersion;
   versions: TInt64DynArray;
+  number: Int64;
   batch: TRestBatch;
   i: PtrInt;
 begin
-  id := GetInt64(pointer(fOrm.OneFieldValue(TOrmGraph, 'RowID', 'Name=?',
-    [], [aName])));
-  result := id <> 0;
-  if not result then
-    exit;
-  versions := nil;
-  fOrm.OneFieldValues(TOrmGraphVersion, 'RowID',
-    FormatUtf8('Graph=?', [], [aName]), versions);
-  // a graph with its versions, or none of them: as many rows as there are in
-  // one transaction
-  batch := TRestBatch.Create(fOrm, nil, maxInt,
-    [boExtendedJson, boRollbackOnError]);
+  result := false;
+  batch := nil;
+  graph := TOrmGraph.Create;
+  last := TOrmGraphVersion.Create;
   try
+    if not fOrm.Retrieve('Name=?', [], [aName], graph, 'RowID,Name,Version') then
+      exit;
+    number := 0;
+    fOrm.OneFieldValue(TOrmGraphVersion, 'max(Number)', 'Graph=?', [],
+      [aName], number);
+    if number < graph.Version then
+      number := graph.Version;
+    // who read one of its versions never takes the one of another graph of
+    // this name for it
+    last.Graph := graph.Name;
+    last.Number := number;
+    versions := nil;
+    fOrm.OneFieldValues(TOrmGraphVersion, 'RowID',
+      FormatUtf8('Graph=?', [], [aName]), versions);
+    // a graph with its versions, or none of them: as many rows as there are in
+    // one transaction
+    batch := TRestBatch.Create(fOrm, nil, maxInt,
+      [boExtendedJson, boRollbackOnError]);
     for i := 0 to high(versions) do
       batch.Delete(TOrmGraphVersion, versions[i]);
-    batch.Delete(TOrmGraph, id);
+    batch.Delete(TOrmGraph, graph.IDValue);
+    if number > 0 then
+      batch.Add(last, {senddata=}true);
     if fOrm.BatchSend(batch) <> HTTP_SUCCESS then
       EHarnessStore.RaiseUtf8('%: [%] could not be removed', [self, aName]);
+    result := true;
   finally
     batch.Free;
+    last.Free;
+    graph.Free;
   end;
 end;
 

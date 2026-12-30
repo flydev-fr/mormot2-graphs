@@ -414,26 +414,43 @@ begin
     CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 0);
     Check(VarIsNull(fSvc.LoadVersion('g', 5)));
     CheckEqual(_Safe(fSvc.Versions('h', 0))^.Count, 2);
-    // another graph of this name is another history
+    // another graph of this name is another history, with other numbers
     for i := 1 to 5 do
       fSvc.Save('g', Said(UInt32ToUtf8(i * 10)));
     CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 5);
-    CheckEqual(TextOf(fSvc.LoadVersion('g', 1)), '10');
+    CheckEqual(Listed('g'), 10);
+    Check(VarIsNull(fSvc.LoadVersion('g', 1)));
+    Check(VarIsNull(fSvc.LoadVersion('g', 5)));
+    CheckEqual(TextOf(fSvc.LoadVersion('g', 6)), '10');
     // the old ones are forgotten graph by graph
     CheckEqual(fSvc.PruneVersions(3), 2);
     CheckEqual(fSvc.PruneVersions(3), 0);
     CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 3);
     CheckEqual(_Safe(fSvc.Versions('h', 0))^.Count, 2);
-    Check(VarIsNull(fSvc.LoadVersion('g', 2)));
-    CheckEqual(TextOf(fSvc.LoadVersion('g', 3)), '30');
+    Check(VarIsNull(fSvc.LoadVersion('g', 7)));
+    CheckEqual(TextOf(fSvc.LoadVersion('g', 8)), '30');
     // never the present one, and the numbers go on
     CheckEqual(fSvc.PruneVersions(0), 3);
     CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 1);
-    CheckEqual(TextOf(fSvc.LoadVersion('g', 5)), '50');
-    CheckEqual(fSvc.SaveVersion('g', Said('60'), 5, ''), 6);
+    CheckEqual(TextOf(fSvc.LoadVersion('g', 10)), '50');
+    CheckEqual(fSvc.SaveVersion('g', Said('60'), 10, ''), 11);
     // the runs are another matter
     CheckEqual(fSvc.Prune(0), 0);
     CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 2);
+    // removed again and again, once all but one were forgotten
+    CheckEqual(fSvc.PruneVersions(1), 1);
+    for i := 12 to 14 do
+    begin
+      Check(fSvc.Remove('g'));
+      CheckEqual(fSvc.PruneVersions(1), 0, 'its last number is kept');
+      CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 0);
+      Check(VarIsNull(fSvc.LoadVersion('g', i - 1)));
+      // who read the one which was removed does not write on this one
+      CheckEqual(fSvc.SaveVersion('g', Said('new'), 0, ''), i);
+      Check(Refusal(fSvc, 'g', i - 1) <> '');
+      Check(Refusal(fSvc, 'g', 1) <> '');
+      CheckEqual(TextOf(fSvc.Load('g')), 'new');
+    end;
   finally
     CloseService;
   end;
@@ -527,7 +544,7 @@ begin
     fSvc.Save('g', Said('again'));
     // versions left by a program which knew none and removed their graph
     Check(fDb.Orm.Execute('delete from Graph where Name=''g'''));
-    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 2);
+    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 1102);
     CheckEqual(TextOf(fSvc.Load('g')), 'three');
   finally
     CloseService;
@@ -820,7 +837,7 @@ begin
     // removed, and the name is somebody else's
     Check(svc[grAdmin].Remove('g'));
     CheckEqual(_Safe(svc[grAdmin].Versions('g', 0))^.Count, 0);
-    CheckEqual(svc[grAdmin].SaveVersion('g', Said('new'), 0, ''), 1);
+    CheckEqual(svc[grAdmin].SaveVersion('g', Said('new'), 0, ''), 16);
   finally
     for role := low(role) to high(role) do
     begin

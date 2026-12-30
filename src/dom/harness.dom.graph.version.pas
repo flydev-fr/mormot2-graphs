@@ -8,8 +8,11 @@ unit harness.dom.graph.version;
     - TOrmGraphVersion: what a graph was after one change, and who made it
     - IGraphVersions: implemented by harness.infra.store.version
 
-    The versions of a graph are numbered from 1. The last one is always what
-    who writes the graph reads: its draft when it has one, or what it executes.
+    The versions of a graph are numbered from 1, and a number is never given
+    twice for a name, even after the graph was removed: who read a version may
+    then write on it, or approve it, and nothing else. The last one is always
+    what who writes the graph reads: its draft when it has one, or what it
+    executes.
     A graph which was stored before there were versions is at version 0, until
     it is written again.
 
@@ -42,6 +45,8 @@ const
 
 type
   /// what a graph was after one change
+  // - or, with no SavedAt, the last number of a graph which was removed:
+  // IGraphVersions never gives such a row
   // - only its approval is updated once it is stored
   TOrmGraphVersion = class(TOrm)
   protected
@@ -60,7 +65,8 @@ type
     /// the TOrmGraph.Name
     property Graph: RawUtf8 index 250
       read fGraph write fGraph;
-    /// 1 for the first change of this graph
+    /// 1 for the first change of this graph, or the next one after a graph of
+    // this name which was removed
     property Number: integer
       read fNumber write fNumber;
     property SavedAt: TUnixMSTime
