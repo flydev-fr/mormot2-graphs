@@ -11,7 +11,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
   a commit.
 - mORMot style: units `harness.<layer>.<name>.pas`, `///` doc comments in English, lower-case keywords, `RawUtf8`,
   `variant` documents (`_ObjFast`, `_Safe`). A comment says why, in the words of the domain.
-- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. Scopes here: `graph`, `nodes`, `triggers`, `server`, `daemon`, `secrets`, `http`, `agent`, `flow`, `job`, `store`, `tools`.
+- **Commits: Conventional Commits, one line in English** — `type(scope): subject` with `feat`, `fix`, `docs`, `refactor`, `test`, `build` or `chore`, and `!` for a change which breaks a caller (as in mormot2-ai: `feat(llm): keep the extra_content of a tool call`). No body, no tool or author mention. Scopes here: `graph`, `nodes`, `triggers`, `server`, `daemon`, `secrets`, `http`, `agent`, `flow`, `job`, `store`, `tools`, `mcp`.
 - A secret is a name everywhere: a graph, its journal, an event, a log and an error never hold a value. `SpiUtf8`
   for what is secret, zeroed after use (`FillZero`). Nothing secret in a file of the repository or in a test.
 - `AllowRun` lets an agent run commands with the rights of the process, with no sandbox: a graph of someone else
@@ -25,9 +25,9 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 | Folder | Holds | May use |
 |---|---|---|
 | `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`) | nothing of the others |
-| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
+| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), what the graph of an agent may execute (`graph.guard`), what is hidden to an agent (`graph.mask`), the operations which change a graph (`graph.patch`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
-| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, its tools `graph.mcp.tools`, what it hides `graph.mcp.mask`, `graphmcp.dpr` for stdio) | all |
+| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, HTTP and stdio `graph.mcp.transport`, the parent of its tools `graph.mcp.tool`, the ones which read `graph.mcp.tools`, write `graph.mcp.write` and run `graph.mcp.run`, `graphmcp.dpr` for stdio) | all |
 | `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
 
 A unit holds one subject, about 1,000 lines at most when there is a natural cut; a part is `harness.<layer>.<subject>.<part>.pas`
@@ -92,6 +92,9 @@ end;
   `EGraph` for what the user did wrong and `EGraphFailure.RaiseKind` for a failure with its kind and status.
 - An error message names the node and the cause in a sentence; it never carries the whole answer of a server nor
   a value which was given whole (see `sound.play`: "The path of the file is not one").
+- `fInfo.Harmless := true` only for a kind which computes, waits, or calls a public address with nothing secret: a
+  graph which an agent wrote is executed before a user approves it if all its kinds are harmless. False by default;
+  a secret or a credential field is checked apart.
 - Bump `fInfo.Version` when the same inputs give another result: its nodes are then run again.
 - Write it in the unit of its family (`harness.app.nodes.<family>`), register it in `RegisterBaseNodes`
   (`harness.app.nodes`), or apart when it is not for every process
@@ -107,6 +110,10 @@ end;
 - `TGraphWriter` (`harness.app.graph.version`) is the only one which changes what a stored graph is: each change is a
   version, stored with the graph in one transaction, and the number of the graph moves whenever what `Load` gives
   changes. The gate calls it with its user (`GraphBy`), never through the methods of `TGraphService`, which have none.
+- What an agent wrote (`origin` which begins with `mcp`, `IsAgentOrigin`) has to be approved: `ToApprove` in the graph,
+  `DraftToApprove` for its draft. Every start goes through `Launch` or `TSubGraphNode`, which check it
+  (`harness.app.graph.guard`): a new way to start a graph has to load the definition and its flag at once
+  (`LoadExecuted`). `ApproveVersion` is for an editor, and no tool may ever call it.
 - A new method changes the contract of the service: an application and a server which do not both have it refuse
   each other. Build and deploy them together.
 - `TGraphServer` publishes the gate, never the service: each call is answered for its user. A graph first written
@@ -122,20 +129,28 @@ end;
 
 ## The MCP server of the agents
 
-- `harness.serv.graph.mcp.tools`: one class per tool, over `IGraphService` only, listed in `GRAPH_TOOLS`. A new tool
-  says its right in `Define` (`gsRead`, `gsWrite`, `gsRun`, `gsActivate`), and both hosts only give `[gsRead]`:
-  one which writes or runs is not to be offered before callers are known (`TGraphMcpServer.Protect`).
+- One class per tool, over `IGraphService` only, listed in `GRAPH_TOOLS`. A new tool says its right in `Define`
+  (`gsRead`, `gsWrite`, `gsRun`); `McpScopes` or `--scopes` gives it, only `gsRead` by default. `gsActivate` is given
+  by no configuration, and no tool may remove, share, publish, activate, approve, answer an approval, or touch the
+  value of a secret.
+- What an agent writes goes through `SaveVersion` or `RestoreVersion` with the version it read and `McpOrigin`, after
+  the checks of `TGraphWriteTool` (`***`, `AllowRun`, a typed secret, `program`, validity). A new parameter which
+  starts a program goes in `PROGRAM_PARAMS`.
+- The name of the client is only known by the transport (`SetMcpCaller`): a new one has to go through `TGraphMcpTalk`.
+- Codex begins with `initialize` over HTTP, Claude Code with `server/discover`: keep both. The HTTP transport of
+  mormot2-ai only knows the second one.
 - Its description and its schema are all a model knows: write them from the code. Raise `EGraph` for what the
   caller did wrong; anything else only gives the class of the exception.
 - What comes from a graph or a run goes through `TGraphMask.Hide` before it is cut or given. A graph with `***`
-  must never be stored: a tool which writes has to refuse it.
+  must never be stored: `patch_graph` changes the stored graph, never the masked copy.
 - HTTP is on the loopback address only, whatever the configuration says, until there is a login.
-- `graphmcp` never writes its database, and can not read one which an application has open (exclusive lock).
+- `graphmcp <file>` never writes its database, and can not read one which an application has open (exclusive lock);
+  `graphmcp --server` is a client of `graphd` like an editor, with the role of its user.
 
 ## The daemon and its configuration
 
 `graphd config.json`: `Database`, `Files`, `Models`, `Listen`/`Port` (editors), `WebhookListen`/`WebhookPort`,
-`McpListen`/`McpPort` (agents of the same computer, no login, off by default),
+`McpListen`/`McpPort`/`McpScopes` (agents of the same computer, no login, off by default, `graph:read` by default),
 `User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 

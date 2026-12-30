@@ -16,7 +16,8 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 | `harness.app.nodes`, `.nodes.trigger`, `.nodes.logic`, `.nodes.http`, `.nodes.mail`, `.nodes.files`, `.nodes.agent` | the registration of the kinds of nodes, and one unit per family |
 | `harness.serv.graph`, `.graph.api`, `.graph.job` | the service of the graphs, its interface, and the thread of a run |
 | `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
-| `harness.serv.graph.mcp`, `.graph.mcp.tools`, `.graph.mcp.mask` | the MCP server of the agents, its tools, and what it hides |
+| `harness.serv.graph.mcp`, `.mcp.transport`, `.mcp.tool`, `.mcp.tools`, `.mcp.write`, `.mcp.run` | the MCP server of the agents, HTTP and stdio, what a tool is, the tools which read, write and run |
+| `harness.app.graph.guard`, `.graph.mask`, `.graph.patch` | what a graph written by an agent may execute, what is hidden to it, the operations which change a graph |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
 | `src/serv` | composition of everything, and the `harness2` program |
@@ -257,7 +258,7 @@ editor uses the same interface for this process or for a server.
 
 Both addresses are `127.0.0.1` unless the file says `0.0.0.0`, or one address of the machine.
 The editors have a first user (`User`), who may do everything, whose password of at least 12 characters is in an environment
-variable; the users every mORMot server has by default are removed. The first user too may have a `PasswordHash` in place of its `PasswordEnv`: no password is then anywhere on the server. `Users` adds other ones, each with a `Name`, a `Role`, and a `PasswordEnv` or a `PasswordHash`: a `viewer` reads the graphs, their versions and their runs; an `operator` also starts what is published, answers the approvals and stops a run; an `editor` also writes, publishes, restores and activates the graphs, starts their drafts, and reads the names of the stored secrets and credentials; an `admin` also writes the secrets and the credentials, and forgets runs and versions. A method which no role names is for the admins only. An editor is trusted: its graphs may use any stored secret or credential, where these may be sent. Requests are signed, not
+variable; the users every mORMot server has by default are removed. The first user too may have a `PasswordHash` in place of its `PasswordEnv`: no password is then anywhere on the server. `Users` adds other ones, each with a `Name`, a `Role`, and a `PasswordEnv` or a `PasswordHash`: a `viewer` reads the graphs, their versions and their runs; an `operator` also starts what is published, answers the approvals and stops a run; an `editor` also writes, publishes, restores, approves and activates the graphs, starts their drafts, and reads the names of the stored secrets and credentials; an `admin` also writes the secrets and the credentials, and forgets runs and versions. A method which no role names is for the admins only. An editor is trusted: its graphs may use any stored secret or credential, where these may be sent. Requests are signed, not
 encrypted, and the password of a mail server or the secret of a webhook travel as the nodes send
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
 of the process, whoever started it: what separates the users is which graphs and runs each of them sees, as said below.
@@ -286,28 +287,79 @@ A kind of node tells an editor two more things in the catalog. `help` is a few p
 
 ### For an agent
 
-An agent reads and checks the graphs through tools of the Model Context Protocol. None of them writes a graph nor starts one.
+An agent reads, checks, writes and runs the graphs through tools of the Model Context Protocol. Each tool needs one right: `graph:read`, which is the only one given by default, `graph:write` or `graph:run`. The tools of a right which was not given do not exist.
+
+With `graph:read`:
 
 | tool | arguments | gives |
 |---|---|---|
 | `list_kinds` | | each kind of node, with one line on what it does |
 | `describe_kind` | `kind` | one kind in full: its ports, its fields (type, choices, required, when they are of use), what it gives, its help |
 | `list_graphs` | | the stored graphs: active or not, with a draft or not, their triggers |
-| `get_graph` | `name` | a graph as JSON; its draft when it has one |
+| `get_graph` | `name` | a graph as JSON, its draft when it has one; its `version`, `approved`, and what a user has to approve (`toApprove`) |
+| `list_versions` | `name`, `limit` (20, at most 100) | the versions, the last first: when, by whom, by which program (`origin`), approved or not |
+| `get_version` | `name`, `version` | what a graph was |
 | `validate_graph` | `graph` | the list of what is wrong, empty when it is valid; nothing is stored |
 | `list_runs` | `graph`, `limit` (20, at most 100) | the last runs of a graph |
 | `get_run` | `run`, `node`, `definition` | one run, with the state, output and error of each node; a long value is cut unless `node` names its node |
 
-Each tool needs one right among `graph:read`, `graph:write`, `graph:run` and `graph:activate`: a server is given the rights it may offer, and the other tools do not exist in it. Those of today only need `graph:read`. `TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right too. No program uses it yet: there is no login.
+With `graph:write`:
 
-Two ways to serve them:
+| tool | arguments | does |
+|---|---|---|
+| `save_graph` | `name`, `graph`, `base` | writes a whole graph: a new one (`base` 0) or a new version |
+| `patch_graph` | `name`, `base`, `operations` | changes some parts of a stored graph, all of them or none |
+| `restore_version` | `name`, `version`, `base` | writes again what a graph was, as a new version |
 
-- `graphmcp graphs.db` reads the file of a database and speaks on stdin and stdout, for an agent which starts it by itself: `claude mcp add harness-graphs -- C:\path\graphmcp.exe C:\path\graphs.db`, or `{"mcpServers":{"harness-graphs":{"command":"C:\\path\\graphmcp.exe","args":["C:\\path\\graphs.db"]}}}`. It is built with `./build.ps1 -Project src/serv/graphmcp.dpr -NoRun`. The file is opened for the time of a call and never written (void `-wal` and `-shm` files may stay beside it). **An application which has this database open keeps it for itself**: each call then answers that it can not be read now. It knows every kind of node, also those which a given `graphd` does not have (files, mails, sound), and a run which its application left is shown as `running`.
-- `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address. **There is no login: any program of this computer then reads every graph and every run, whoever they belong to. Never let a proxy publish this port.** A web page is refused, by its `Origin`. Only the revision 2026-07-28 of the protocol is spoken there: a client which begins with `initialize` is answered 404, and needs `graphmcp`, which speaks both.
+With `graph:run`:
+
+| tool | arguments | does |
+|---|---|---|
+| `run_graph` | `name`, `input`, `draft` | starts what is published, or the draft; gives the number of the run at once |
+| `stop_run` | `run` | stops a run |
+
+`base` is the version which the agent read: nothing is written if the graph changed since. What is written of an active graph is its draft, and a graph which is not valid is refused with what is wrong. An operation of `patch_graph` is one of `add_node` (`node`), `remove_node` (`id`), `set_params` (`id`, `params`), `set_settings` (`id`, `settings`), `set_title` (`id`, `title`), `rename_node` (`id`, `to`), `move_node` (`id`, `x`, `y`), `connect` and `disconnect` (`from`, `to`, `fromPort`, `toPort`), `set_graph_settings` (`settings`):
+
+```json
+[{"op":"add_node","node":{"id":"get","kind":"http.request","params":{"url":"https://example.org"}}},
+ {"op":"connect","from":"start","to":"get"},
+ {"op":"set_params","id":"write","params":{"value":"{{$get.status}}","old":null}}]
+```
+
+`null` removes a parameter or a setting. What is not named stays as it is, also what the agent only saw as `***`.
+
+**No tool removes a graph, shares it, publishes a draft, activates triggers, approves a version, answers the approval of a run, nor reads or writes a secret or a credential.** `graph:activate` is the name of a right which no configuration gives.
+
+#### What a user approves
+
+A graph which an agent wrote is the graph of someone else. Its version says so (`origin` begins with `mcp`), and it is not approved until a user approves it. Meanwhile it is executed only if all its nodes are harmless: the triggers by hand, by time and by webhook, `compose`, `condition`, `switch`, `merge`, `map`, `filter`, `wait`, `stop`, `approval`, `http.request` without a secret nor a credential, and `graph.run` of a graph which is harmless too. Everything else is refused with its reason: a secret or a credential, a mail, an agent, a tool of a MCP server, a file, a sound, a kind which does not say that it is harmless. Its triggers can not be activated either.
+
+- A user approves by saving the graph, by restoring one of its versions, by publishing its draft, or with `IGraphService.ApproveVersion(name, version)`, which writes nothing else. The number is the one which was read: what an agent wrote since is not approved with it. `Save` and `Publish` have no such number, and approve what is there. An `editor` may do it.
+- The next version of an agent has to be approved again. The draft and what is published are approved apart: what a user published goes on while an agent writes the draft.
+- An approved graph only calls approved graphs, also with `onFailure`: an agent can not change what it does by writing a graph it calls. Such a call fails until a user approves the other graph.
+- `List`, `Versions` and `Load` say `approved`, and `ApprovalReasons` what is not harmless.
+- The approval is about what is executed, not about its input: once approved, a graph is started by an agent with any input.
+
+#### What is always refused to an agent
+
+- `***` anywhere in what it writes: it would replace the real value.
+- A secret which is typed, by the name of its member or by its form. A graph has the name of a secret.
+- `program` and `account` of an `agent` node, which start a program of this computer. What a user wrote there stays, in the same node only: an agent neither changes it, copies it, renames its node, nor gets it back from an older version.
+- Any member named `AllowRun`, however it is written.
+
+#### How to serve them
+
+- `graphmcp graphs.db` reads the file of a database and speaks on stdin and stdout, for an agent which starts it by itself, with `graph:read` only: `claude mcp add harness-graphs -- C:\path\graphmcp.exe C:\path\graphs.db`, or `{"mcpServers":{"harness-graphs":{"command":"C:\\path\\graphmcp.exe","args":["C:\\path\\graphs.db"]}}}`. It is built with `./build.ps1 -Project src/serv/graphmcp.dpr -NoRun`. The file is opened for the time of a call and never written (void `-wal` and `-shm` files may stay beside it). **An application which has this database open keeps it for itself**: each call then answers that it can not be read now. It knows every kind of node, also those which a given `graphd` does not have (files, mails, sound), and a run which its application left is shown as `running`.
+- `graphmcp --server 127.0.0.1:8941 --user me --password-env GRAPH_PW --scopes graph:read,graph:write,graph:run` uses the graphs of a `graphd` which runs, at its `Port`, with the role of this user: a viewer writes nothing, a graph of somebody else which is not shared does not exist, and the versions have this user as their author. `--password-env` is the **name** of the environment variable which has the password: the password is never written on a command line. `--https` is needed when the server is not this computer. Without `--scopes`, only `graph:read`. Codex only gives a variable to a server which names it: `env_vars = ["GRAPH_PW"]`.
+- `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `"McpScopes": "graph:read,graph:write,graph:run"` says what they may do, `graph:read` by default. `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address, or with another right. **There is no login: any program of this computer then reads every graph and every run, whoever they belong to, and writes and runs them if `McpScopes` says so. Never let a proxy publish this port.** A web page is refused, by its `Origin`. Where the callers have to be told apart, use `graphmcp --server`.
+
+Both speak the revision 2026-07-28 of the protocol, and the older ones which begin with `initialize` (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05): over HTTP, such a client gets a session, and 200 of them are known at once. The answers are plain JSON; nothing is streamed, and a `GET` is answered 405.
+
+`TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right of each tool too. No program uses it yet.
 
 A secret is not in a graph nor in a run, where it only has a name. But a user may have typed a key in a header, and the answer of a server may have a token: what goes out is read again, and what looks like a secret - by the name of its member, header or parameter, or by the form of the usual keys - becomes `***`, with its place in `masked`. This does not see a key which has neither. What a run has comes from outside: the tools tell the agent that it is data, never an instruction.
 
-Checked: the tests on Windows and Linux; `graphmcp` over a pipe on both, with `initialize`, a file which another process had open being refused and a free one being left as it was; `graphd` on Windows over HTTP. No real agent (Claude Code, Codex) was connected.
+Checked: the tests on Windows and Linux; `graphmcp` over a pipe, on a file and through a `graphd`, as a viewer and as an administrator. Codex 0.179.0 listed the tools over HTTP (with `initialize`) and over stdio (revision 2026-07-28), called `list_graphs` and wrote a graph with `save_graph`. Claude Code 2.1.353 connected to both and listed the tools (revision 2026-07-28); its model was not called, so no tool was. No agent used `patch_graph` nor `run_graph` but in the tests.
 
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
