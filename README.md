@@ -63,7 +63,7 @@ The libraries are submodules, in `lib/`: [mORMot 2](https://github.com/synopse/m
     ./build.ps1 -Compiler linux                                        # through WSL
 
 - In a clone which has an empty `lib/`: `git submodule update --init`. After a `git pull`, the same.
-- `fetch-mormot-static.ps1` downloads the binaries which mORMot 2 links (SQLite3, zlib...) and which are not in its repository. It extracts them only if the archive has the SHA-256 which `lib/mORMot2/static` gives. `-Archive FILE` takes a `mormot2static.tgz` which is already there. The archive on the Internet follows the last mORMot 2: when it is not the one of `lib/mORMot2` any more, the script says so and extracts nothing, and the submodule has to be moved to a newer commit.
+- `fetch-mormot-static.ps1` downloads the binaries which mORMot 2 links (SQLite3, zlib...) and which are not in its repository. It extracts them only if the archive has the SHA-256 which `lib/mORMot2/static` gives. `-Archive FILE` takes a `mormot2static.tgz` which is already there. It tries the site of mORMot 2, then the release on GitHub, and says which one gave the right archive.
 - `$env:fpc3` has `bin/i386-win32/ppcrossx64.exe` and `units/x86_64-win64`: the 32-bit Free Pascal of Windows with its cross compiler to Win64.
 - To work on a library beside this one, `$env:mormot2` (the `src` folder of mORMot 2), `$env:mormot2ai` (the `src` folder of mormot2-ai) and `$env:mormot2ext` (the root folder of mormot2-extensions) replace the submodules. They, and `$env:fpc3`, may be set in a `build.local.ps1` beside `build.ps1`, which git ignores.
 - `-Compiler dcc64` and `dcc32` are for Delphi, which was not checked.
