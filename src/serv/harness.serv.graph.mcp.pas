@@ -45,7 +45,9 @@ uses
   harness.app.nodes,
   harness.app.subgraph,
   harness.infra.sound,
+  harness.dom.graph.version,
   harness.infra.store.orm,
+  harness.infra.store.version,
   harness.serv.graph,
   harness.serv.graph.api,
   harness.serv.remote,
@@ -266,16 +268,18 @@ begin
   fRest := TRestServerDB.Create(TOrmModel.Create([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
-    TOrmTriggerState], 'graphs'), db, {auth=}false, {owndb=}true);
+    TOrmTriggerState, TOrmGraphVersion], 'graphs'), db, {auth=}false, {owndb=}true);
   fRest.Model.Owner := fRest;
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   CheckTable(TOrmGraph);
   CheckTable(TOrmGraphRun);
+  CheckTable(TOrmGraphVersion);
   fOrm := fRest.Orm;
   fTrees := TTreeRepositoryOrm.Create(fOrm);
   fSessions := TSessionRepositoryOrm.Create(fOrm);
   fFlows := TFlowRepositoryOrm.Create(fOrm);
   fGraphs := TReadGraphs.Create(fOrm);
+  fVersions := TGraphVersionsOrm.Create(fOrm);
 end;
 
 procedure TReadDatabase.CheckTable(aTable: TOrmClass);
