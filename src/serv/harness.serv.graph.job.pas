@@ -86,6 +86,8 @@ type
     Run: Int64;
     Name: RawUtf8;
     Target: RawUtf8;
+    /// the agent which started this execution, and its user
+    Origin, Author: RawUtf8;
     Graph: TGraphDef;
     Input: variant;
     Cancel: ICancelToken;

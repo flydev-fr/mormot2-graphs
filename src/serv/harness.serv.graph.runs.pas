@@ -57,6 +57,11 @@ type
     procedure CloseRuns;
     function OnlyWaited(aRun: Int64): boolean;
     function FindJob(aRun: Int64): TObject;
+    /// raise EGraph if this agent did not start a run - in fLock, as Launch
+    // changes who started it
+    procedure CheckStarter(aRun: Int64; const aBy: TGraphBy);
+    /// aBy is nil for a user, who stops any run
+    procedure StopJob(aRun: Int64; aBy: PGraphBy);
     procedure Trim;
     function GetConcurrency: integer;
     procedure SetConcurrency(aValue: integer);
@@ -429,30 +434,48 @@ begin
   result := StartFor(aName, aInput, aDraft, GraphBy('', aOrigin));
 end;
 
-procedure TGraphRunHost.StopFor(aRun: Int64; const aBy: TGraphBy);
+procedure TGraphRunHost.CheckStarter(aRun: Int64; const aBy: TGraphBy);
 var
+  job: TGraphJob;
   rec: TOrmGraphRun;
+  origin, author: RawUtf8;
+begin
+  // its last execution, which is the one to stop
+  job := TGraphJob(FindJob(aRun));
+  if job <> nil then
+  begin
+    origin := job.Origin;
+    author := job.Author;
+  end
+  else
+  begin
+    rec := TOrmGraphRun.Create;
+    try
+      if not fDatabase.Graphs.LoadRun(aRun, rec) then
+        EGraph.RaiseUtf8('Unknown run %', [aRun]);
+      origin := rec.Origin;
+      author := rec.Author;
+    finally
+      rec.Free;
+    end;
+  end;
+  if not IsAgentOrigin(origin) then
+    EGraph.RaiseUtf8('No agent started the run %: only a user stops it',
+      [aRun]);
+  // the name of an agent is what it says: it only tells the agents of a
+  // same user apart, where nobody logs in
+  if not IdemPropNameU(author, aBy.Author) or
+     (((aBy.Author = '') or
+       IdemPropNameU(aBy.Author, GRAPH_LOCAL_USER)) and
+      (origin <> aBy.Origin)) then
+    EGraph.RaiseUtf8('Another agent started the run %: only this one, or ' +
+      'a user, stops it', [aRun]);
+end;
+
+procedure TGraphRunHost.StopFor(aRun: Int64; const aBy: TGraphBy);
 begin
   NeedAgent(aBy);
-  rec := TOrmGraphRun.Create;
-  try
-    if not fDatabase.Graphs.LoadRun(aRun, rec) then
-      EGraph.RaiseUtf8('Unknown run %', [aRun]);
-    if not IsAgentOrigin(rec.Origin) then
-      EGraph.RaiseUtf8('No agent started the run %: only a user stops it',
-        [aRun]);
-    // the name of an agent is what it says: it only tells the agents of a
-    // same user apart, where nobody logs in
-    if not IdemPropNameU(rec.Author, aBy.Author) or
-       (((aBy.Author = '') or
-         IdemPropNameU(aBy.Author, GRAPH_LOCAL_USER)) and
-        (rec.Origin <> aBy.Origin)) then
-      EGraph.RaiseUtf8('Another agent started the run %: only this one, or ' +
-        'a user, stops it', [aRun]);
-  finally
-    rec.Free;
-  end;
-  Stop(aRun);
+  StopJob(aRun, @aBy);
 end;
 
 procedure TGraphRunHost.StopByAgent(aRun: Int64; const aOrigin: RawUtf8);
@@ -549,6 +572,8 @@ begin
       job.Service := self;
       job.Run := rec.IDValue;
       job.Name := name;
+      job.Origin := aOrigin;
+      job.Author := aAuthor;
       job.Input := rec.Input;
       job.Cancel := TCancelToken.Create;
       Trim;
@@ -604,11 +629,18 @@ begin
 end;
 
 procedure TGraphRunHost.Stop(aRun: Int64);
+begin
+  StopJob(aRun, nil);
+end;
+
+procedure TGraphRunHost.StopJob(aRun: Int64; aBy: PGraphBy);
 var
   job: TGraphJob;
 begin
   fLock.Lock;
   try
+    if aBy <> nil then
+      CheckStarter(aRun, aBy^);
     job := TGraphJob(FindJob(aRun));
     if (job = nil) or
        job.Finished then

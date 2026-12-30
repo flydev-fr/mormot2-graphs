@@ -55,6 +55,7 @@ type
     // - '' for who sees them all, and writes graphs which belong to nobody
     Owner: RawUtf8;
   end;
+  PGraphBy = ^TGraphBy;
 
   /// changes the stored graphs
   // - every method is thread-safe, and raises EGraph for what is refused

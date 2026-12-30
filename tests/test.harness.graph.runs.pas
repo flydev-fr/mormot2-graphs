@@ -6,8 +6,11 @@ interface
 {$I mormot.defines.inc}
 
 uses
+  sysutils,
+  classes,
   mormot.core.base,
   mormot.core.os,
+  mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
   harness.dom.flow,
@@ -15,6 +18,7 @@ uses
   harness.dom.graph.value,
   harness.dom.graph.store,
   harness.app.subgraph,
+  harness.infra.store.orm,
   harness.serv.graph,
   harness.serv.graph.api,
   test.harness.graph.utils;
@@ -25,6 +29,7 @@ type
   published
     procedure Humans;
     procedure Recovery;
+    procedure StopRace;
     procedure ChildEvents;
     procedure ApprovalInCalledGraph;
   end;
@@ -401,6 +406,168 @@ begin
   finally
     g.Free;
     svc := nil;
+    Close;
+  end;
+end;
+
+type
+  /// does something just after a run or a graph was read, as another thread
+  // could
+  TRaceGraphs = class(TGraphRepositoryOrm, IGraphRepository)
+  public
+    OnRun, OnGraph: TThreadMethod;
+    function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
+    function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+  end;
+
+  TRaceDatabase = class(THarnessDatabase)
+  public
+    Race: TRaceGraphs;
+    constructor Create; reintroduce;
+  end;
+
+  /// a user who works while an agent does
+  TRaceUser = class(TThread)
+  protected
+    procedure Execute; override;
+  public
+    Service: IGraphService;
+    Run: Int64;
+    Failed: RawUtf8;
+    Done: boolean;
+    /// start the run again, in this thread
+    procedure Again;
+    /// write the graph again and allow it, in the calling thread
+    procedure Replace;
+  end;
+
+function TRaceGraphs.LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
+var
+  once: TThreadMethod;
+begin
+  result := inherited LoadRun(aID, aRun);
+  once := OnRun;
+  OnRun := nil;
+  if Assigned(once) then
+    once();
+end;
+
+function TRaceGraphs.LoadExecuted(const aName: RawUtf8; aDraft: boolean;
+  out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+var
+  once: TThreadMethod;
+begin
+  result := inherited LoadExecuted(aName, aDraft, aDefinition, aToApprove);
+  once := OnGraph;
+  OnGraph := nil;
+  if Assigned(once) then
+    once();
+end;
+
+constructor TRaceDatabase.Create;
+begin
+  inherited Create('');
+  Race := TRaceGraphs.Create(fOrm);
+  fGraphs := Race;
+end;
+
+procedure TRaceUser.Execute;
+begin
+  try
+    // another input: nothing which was done before is used again
+    Service.Start('', _ObjFast(['n', 2]), Run);
+  except
+    on E: Exception do
+      StringToUtf8(E.Message, Failed);
+  end;
+  Done := true;
+end;
+
+procedure TRaceUser.Again;
+var
+  n: integer;
+begin
+  Start;
+  // long enough to be done, unless something makes it wait
+  for n := 1 to 50 do
+    if Done then
+      exit
+    else
+      SleepHiRes(10);
+end;
+
+procedure TRaceUser.Replace;
+begin
+  Service.Save('g', _JsonFast('{"nodes":[{"id":"t","kind":' +
+    '"trigger.manual"}],"links":[]}'));
+  Service.LetAgentsRun('g', true);
+end;
+
+procedure TTestGraphRuns.StopRace;
+var
+  db: TRaceDatabase;
+  impl: TGraphService;
+  svc: IGraphService;
+  user: TRaceUser;
+  g: TGraphDef;
+  id: Int64;
+  kept: boolean;
+begin
+  Open;
+  g := TGraphDef.Create;
+  db := TRaceDatabase.Create;
+  user := nil;
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('slow', 'test.echo', '{"text":"{{$run.n}}"}');
+    g.AddNode('after', 'test.echo', '{"text":"{{$run.n}}"}');
+    g.AddLink('t', 'out', 'slow', 'in');
+    g.AddLink('slow', 'out', 'after', 'in');
+    impl := TGraphService.Create(db, fRegistry);
+    svc := impl;
+    svc.Save('g', g.ToVariant);
+    svc.LetAgentsRun('g', true);
+    // whether this process still knows the run, or only its database does
+    for kept := false to true do
+    begin
+      fEcho.DelayMs := 0;
+      id := svc.StartByAgent('g', _ObjFast(['n', 1]), {draft=}false, 'mcp:a');
+      Check(impl.WaitFor(id, 10000));
+      if not kept then
+      begin
+        svc := nil;
+        impl := TGraphService.Create(db, fRegistry);
+        svc := impl;
+      end;
+      // its agent stops it when it is over, while a user starts it again
+      fEcho.DelayMs := 500;
+      user := TRaceUser.Create({suspended=}true);
+      user.Service := svc;
+      user.Run := id;
+      db.Race.OnRun := user.Again;
+      svc.StopByAgent(id, 'mcp:a');
+      if Assigned(db.Race.OnRun) then
+      begin
+        // nothing was read: the user comes after it
+        db.Race.OnRun := nil;
+        user.Again;
+      end;
+      user.WaitFor;
+      CheckEqual(user.Failed, '');
+      FreeAndNil(user);
+      Check(impl.WaitFor(id, 10000));
+      CheckEqual(_Safe(svc.Run(id))^.U['state'], 'completed',
+        'the run of the user is not stopped');
+      CheckEqual(_Safe(svc.Run(id))^.U['origin'], '');
+      CheckEqual(_Safe(svc.Run(id))^.I['execution'], 2);
+    end;
+  finally
+    fEcho.DelayMs := 0;
+    user.Free;
+    g.Free;
+    svc := nil;
+    db.Free;
     Close;
   end;
 end;
