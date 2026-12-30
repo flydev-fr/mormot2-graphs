@@ -23,6 +23,7 @@ uses
   test.harness.improve,
   test.harness.native,
   test.harness.cli,
+  test.harness.cli.talk,
   test.harness.monitor,
   test.harness.graph,
   test.harness.graph.nodes,
@@ -77,7 +78,7 @@ end;
 procedure THarnessTests.Improvement;
 begin
   AddCase([TTestReference, TTestImprover, TTestNative,
-    TTestCli, TTestMonitor]);
+    TTestCli, TTestCliTalk, TTestMonitor]);
 end;
 
 begin

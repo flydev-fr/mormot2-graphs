@@ -17,6 +17,10 @@ uses
   harness.infra.folder;
 
 type
+  /// what a program writes on its standard output, as it comes
+  // - called from a background thread, with any number of bytes
+  TOnProcessText = procedure(const aText: RawByteString) of object;
+
   /// IProcessRunner within a temporary folder
   // - the command has its own home and temporary folders, and only sees a few
   // system environment variables, so no API key would leak this way
@@ -29,12 +33,22 @@ type
     fMaxTreeSize: Int64;
     fUserProfile, fSplitErrors: boolean;
     fVariables: TRawUtf8DynArray;
+    function Execute(const aCommand: RawUtf8; const aRoot: TFileName;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString; const aOnText: TOnProcessText): TProcessResult;
   public
     constructor Create; reintroduce;
     // IProcessRunner method
     function Run(const aCommand: RawUtf8; aTree: TFileTree;
       aTimeoutMs: cardinal; const aCancel: ICancelToken;
       const aInput: RawByteString = ''): TProcessResult;
+    /// run a shell command from the sub-folder 'work' of a folder which the
+    // caller keeps, e.g. for a program which is started several times there
+    // - aOnText is told the standard output as it comes, before Output has all
+    function RunIn(const aCommand: RawUtf8; const aFolder: TFileName;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString;
+      const aOnText: TOnProcessText = nil): TProcessResult;
     /// maximum bytes kept from the console output - 1MB by default
     property MaxOutput: integer
       read fMaxOutput write fMaxOutput;
@@ -63,6 +77,7 @@ type
     Text: RawByteString;
     Max: integer;
     Truncated: boolean;
+    OnText: TOnProcessText;
     function OnOutput(const aText: RawByteString; aPid: cardinal): boolean;
     function AsUtf8: RawUtf8;
   end;
@@ -84,6 +99,8 @@ var
   room: PtrInt;
 begin
   result := false; // continue
+  if Assigned(OnText) then
+    OnText(aText);
   room := Max - length(Text);
   if length(aText) > room then
     Truncated := true;
@@ -152,13 +169,13 @@ begin
     result := result + TRunArg(Utf8ToString(aVariables[i])) + #0;
 end;
 
-function TProcessRunner.Run(const aCommand: RawUtf8; aTree: TFileTree;
-  aTimeoutMs: cardinal; const aCancel: ICancelToken;
-  const aInput: RawByteString): TProcessResult;
+function TProcessRunner.Execute(const aCommand: RawUtf8;
+  const aRoot: TFileName; aTimeoutMs: cardinal; const aCancel: ICancelToken;
+  const aInput: RawByteString; const aOnText: TOnProcessText): TProcessResult;
 var
   env: TRunArg;
   options: TRunOptions;
-  root, work, home, temp: TFileName;
+  work, home, temp: TFileName;
   p: TExternalProcess;
   output, errors: TOutputCollector;
   deadline: Int64;
@@ -167,14 +184,13 @@ begin
   Finalize(result);
   FillCharFast(result, SizeOf(result), 0);
   result.ExitCode := -1;
-  root := NewTemporaryFolder;
   output := TOutputCollector.Create;
   errors := TOutputCollector.Create;
   try
-    work := EnsureDirectoryExists(root + 'work');
-    home := EnsureDirectoryExists(root + 'home');
-    temp := EnsureDirectoryExists(root + 'temp');
-    TreeToFolder(aTree, work);
+    work := EnsureDirectoryExists(aRoot + 'work');
+    home := EnsureDirectoryExists(aRoot + 'home');
+    temp := EnsureDirectoryExists(aRoot + 'temp');
+    output.OnText := aOnText;
     output.Max := fMaxOutput;
     errors.Max := fMaxOutput;
     env := MinimalEnvironment(home, temp, fUserProfile, fVariables);
@@ -229,13 +245,35 @@ begin
     result.Truncated := output.Truncated;
     result.Output := output.AsUtf8;
     result.Errors := errors.AsUtf8;
-    if result.State <> psNotStarted then
-      FolderToTree(work, aTree, fMaxTreeSize);
   finally
     errors.Free;
     output.Free;
+  end;
+end;
+
+function TProcessRunner.Run(const aCommand: RawUtf8; aTree: TFileTree;
+  aTimeoutMs: cardinal; const aCancel: ICancelToken;
+  const aInput: RawByteString): TProcessResult;
+var
+  root: TFileName;
+begin
+  root := NewTemporaryFolder;
+  try
+    TreeToFolder(aTree, EnsureDirectoryExists(root + 'work'));
+    result := Execute(aCommand, root, aTimeoutMs, aCancel, aInput, nil);
+    if result.State <> psNotStarted then
+      FolderToTree(root + 'work', aTree, fMaxTreeSize);
+  finally
     DeleteFolder(root);
   end;
+end;
+
+function TProcessRunner.RunIn(const aCommand: RawUtf8;
+  const aFolder: TFileName; aTimeoutMs: cardinal; const aCancel: ICancelToken;
+  const aInput: RawByteString; const aOnText: TOnProcessText): TProcessResult;
+begin
+  result := Execute(aCommand, IncludeTrailingPathDelimiter(aFolder),
+    aTimeoutMs, aCancel, aInput, aOnText);
 end;
 
 end.
