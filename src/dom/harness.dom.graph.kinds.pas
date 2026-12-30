@@ -124,6 +124,9 @@ type
     Secrets: ISecretStore;
     /// where the credentials are - may be nil
     Credentials: ICredentialStore;
+    /// an agent wrote this graph and no user approved it since: a harmless
+    // kind which calls a server uses IHttpPort.CallPublic
+    PublicOnly: boolean;
     /// a parameter as text
     function Param(const aName: RawUtf8): RawUtf8;
     function ParamInt(const aName: RawUtf8; aDefault: Int64 = 0): Int64;

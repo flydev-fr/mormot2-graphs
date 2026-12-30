@@ -15,11 +15,13 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.kinds,
+  harness.dom.graph.ports,
   harness.dom.graph.store,
   harness.dom.graph.version,
   harness.app.graph.guard,
   harness.app.nodes,
   harness.app.subgraph,
+  harness.infra.http,
   harness.infra.store.orm,
   harness.serv.graph,
   harness.serv.graph.api,
@@ -51,6 +53,7 @@ type
     procedure Refused;
     procedure CalledGraphs;
     procedure WhenItFails;
+    procedure PublicAddresses;
   end;
 
 
@@ -468,6 +471,85 @@ begin
     fSvc.Save('handler', fSvc.Load('handler'));
     Check(Refusal('g') <> '');
     CheckEqual(Handled, 3);
+  finally
+    CloseService;
+  end;
+end;
+
+procedure TTestGraphApproval.PublicAddresses;
+
+  /// how many requests a graph sends, all of them for a public address or none
+  function Sent(const aName: RawUtf8; aPublic: boolean): integer;
+  var
+    before, publics: integer;
+  begin
+    before := length(fHttp.Calls);
+    publics := fHttp.PublicCalls;
+    CheckEqual(Refusal(aName), '');
+    result := length(fHttp.Calls) - before;
+    if aPublic then
+      CheckEqual(fHttp.PublicCalls - publics, result, aName)
+    else
+      CheckEqual(fHttp.PublicCalls, publics, aName);
+  end;
+
+var
+  real: THttpPort;
+  port: IHttpPort;
+  registry: TNodeRegistry;
+  impl: TGraphService;
+  svc: IGraphService;
+  url, said: RawUtf8;
+  id: Int64;
+  input: variant;
+begin
+  OpenService;
+  try
+    url := '{"url":"http://10.0.0.1/","method":"DELETE"}';
+    Agent('g', One('http.request', url));
+    CheckEqual(Sent('g', {public=}true), 1);
+    fSvc.ApproveVersion('g', 1);
+    CheckEqual(Sent('g', {public=}false), 1);
+    // whoever wrote the graph which is called, the address comes from an agent
+    fSvc.Save('get', One('http.request', '{"url":"{{in.at}}"}'));
+    Agent('calls', One('graph.run',
+      '{"graph":"get","input":"{\"at\":\"http://10.0.0.1/\"}"}'));
+    CheckEqual(Sent('calls', {public=}true), 1);
+    fSvc.ApproveVersion('calls', 1);
+    CheckEqual(Sent('calls', {public=}false), 1);
+    // the address of the tokens is one too
+    fHttp.TokenStatus := 200;
+    fHttp.TokenBody := '{"access_token":"abcdef","expires_in":300}';
+    Agent('token', One('http.request', '{"url":"http://a.org/",' +
+      '"auth":"oauth2","tokenUrl":"http://10.0.0.1/token",' +
+      '"clientId":"me"}'));
+    CheckEqual(Sent('token', {public=}true), 2);
+    // over the real port, with a server which lets its graphs go anywhere
+    real := THttpPort.Create(2000);
+    real.Reach := hrAll;
+    real.Allowed := TRawUtf8DynArray.Create('127.0.0.1');
+    port := real;
+    registry := TNodeRegistry.Create;
+    try
+      RegisterBaseNodes(registry, port, nil);
+      impl := TGraphService.Create(fDb, registry);
+      svc := impl;
+      Agent('here', One('http.request', '{"url":"http://127.0.0.1:18916/"}'));
+      id := svc.Start('here', input, 0);
+      Check(impl.WaitFor(id, 15000));
+      said := _Safe(svc.Run(id))^.U['error'];
+      Check(PosEx('a graph written by an agent does not reach', said) > 0, said);
+      svc.ApproveVersion('here', 1);
+      id := svc.Start('here', input, 0);
+      Check(impl.WaitFor(id, 15000));
+      // it was tried: nobody listens there
+      said := _Safe(svc.Run(id))^.U['error'];
+      Check(PosEx('written by an agent', said) = 0, said);
+      Check(said <> '');
+      svc := nil;
+    finally
+      registry.Free;
+    end;
   finally
     CloseService;
   end;

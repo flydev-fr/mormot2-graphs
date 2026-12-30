@@ -331,11 +331,15 @@ var
   d: PDocVariantData;
   v: variant;
   reach: THttpReach;
+  direct: TPublicHttpClient;
 
-  procedure Refused(const aWhy: RawUtf8);
+  procedure Refused(const aWhy: RawUtf8; aPublic: boolean = false);
   begin
     try
-      http.Call(call, reply);
+      if aPublic then
+        http.CallPublic(call, reply)
+      else
+        http.Call(call, reply);
       Check(false, aWhy);
     except
       on E: EHttpPort do
@@ -417,6 +421,33 @@ begin
     port.Limit(hrPublic, TRawUtf8DynArray.Create('127.0.0.1:18917'));
     http.Call(call, reply);
     CheckEqual(reply.Status, 200, 'limited again');
+    // what an agent wrote does not reach it, whatever the settings say
+    Refused('is a local address', {public=}true);
+    port.Reach := hrAll;
+    Refused('is a local address', {public=}true);
+    port.Allowed := nil;
+    Refused('is a local address', {public=}true);
+    call.Url := 'http://localhost:18917/items';
+    Refused('is a local address', {public=}true);
+    port.Reach := hrLocal;
+    Refused('is a local address', {public=}true);
+    call.Url := 'http://8.8.8.8/';
+    Refused('is not a local address', {public=}true);
+    port.Reach := hrSelection;
+    Refused('not one of the allowed servers', {public=}true);
+    port.Reach := hrPublic;
+    port.CheckPublic('http://8.8.8.8/');
+    Check(true, 'a public one is accepted');
+    // a name which leads elsewhere once it was checked: the address which is
+    // connected is what counts
+    direct := TPublicHttpClient.Create;
+    try
+      CheckEqual(direct.Request('http://127.0.0.1:18917/items', 'GET', '', '',
+        '', 0), 0);
+      Check(direct.Refused);
+    finally
+      direct.Free;
+    end;
     port.Allowed := nil;
     port.Reach := hrLocal;
     call.Url := 'http://8.8.8.8/';

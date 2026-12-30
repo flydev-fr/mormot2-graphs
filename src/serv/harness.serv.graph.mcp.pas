@@ -323,6 +323,7 @@ type
   TNoPort = class(TInterfacedObject, IHttpPort, IMailPort)
   public
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
     procedure Send(const aMail: TMailMessage);
   end;
 
@@ -392,6 +393,11 @@ begin
 end;
 
 procedure TNoPort.Call(const aCall: THttpCall; out aReply: THttpReply);
+begin
+  EGraph.RaiseU('No graph is executed here');
+end;
+
+procedure TNoPort.CallPublic(const aCall: THttpCall; out aReply: THttpReply);
 begin
   EGraph.RaiseU('No graph is executed here');
 end;

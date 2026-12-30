@@ -82,6 +82,10 @@ type
   IHttpPort = interface
     ['{E41B6D2A-5C77-4F09-8B3E-6A0D9C1F2E58}']
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    /// as Call, but only to a public address of the Internet, whatever else
+    // the settings of this port allow
+    // - for what an agent wrote and no user approved: see TNodeRun.PublicOnly
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
   end;
 
 /// the server and the port of an http or https URL, in lower case

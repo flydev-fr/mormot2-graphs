@@ -45,6 +45,8 @@ type
   TFakeHttp = class(TInterfacedObject, IHttpPort)
   public
     Calls: array of THttpCall;
+    /// how many of them were only for a public address
+    PublicCalls: integer;
     Status: integer;
     Body: RawUtf8;
     /// what an URL with /token answers, and how many 401 come first
@@ -57,6 +59,7 @@ type
     Head: RawUtf8;
     Safe: TLightLock;
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
   end;
 
   TFakeMail = class(TInterfacedObject, IMailPort)
@@ -177,6 +180,13 @@ end;
 
 
 { TFakeHttp }
+
+procedure TFakeHttp.CallPublic(const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  LockedInc32(@PublicCalls);
+  Call(aCall, aReply);
+end;
 
 procedure TFakeHttp.Call(const aCall: THttpCall; out aReply: THttpReply);
 var

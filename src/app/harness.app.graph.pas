@@ -87,7 +87,8 @@ type
   TGraphOwner = class
   public
     /// an agent wrote the graph it owns, and no user approved it since: what
-    // this graph calls has then to be harmless
+    // this graph calls has then to be harmless, and its nodes only reach
+    // public addresses
     ToApprove: boolean;
     /// aParent is the node which called aGraph, or such nodes separated by /
     // - aItem is -1 unless the graph is called for each item
@@ -462,6 +463,8 @@ begin
     run.PreviousError := aContext.PreviousError;
     run.Host := aContext;
     run.Secrets := Owner.Secrets;
+    run.PublicOnly := (Owner.Owner is TGraphOwner) and
+                      TGraphOwner(Owner.Owner).ToApprove;
     // a store of secrets may also keep credentials
     if run.Secrets <> nil then
       run.Secrets.QueryInterface(ICredentialStore, run.Credentials);

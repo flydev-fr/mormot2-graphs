@@ -94,7 +94,8 @@ end;
   a value which was given whole (see `sound.play`: "The path of the file is not one").
 - `fInfo.Harmless := true` only for a kind which computes, waits, or calls a public address with nothing secret: a
   graph which an agent wrote is executed before a user approves it if all its kinds are harmless. False by default;
-  a secret or a credential field is checked apart.
+  a secret or a credential field is checked apart. One which calls a server uses `IHttpPort.CallPublic` when
+  `aRun.PublicOnly`: `Reach` may let the others reach private addresses.
 - Bump `fInfo.Version` when the same inputs give another result: its nodes are then run again.
 - Write it in the unit of its family (`harness.app.nodes.<family>`), register it in `RegisterBaseNodes`
   (`harness.app.nodes`), or apart when it is not for every process

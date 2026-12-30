@@ -49,7 +49,9 @@ type
     fRenewLock: TOSLock;
     function Cached(const aKey: RawUtf8; out aToken: SpiUtf8): boolean;
     procedure Keep(const aKey: RawUtf8; const aToken: SpiUtf8; aLife: Int64);
-    function AskToken(const aUrl, aId, aScope: RawUtf8;
+    procedure Send(aPublic: boolean; const aCall: THttpCall;
+      out aReply: THttpReply);
+    function AskToken(aPublic: boolean; const aUrl, aId, aScope: RawUtf8;
       const aSecret, aRefresh: SpiUtf8; out aLife: Int64;
       out aRenewed: SpiUtf8): SpiUtf8;
     function Token(aRun: TNodeRun; aFresh: boolean): SpiUtf8;
@@ -76,6 +78,7 @@ begin
   inherited Create('http.request', 'HTTP request',
     'Calls a server and returns its answer', 'Network',
     'network-transmit-receive-symbolic', 'orange');
+  // since what an agent wrote only reaches public addresses: see Send
   fInfo.Harmless := true;
   When('auth=credential', ['credential']);
   When('auth=bearer|basic|header', ['secret']);
@@ -89,7 +92,7 @@ begin
     '',
     'Authentication: none; a stored credential; a stored secret sent in a header; or OAuth2 with a refresh token. A secret is named, never written in the graph.',
     '',
-    'Which servers may be called is set for the whole program or server, not by the graph.']);
+    'Which servers may be called is set for the whole program or server, not by the graph. What an agent wrote only reaches public addresses of the Internet until a user approves it, whatever this setting.']);
   Gives(['status', 'body', 'headers']);
   fHttp := aHttp;
   fRenewLock.Init;
@@ -185,7 +188,17 @@ begin
   end;
 end;
 
-function THttpRequestNode.AskToken(const aUrl, aId, aScope: RawUtf8;
+procedure THttpRequestNode.Send(aPublic: boolean; const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  if aPublic then
+    fHttp.CallPublic(aCall, aReply)
+  else
+    fHttp.Call(aCall, aReply);
+end;
+
+function THttpRequestNode.AskToken(aPublic: boolean;
+  const aUrl, aId, aScope: RawUtf8;
   const aSecret, aRefresh: SpiUtf8; out aLife: Int64;
   out aRenewed: SpiUtf8): SpiUtf8;
 var
@@ -209,7 +222,7 @@ begin
   call.Headers := 'Content-Type: application/x-www-form-urlencoded'#13#10 +
     'Accept: application/json';
   call.Body := form;
-  fHttp.Call(call, reply);
+  Send(aPublic, call, reply);
   answer := _Json(reply.Body, JSON_FAST);
   doc := _Safe(answer);
   result := doc^.U['access_token'];
@@ -264,8 +277,8 @@ begin
     exit;
   // a refresh token which is replaced can not be stored back in a secret:
   // a credential does it
-  result := AskToken(url, id, TrimU(aRun.Param('scope')), secret, refresh,
-    life, renewed);
+  result := AskToken(aRun.PublicOnly, url, id, TrimU(aRun.Param('scope')),
+    secret, refresh, life, renewed);
   Keep(key, result, life);
 end;
 
@@ -301,7 +314,7 @@ begin
     FillZero(json);
     doc := _Safe(fields);
     refresh := doc^.U['refreshToken'];
-    result := AskToken(doc^.U['tokenUrl'], doc^.U['clientId'],
+    result := AskToken({public=}false, doc^.U['tokenUrl'], doc^.U['clientId'],
       doc^.U['scope'], doc^.U['clientSecret'], refresh, life, renewed);
     if (renewed <> '') and
        (renewed <> refresh) then
@@ -402,7 +415,7 @@ begin
   if not IdemPChar(pointer(call.Url), 'HTTP://') and
      not IdemPChar(pointer(call.Url), 'HTTPS://') then
     EGraph.RaiseUtf8('[%] is not an http or https URL', [call.Url]);
-  fHttp.Call(call, reply);
+  Send(aRun.PublicOnly, call, reply);
   if renewable and
      (reply.Status = 401) then
   begin
@@ -413,7 +426,7 @@ begin
       access := Token(aRun, {fresh=}true);
     call.Headers := bare;
     AddHeader(call.Headers, 'Authorization: Bearer ' + access);
-    fHttp.Call(call, reply);
+    Send(aRun.PublicOnly, call, reply);
   end;
   // a server which sends back what it received gives no secret to the
   // journal

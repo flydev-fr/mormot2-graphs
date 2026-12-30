@@ -332,7 +332,7 @@ With `graph:run`:
 
 #### What a user approves
 
-A graph which an agent wrote is the graph of someone else. Its version says so (`origin` begins with `mcp`), and it is not approved until a user approves it. Meanwhile it is executed only if all its nodes are harmless: the triggers by hand, by time and by webhook, `compose`, `condition`, `switch`, `merge`, `map`, `filter`, `wait`, `stop`, `approval`, `http.request` without a secret nor a credential, and `graph.run` of a graph which is harmless too. Everything else is refused with its reason: a secret or a credential, a mail, an agent, a tool of a MCP server, a file, a sound, a kind which does not say that it is harmless. Its triggers can not be activated either.
+A graph which an agent wrote is the graph of someone else. Its version says so (`origin` begins with `mcp`), and it is not approved until a user approves it. Meanwhile it is executed only if all its nodes are harmless: the triggers by hand, by time and by webhook, `compose`, `condition`, `switch`, `merge`, `map`, `filter`, `wait`, `stop`, `approval`, `http.request` without a secret nor a credential - and then only to a public address of the Internet, whatever `Reach` and `Allowed` say -, and `graph.run` of a graph which is harmless too. Everything else is refused with its reason: a secret or a credential, a mail, an agent, a tool of a MCP server, a file, a sound, a kind which does not say that it is harmless. Its triggers can not be activated either.
 
 - A user approves by saving the graph, by restoring one of its versions, by publishing its draft, or with `IGraphService.ApproveVersion(name, version)`, which writes nothing else. The number is the one which was read: what an agent wrote since is not approved with it. `Save` and `Publish` have no such number, and approve what is there. An `editor` may do it.
 - The next version of an agent has to be approved again. The draft and what is published are approved apart: what a user published goes on while an agent writes the draft.
@@ -399,6 +399,8 @@ error, and cookies are not kept. The name is resolved again by the request itsel
 IPv4 address is checked: a name with a public IPv4 address and a local IPv6 one, or a DNS answer
 which changes between both, is not detected. On a server, a firewall for outgoing connections is
 the real protection.
+
+What an agent wrote and no user approved is limited further (`IHttpPort.CallPublic`): the server also has to be at a public address, whatever `Reach` and `Allowed` say, for the address of the tokens too. Over plain http the address is checked once more when it is connected, before anything is sent; over https a server of the local network would need a certificate for the name.
 ## Compared to the original
 
 `tests/fixtures/harness2.py` executes the original code to produce the reference values.

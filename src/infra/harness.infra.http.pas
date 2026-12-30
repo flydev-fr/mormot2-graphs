@@ -49,14 +49,25 @@ type
     fAllowed: TRawUtf8DynArray;
     fMaxBody: integer;
     fSafe: TLightLock;
+    procedure Verify(const aUrl: RawUtf8; aPublic: boolean);
+    procedure Exec(const aCall: THttpCall; aPublic: boolean;
+      out aReply: THttpReply);
   public
     constructor Create(aTimeoutMs: integer = 30000); reintroduce;
     /// raise EHttpPort if this URL may not be called
     procedure Check(const aUrl: RawUtf8);
+    /// raise EHttpPort as well if it does not lead to a public address, even
+    // if its server is one of the Allowed ones
+    procedure CheckPublic(const aUrl: RawUtf8);
     /// change Reach and Allowed while calls are made by other threads
     procedure Limit(aReach: THttpReach; const aAllowed: TRawUtf8DynArray);
     // IHttpPort methods
     procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    /// both Reach and Allowed have to accept the server, and it has to be at a
+    // public address
+    // - the name of the server is checked once more when it is connected: it
+    // may lead to another address since
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
     /// which servers may be called, besides the Allowed ones
     property Reach: THttpReach
       read fReach write fReach;
@@ -68,6 +79,16 @@ type
     // - it is still read: this keeps it out of the journal, not of the memory
     property MaxBody: integer
       read fMaxBody write fMaxBody;
+  end;
+
+  /// sends nothing to a server which is not at a public address
+  // - https needs no such check when it is not over our own sockets: a server
+  // of this network has no certificate for the name which was checked
+  TPublicHttpClient = class(TSimpleHttpClient)
+  public
+    /// it was connected to an address which is not public
+    Refused: boolean;
+    procedure RawConnect(const Server: TUri); override;
   end;
 
 /// true for this machine, private networks, link-local and reserved addresses
@@ -181,6 +202,16 @@ begin
 end;
 
 procedure THttpPort.Check(const aUrl: RawUtf8);
+begin
+  Verify(aUrl, {public=}false);
+end;
+
+procedure THttpPort.CheckPublic(const aUrl: RawUtf8);
+begin
+  Verify(aUrl, {public=}true);
+end;
+
+procedure THttpPort.Verify(const aUrl: RawUtf8; aPublic: boolean);
 var
   uri: TUri;
   addr: TNetAddr;
@@ -199,8 +230,10 @@ begin
      not uri.From(aUrl) or
      (uri.Server = '') then
     EHttpPort.RaiseUtf8('[%] is not a valid URL', [aUrl]);
-  if HostAllowed(uri.Server, uri.Port, allowed) or
-     (reach = hrAll) then
+  if HostAllowed(uri.Server, uri.Port, allowed) then
+    reach := hrAll;
+  if (reach = hrAll) and
+     not aPublic then
     exit;
   if reach = hrSelection then
     EHttpPort.RaiseUtf8('% is not one of the allowed servers', [uri.Server]);
@@ -209,6 +242,10 @@ begin
     EHttpPort.RaiseUtf8('% is unknown', [uri.Server]);
   ip := addr.IP;
   local := IsLocalAddress(ip);
+  if aPublic and
+     local then
+    EHttpPort.RaiseUtf8('% is a local address (%), which a graph written by ' +
+      'an agent does not reach before a user approves it', [uri.Server, ip]);
   if (reach = hrPublic) and
      local then
     EHttpPort.RaiseUtf8('% is a local address (%), which is not allowed',
@@ -228,7 +265,33 @@ begin
   fSafe.UnLock;
 end;
 
+procedure TPublicHttpClient.RawConnect(const Server: TUri);
+var
+  addr: TNetAddr;
+begin
+  inherited RawConnect(Server);
+  if fHttp = nil then
+    exit;
+  // where it is connected, not what its name says now
+  Refused := (fHttp.Sock.GetPeer(addr) <> nrOk) or
+             IsLocalAddress(addr.IP);
+  if Refused then
+    EHttpPort.RaiseUtf8('% is not at a public address', [Server.Server]);
+end;
+
 procedure THttpPort.Call(const aCall: THttpCall; out aReply: THttpReply);
+begin
+  Exec(aCall, {public=}false, aReply);
+end;
+
+procedure THttpPort.CallPublic(const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  Exec(aCall, {public=}true, aReply);
+end;
+
+procedure THttpPort.Exec(const aCall: THttpCall; aPublic: boolean;
+  out aReply: THttpReply);
 var
   client: TSimpleHttpClient;
   headers, mime, line, name: RawUtf8;
@@ -254,8 +317,11 @@ begin
   if (mime = '') and
      (aCall.Body <> '') then
     mime := 'application/json';
-  Check(aCall.Url);
-  client := TSimpleHttpClient.Create;
+  Verify(aCall.Url, aPublic);
+  if aPublic then
+    client := TPublicHttpClient.Create
+  else
+    client := TSimpleHttpClient.Create;
   try
     client.Options^.CreateTimeoutMS := fTimeoutMs;
     client.Options^.RedirectMax := 0;
@@ -268,6 +334,10 @@ begin
         EHttpPort.RaiseUtf8('% % failed: %', [aCall.Method,
           UrlWithoutQuery(aCall.Url), E.ClassType]);
     end;
+    if aPublic and
+       TPublicHttpClient(client).Refused then
+      EHttpPort.RaiseUtf8('% % was not sent: this server is not at a public ' +
+        'address', [aCall.Method, UrlWithoutQuery(aCall.Url)]);
     if aReply.Status = 0 then
       EHttpPort.RaiseUtf8('% % failed', [aCall.Method,
         UrlWithoutQuery(aCall.Url)]);
