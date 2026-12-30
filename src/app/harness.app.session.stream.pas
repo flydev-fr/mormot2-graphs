@@ -62,8 +62,11 @@ begin
         Id := aDelta.ToolCallId;
       if aDelta.ToolCallName <> '' then
         Name := aDelta.ToolCallName;
+      // the public mormot2-ai does not have it yet: Gemini needs it
+      {$if declared(LlmToolCallExtraOf)}
       if aDelta.ToolCallExtraContent <> '' then
         ExtraContent := aDelta.ToolCallExtraContent;
+      {$ifend}
       Append(ArgumentsJson, aDelta.ToolCallArgsDelta);
     end;
   end;
