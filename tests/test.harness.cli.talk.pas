@@ -265,12 +265,21 @@ begin
   Check(PosEx(' --disable shell_tool --disable unified_exec ', cmd) > 0);
   Check(PosEx('.url=' + URL, cmd) > 0);
   Check(PosEx('.bearer_token_env_var=' + CLI_TALK_TOKEN, cmd) > 0);
+  // the server may have more tools: only the ones of the caller are enabled
+  Check(PosEx(' -c "mcp_servers.graphs.enabled_tools=[''get_graph'']"',
+    cmd) > 0, cmd);
+  Check(PosEx('save_graph', cmd) = 0);
+  Check(PosEx('run_graph', cmd) = 0);
   Check(PosEx(' -c skills.include_instructions=false ', cmd) > 0);
   Check(EndWithExact(cmd, ' -'));
   cmd := CliTalkCommand(o, '', URL, ['shell_tool'], true);
   Check(StartWithExact(cmd, 'codex exec --no-subagents --json '));
   cmd := CliTalkCommand(o, '0197-ab', URL, ['shell_tool'], true);
   Check(StartWithExact(cmd, 'codex exec resume 0197-ab --json '));
+  Check(PosEx('.enabled_tools=[''get_graph'']"', cmd) > 0, 'resumed too');
+  o.Tools := TRawUtf8DynArrayFrom(['get_graph', 'patch_graph']);
+  cmd := CliTalkCommand(o, '0197-ab', URL, ['shell_tool'], true);
+  Check(PosEx('.enabled_tools=[''get_graph'',''patch_graph'']"', cmd) > 0, cmd);
   Check(PosEx(' -c sandbox_mode=read-only ', cmd) > 0);
 end;
 

@@ -303,7 +303,17 @@ begin
         CLI_TALK_TOKEN,
       ' -c mcp_servers.', CLI_TALK_SERVER, '.required=true',
       ' -c mcp_servers.', CLI_TALK_SERVER,
-        '.default_tools_approval_mode=approve']);
+        '.default_tools_approval_mode=approve',
+      // the other tools of the server do not exist for it - quoted for cmd
+      // as for sh, with literal strings of TOML inside
+      ' -c "mcp_servers.', CLI_TALK_SERVER, '.enabled_tools=[']);
+    for i := 0 to high(aOptions.Tools) do
+    begin
+      if i > 0 then
+        Append(result, ',');
+      Append(result, ['''', aOptions.Tools[i], '''']);
+    end;
+    Append(result, ']"');
   end;
   if aOptions.Model <> '' then
     Append(result, ' --model ', aOptions.Model);
