@@ -30,7 +30,8 @@ uses
   mormot.ai.llm,
   mormot.ai.agent,
   harness.dom.agent,
-  harness.app.tools;
+  harness.app.tools,
+  harness.app.session.stream;
 
 const
   /// name of the tool used to call a sub-agent
@@ -74,9 +75,13 @@ type
     aeToolCall,
     aeToolResult,
     aeRetry,
-    aeStop);
+    aeStop,
+    aeText);
 
   /// notification of an agent progress
+  // - aeText is a part of an answer which is being written, and is followed by
+  // the aeAnswer of its whole text - or by aeRetry, and it is then written
+  // again: see TAgentRunner.Streaming
   TAgentEvent = record
     Kind: TAgentEventKind;
     Agent: RawUtf8;
@@ -84,6 +89,10 @@ type
     Tool: RawUtf8;
     /// the answer, arguments, result or error
     Text: RawUtf8;
+    /// what tells several calls of a tool apart
+    Id: RawUtf8;
+    /// true for the aeToolResult of a call which failed
+    Failed: boolean;
   end;
 
   /// TAgentRunner.OnEvent callback
@@ -93,6 +102,11 @@ type
   // - should return true to allow this tool call, or false with aReason
   TOnAgentPermission = function(const aAgent, aTool, aArgs: RawUtf8;
     out aReason: RawUtf8): boolean of object;
+
+  /// a cancellation which also stops the request which is being answered
+  // - with a mere ICancelToken, a session only ends between two requests
+  TAgentCancel = class(TLlmCancel, ICancelToken)
+  end;
 
   /// counts what a session costs against a budget which others share
   // - e.g. the steps of a flow which run at the same time
@@ -115,12 +129,14 @@ type
     fPrices: TModelPrices;
     fMaxRetries: integer;
     fRetryDelayMs: cardinal;
+    fStreaming: boolean;
     fOnEvent: TOnAgentEvent;
     fOnPermission: TOnAgentPermission;
-    procedure Notify(aKind: TAgentEventKind; const aAgent, aTool, aText: RawUtf8);
+    procedure Notify(aKind: TAgentEventKind; const aAgent, aTool, aText: RawUtf8;
+      const aId: RawUtf8 = ''; aFailed: boolean = false);
     procedure CheckAgent(aAgent: TAgent; aBudget: boolean);
-    function Execute(aAgent: TAgent; const aPrompt: RawUtf8;
-      const aCancel: ICancelToken; aDeadline: Int64;
+    function Execute(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
+      const aPrompt: RawUtf8; const aCancel: ICancelToken; aDeadline: Int64;
       aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
     function Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
       const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
@@ -139,6 +155,14 @@ type
     function Run(aAgent: TAgent; const aPrompt: RawUtf8;
       const aCancel: ICancelToken = nil;
       const aMeter: IAgentMeter = nil): TOrmAgentSession;
+    /// run a new session which goes on with the messages of a previous one
+    // - aHistory is its Messages: what the model, the tools and the user said
+    // is sent again, but not its system prompt, since aAgent has its own
+    // - Messages of the result then has the whole conversation, to be given
+    // to the next call
+    function Continue(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
+      const aPrompt: RawUtf8; const aCancel: ICancelToken = nil;
+      const aMeter: IAgentMeter = nil): TOrmAgentSession;
     /// false if only an agent with its own client can be answered
     function HasClient: boolean;
     /// the models cost, needed for TAgentLimits.MaxUsd
@@ -150,6 +174,11 @@ type
     /// initial delay between retries, then doubled - default 1000
     property RetryDelayMs: cardinal
       read fRetryDelayMs write fRetryDelayMs;
+    /// read each answer while it is written, with the aeText events
+    // - false by default. Some providers then do not say the tokens they
+    // count: the session has no price, and a budget can not be enforced
+    property Streaming: boolean
+      read fStreaming write fStreaming;
     /// called before each tool execution
     property OnPermission: TOnAgentPermission
       read fOnPermission write fOnPermission;
@@ -299,7 +328,7 @@ begin
 end;
 
 procedure TAgentRunner.Notify(aKind: TAgentEventKind;
-  const aAgent, aTool, aText: RawUtf8);
+  const aAgent, aTool, aText, aId: RawUtf8; aFailed: boolean);
 var
   e: TAgentEvent;
 begin
@@ -309,6 +338,8 @@ begin
   e.Agent := aAgent;
   e.Tool := aTool;
   e.Text := aText;
+  e.Id := aId;
+  e.Failed := aFailed;
   fOnEvent(e);
 end;
 
@@ -343,7 +374,29 @@ function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
   CheckAgent(aAgent, false);
-  result := Execute(aAgent, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
+  result := Execute(aAgent, nil, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
+end;
+
+function TAgentRunner.Continue(aAgent: TAgent;
+  const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
+  const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
+begin
+  CheckAgent(aAgent, false);
+  result := Execute(aAgent, aHistory, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
+end;
+
+type
+  /// an answer whose text is told to TAgentRunner.OnEvent
+  TNotifiedAnswer = class(TStreamedAnswer)
+  protected
+    fRunner: TAgentRunner;
+    fAgent: RawUtf8;
+    procedure DoText(const aText: RawUtf8); override;
+  end;
+
+procedure TNotifiedAnswer.DoText(const aText: RawUtf8);
+begin
+  fRunner.Notify(aeText, fAgent, '', aText);
 end;
 
 function TAgentRunner.Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
@@ -351,17 +404,31 @@ function TAgentRunner.Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
 var
   retry: integer;
   delay, next: Int64;
+  client: ILlmClient;
+  stream: TNotifiedAnswer;
 begin
+  client := aAgent.Client;
+  if client = nil then
+    client := fClient;
   retry := 0;
   delay := fRetryDelayMs;
   repeat
     try
-      if aAgent.Client <> nil then
-        result := aAgent.Client.ChatComplete(aRequest)
-      else if fClient <> nil then
-        result := fClient.ChatComplete(aRequest)
-      else
+      if client = nil then
         EAgent.RaiseU('No provider of models is set up');
+      if fStreaming then
+      begin
+        stream := TNotifiedAnswer.Create;
+        try
+          stream.fRunner := self;
+          stream.fAgent := aAgent.Name;
+          result := stream.Ask(client, aRequest);
+        finally
+          stream.Free;
+        end;
+      end
+      else
+        result := client.ChatComplete(aRequest);
       exit;
     except
       on E: Exception do
@@ -392,10 +459,12 @@ var
   args: TDocVariantData;
   sub: TAgent;
   child: TOrmAgentSession;
+  failed: boolean;
   n: PtrInt;
 begin
+  failed := false;
   try
-    Notify(aeToolCall, aAgent.Name, aCall.Name, aCall.ArgumentsJson);
+    Notify(aeToolCall, aAgent.Name, aCall.Name, aCall.ArgumentsJson, aCall.Id);
     if Assigned(fOnPermission) and
        not fOnPermission(aAgent.Name, aCall.Name, aCall.ArgumentsJson, reason) then
       EAgentTool.RaiseUtf8('permission denied: %', [reason]);
@@ -406,7 +475,7 @@ begin
       sub := aAgent.SubAgent(ToolArg(args, 'agent'));
       if sub = nil then
         EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
-      child := Execute(sub, ToolArg(args, 'task'), aCancel, aDeadline,
+      child := Execute(sub, nil, ToolArg(args, 'task'), aCancel, aDeadline,
         aBudget - aSession.Usd, aMeter);
       n := length(aSession.Children);
       SetLength(aSession.Children, n + 1);
@@ -428,13 +497,17 @@ begin
       result := aAgent.fToolbox.Execute(aCall.Name, aCall.ArgumentsJson);
   except
     on E: Exception do
+    begin
       // let the model recover
+      failed := true;
       result := 'Error: ' + StringToUtf8(E.Message);
+    end;
   end;
-  Notify(aeToolResult, aAgent.Name, aCall.Name, result);
+  Notify(aeToolResult, aAgent.Name, aCall.Name, result, aCall.Id, failed);
 end;
 
-function TAgentRunner.Execute(aAgent: TAgent; const aPrompt: RawUtf8;
+function TAgentRunner.Execute(aAgent: TAgent;
+  const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; aDeadline: Int64;
   aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
 var
@@ -481,6 +554,9 @@ begin
     session.Priced := true;
     if aAgent.SystemPrompt <> '' then
       session.AddMessage(LlmMessage(lrSystem, aAgent.SystemPrompt));
+    for i := 0 to high(aHistory) do
+      if aHistory[i].Role <> lrSystem then
+        session.AddMessage(aHistory[i]);
     session.AddMessage(LlmMessage(lrUser, aPrompt));
     Notify(aeStart, aAgent.Name, '', aPrompt);
     while not Exhausted do
@@ -494,6 +570,9 @@ begin
       req := LlmChatRequest(aAgent.Model, copy(session.Messages));
       req.Tools := aAgent.Tools;
       req.MaxTokens := aAgent.Limits.MaxTokens;
+      // a TAgentCancel also stops the request itself
+      if aCancel <> nil then
+        Supports(aCancel, ILlmCancel, req.Cancel);
       try
         resp := Ask(aAgent, req, aCancel, aDeadline);
       except

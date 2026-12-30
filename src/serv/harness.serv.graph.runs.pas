@@ -135,7 +135,7 @@ const
   /// finished runs kept in memory for Events()
   KEPT_JOBS = 20;
   AGENT_TXT: array[TAgentEventKind] of RawUtf8 = (
-    'start', 'answer', 'tool call', 'tool result', 'retry', 'stop');
+    'start', 'answer', 'tool call', 'tool result', 'retry', 'stop', 'text');
 
 
 { TGraphRunHost }

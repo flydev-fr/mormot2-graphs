@@ -18,6 +18,7 @@ uses
   test.harness.tree,
   test.harness.store,
   test.harness.agent,
+  test.harness.agent.talk,
   test.harness.flow,
   test.harness.improve,
   test.harness.native,
@@ -60,7 +61,7 @@ end;
 
 procedure THarnessTests.Agents;
 begin
-  AddCase([TTestTools, TTestSession, TTestProcess]);
+  AddCase([TTestTools, TTestSession, TTestSessionTalk, TTestProcess]);
 end;
 
 procedure THarnessTests.Orchestration;

@@ -216,7 +216,61 @@ end;
 
 procedure TScriptedClient.ChatStream(const aRequest: TLlmChatRequest;
   const aOnDelta: TLlmStreamDeltaEvent);
+var
+  r: TLlmChatResponse;
+  d: TLlmStreamDelta;
+  i, half: PtrInt;
+
+  procedure Send;
+  begin
+    aOnDelta(d);
+    Finalize(d);
+    FillCharFast(d, SizeOf(d), 0);
+  end;
+
 begin
+  r := ChatComplete(aRequest);
+  Finalize(d);
+  FillCharFast(d, SizeOf(d), 0);
+  half := length(r.Content) div 2;
+  if half > 0 then
+  begin
+    d.ContentDelta := copy(r.Content, 1, half);
+    Send;
+    d.ContentDelta := copy(r.Content, half + 1, maxInt);
+    Send;
+  end;
+  // the calls begin one after the other, then their arguments come mixed
+  for i := 0 to high(r.ToolCalls) do
+  begin
+    d.HasToolCall := true;
+    d.ToolCallIndex := i;
+    d.ToolCallId := r.ToolCalls[i].Id;
+    d.ToolCallName := r.ToolCalls[i].Name;
+    d.ToolCallArgsDelta := copy(r.ToolCalls[i].ArgumentsJson, 1, 3);
+    Send;
+  end;
+  for i := 0 to high(r.ToolCalls) do
+  begin
+    d.HasToolCall := true;
+    d.ToolCallIndex := i;
+    d.ToolCallArgsDelta := copy(r.ToolCalls[i].ArgumentsJson, 4, maxInt);
+    Send;
+  end;
+  case r.FinishReason of
+    lfrStop:
+      d.FinishReason := 'stop';
+    lfrToolCalls:
+      d.FinishReason := 'tool_calls';
+    lfrLength:
+      d.FinishReason := 'length';
+  end;
+  Send;
+  d.HasUsage := true;
+  d.Usage := r.Usage;
+  Send;
+  d.Done := true;
+  Send;
 end;
 
 function TScriptedClient.Config: TLlmProviderConfig;
