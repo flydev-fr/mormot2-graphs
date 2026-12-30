@@ -24,11 +24,14 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 
 | Folder | Holds | May use |
 |---|---|---|
-| `src/dom` | what a graph, a node, a run are; `TNodeKind`, `TNodeKindInfo`, templates, validation; repository interfaces | nothing of the others |
-| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes`, `mcp`, `subgraph`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
+| `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`) | nothing of the others |
+| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
-| `src/serv` | `IGraphService` and `TGraphService` (`graph`), triggers, the server and its client (`remote`), the daemon (`daemon`, `graphd.dpr`) | all |
-| `tests` | `test.harness.graph.pas` is the suite of the graphs: one published method per subject | all |
+| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`) | all |
+| `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
+
+A unit holds one subject, about 1,000 lines at most when there is a natural cut; a part is `harness.<layer>.<subject>.<part>.pas`
+and never uses the unit it was cut from.
 
 ## Build and tests
 
@@ -46,7 +49,7 @@ wsl -e timeout 300 /mnt/c/dev/projets/harness2-pascal/bin/linux/harness.tests | 
 One subject only:
 
 ```powershell
-$p = Start-Process bin\fpc\harness.tests.exe -ArgumentList '/noenter','/test','TTestGraph.UsersLive' `
+$p = Start-Process bin\fpc\harness.tests.exe -ArgumentList '/noenter','/test','TTestGraphServer.UsersLive' `
   -RedirectStandardOutput "$env:TEMP\t.txt" -PassThru -WindowStyle Hidden; $p.WaitForExit(180000); Get-Content "$env:TEMP\t.txt" -Tail 6
 ```
 
@@ -90,16 +93,17 @@ end;
 - An error message names the node and the cause in a sentence; it never carries the whole answer of a server nor
   a value which was given whole (see `sound.play`: "The path of the file is not one").
 - Bump `fInfo.Version` when the same inputs give another result: its nodes are then run again.
-- Register it in `RegisterBaseNodes` (`harness.app.nodes`), or apart when it is not for every process
+- Write it in the unit of its family (`harness.app.nodes.<family>`), register it in `RegisterBaseNodes`
+  (`harness.app.nodes`), or apart when it is not for every process
   (`RegisterSoundNodes` is for a program a user sits at, not for `graphd`).
 - The tests count and name the kinds (`Daemon`, `Service`): update them, add its subject to the suite, add its row
   to the table of kinds in the README.
 
 ## Service, server and users
 
-- `IGraphService` (`harness.serv.graph`) is all an editor calls. A new method needs: `TGraphService`, the gate
-  `TGraphGate` and the proxy `TGraphProxy` (`harness.serv.remote`), and its role in `ROLE_METHODS` (a method no
-  role names is for the admins only).
+- `IGraphService` (`harness.serv.graph.api`) is all an editor calls. A new method needs: `TGraphService`
+  (`harness.serv.graph`), the gate `TGraphGate` and its role in `ROLE_METHODS` (`harness.serv.remote.gate`; a
+  method no role names is for the admins only), and the proxy `TGraphProxy` (`harness.serv.remote.client`).
 - `TGraphServer` publishes the gate, never the service: each call is answered for its user. A graph first written
   by a user who is not an administrator is theirs alone until shared. Roles: viewer, operator, editor, admin.
 - Passwords: the server keeps a bcrypt SCRAM verifier (`GraphPasswordHash`, `graphd cfg.json /hash NAME /password

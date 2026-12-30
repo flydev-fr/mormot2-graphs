@@ -10,8 +10,12 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 |---|---|
 | `harness.app.session`, `.tools` | agents: tools, sub-agents, limits, retries, costs |
 | `harness.app.flow`, `.stage` | workflows: steps, parallelism, journal, resume, budget |
-| `harness.app.improve`, `.evidence`, `.native`, `.report` | improvement loop |
-| `harness.app.graph`, `.nodes`, `.subgraph` | graphs of nodes drawn by a user, over the workflows |
+| `harness.app.improve`, `.improve.task`, `.improve.result`, `.evidence`, `.native`, `.report` | improvement loop: the domains, one task, its result |
+| `harness.dom.graph`, `.graph.value`, `.graph.ports`, `.graph.kinds`, `.graph.store` | a graph and its validation, the values and the templates, what a node asks of the outside, the kinds of nodes, what is stored |
+| `harness.app.graph`, `.subgraph` | graphs of nodes drawn by a user, over the workflows |
+| `harness.app.nodes`, `.nodes.trigger`, `.nodes.logic`, `.nodes.http`, `.nodes.mail`, `.nodes.files`, `.nodes.agent` | the registration of the kinds of nodes, and one unit per family |
+| `harness.serv.graph`, `.graph.api`, `.graph.job` | the service of the graphs, its interface, and the thread of a run |
+| `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
 | `src/serv` | composition of everything, and the `harness2` program |
@@ -213,7 +217,7 @@ value only, they are authenticated with it - changed or removed in the database,
 void - and an address with a user name, a backslash or an IPv6 address is refused for such a
 secret. A secret of the environment, or one written with `SetSecret`, may go to any server.
 
-`IGraphService` in `harness.serv.graph` is what an editor or a remote client needs: the catalog
+`IGraphService` in `harness.serv.graph.api` is what an editor or a remote client needs: the catalog
 of the kinds, `Validate`, `Save`, `Load`, `List`, `Activate`, `Start`, `StartUpTo` a node, `Stop`,
 `Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`,
 `Prune`, and the secrets. It only exchanges names, numbers and JSON values, so that it can be published later
@@ -230,9 +234,9 @@ that a web page can not start a graph, and 429 is answered when `MaxActive` runs
 finished. Out of this machine, a webhook without a secret is refused.
 
 `graphd` is the server: `graphd graphd.json` stores the graphs, executes them, starts them from
-their schedules and webhooks, and publishes `IGraphService` to the editors. `TGraphServer` and
-`TGraphClient` in `harness.serv.remote` are both ends, so that an editor uses the same interface
-for this process or for a server.
+their schedules and webhooks, and publishes `IGraphService` to the editors. `TGraphServer` in
+`harness.serv.remote` and `TGraphClient` in `harness.serv.remote.client` are both ends, so that an
+editor uses the same interface for this process or for a server.
 
 ```json
 {
