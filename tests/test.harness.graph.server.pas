@@ -577,6 +577,15 @@ begin
     calls := Calling('{{in.name}}');
     Check(Refused(ERIC, 6, 'his', 'should name the graph'), 'a computed name');
     svc[ADAM].Save('any', calls);
+    // nor as what it starts when it fails
+    calls := g.ToVariant;
+    _Safe(calls)^.AddOrUpdateValue('settings',
+      _ObjFast(['onFailure', 'hers']));
+    Check(Refused(ERIC, 6, 'his', 'onFailure names an unknown graph'),
+      'on failure');
+    _Safe(calls)^.AddOrUpdateValue('settings',
+      _ObjFast(['onFailure', 'legacy']));
+    Check(not Refused(ERIC, 6, 'his'), 'what everyone sees handles it');
     calls := Calling('legacy');
     Check(not Refused(ERIC, 6, 'his'), 'what everyone sees is called');
     calls := Calling('hers');

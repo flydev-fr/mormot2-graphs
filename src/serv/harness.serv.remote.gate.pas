@@ -25,6 +25,7 @@ uses
   mormot.core.text,
   mormot.core.variants,
   mormot.rest.server,
+  harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.store,
   harness.dom.graph.version,
@@ -363,7 +364,13 @@ var
   called: RawUtf8;
   i: PtrInt;
 begin
-  // a graph can not execute what its writer may not see
+  // a graph can not execute what its writer may not see, even as what it
+  // starts when it fails
+  called := TrimU(_Safe(aGraph)^.O['settings']^.U[GRAPH_ON_FAILURE]);
+  if (called <> '') and
+     not Sees(aUser, {admin=}false, called) then
+    EGraph.RaiseUtf8('% names an unknown graph [%]', [GRAPH_ON_FAILURE,
+      called]);
   nodes := _Safe(aGraph)^.A['nodes'];
   for i := 0 to nodes^.Count - 1 do
   begin
