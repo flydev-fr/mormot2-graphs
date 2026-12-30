@@ -373,8 +373,8 @@ var
   clients: array[0 .. 4] of TGraphClient;
   svc: array[0 .. 4] of IGraphService;
   g: TGraphDef;
-  def, input, calls: variant;
-  id: Int64;
+  def, input, calls, seen: variant;
+  id, legacy: Int64;
   i: PtrInt;
 
   function Listed(aWho: integer; const aName: RawUtf8): PDocVariantData;
@@ -526,6 +526,24 @@ begin
     Check(Refused(ERIC, 4, '', 'Unknown run'), 'events');
     Check(Refused(OMAR, 5, '', 'Unknown run'), 'stop');
     Check(Refused(ERIC, 9, '', 'Unknown run'), 'a run of hers again');
+    // the limit is the one of the runs which are seen, not of all of them
+    CheckEqual(_Safe(svc[ERIC].Runs('', 2))^.Count, 0, 'nothing ran yet');
+    legacy := svc[ERIC].Start('legacy', input, 0);
+    Check(impl.WaitFor(legacy, 10000));
+    for i := 1 to 3 do
+      Check(impl.WaitFor(svc[EDITH].Start('hers', input, 0), 10000));
+    for i := EDITH to VERA do
+    begin
+      seen := svc[i].Runs('', 2);
+      if i = EDITH then
+        CheckEqual(_Safe(seen)^.Count, 2)
+      else
+      begin
+        CheckEqual(_Safe(seen)^.Count, 1, NAMES[i]);
+        CheckEqual(_Safe(_Safe(seen)^.Values[0])^.I['id'], legacy);
+      end;
+    end;
+    CheckEqual(_Safe(svc[ADAM].Runs('', 2))^.Count, 2);
     // a graph does not execute what its writer does not see
     calls := Calling('hers');
     Check(Refused(ERIC, 6, 'his', 'calls an unknown graph'), 'call');

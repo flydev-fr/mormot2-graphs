@@ -87,6 +87,8 @@ type
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
+    function RunsFor(const aUser: RawUtf8;
+      aLimit: integer): TOrmGraphRunObjArray;
     function RunningRuns: TInt64DynArray;
     procedure CloseRuns;
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
@@ -642,6 +644,20 @@ begin
   else
     fOrm.RetrieveListObjArray(result, TOrmGraphRun,
       'Graph=? order by RowID desc limit ?', [aGraph, aLimit]);
+end;
+
+function TGraphRepositoryOrm.RunsFor(const aUser: RawUtf8;
+  aLimit: integer): TOrmGraphRunObjArray;
+begin
+  result := nil;
+  if aLimit <= 0 then
+    aLimit := 50;
+  // filtered here, so that the limit is the one of what the user sees
+  // - "nocase" folds the ASCII letters only, as the names of the users do
+  fOrm.RetrieveListObjArray(result, TOrmGraphRun,
+    'Graph not in (select Name from Graph where Owner<>'''' and Shared=0 ' +
+    'and Owner<>? collate nocase) order by RowID desc limit ?',
+    [aUser, aLimit]);
 end;
 
 function TGraphRepositoryOrm.RunningRuns: TInt64DynArray;

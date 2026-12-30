@@ -82,6 +82,8 @@ type
     procedure AgentEvent(const aEvent: TAgentEvent);
     /// the graph of a run - '' if there is no such run
     function GraphOf(aRun: Int64): RawUtf8;
+    /// the last runs of all the graphs which a user of a server sees
+    function RunsFor(const aUser: RawUtf8; aLimit: integer): variant;
     /// where the graphs are stored
     property Database: THarnessDatabase
       read fDatabase;
@@ -1054,20 +1056,36 @@ begin
   end;
 end;
 
-function TGraphService.Runs(const aName: RawUtf8; aLimit: integer): variant;
+// aRuns is freed here
+function RunsToVariant(var aRuns: TOrmGraphRunObjArray): variant;
 var
-  runs: TOrmGraphRunObjArray;
   i: PtrInt;
 begin
   VarClear(result);
   TDocVariantData(result).InitFast(dvArray);
-  runs := fDatabase.Graphs.Runs(aName, aLimit);
   try
-    for i := 0 to high(runs) do
-      TDocVariantData(result).AddItem(RunToVariant(runs[i]));
+    for i := 0 to high(aRuns) do
+      TDocVariantData(result).AddItem(RunToVariant(aRuns[i]));
   finally
-    ObjArrayClear(runs);
+    ObjArrayClear(aRuns);
   end;
+end;
+
+function TGraphService.Runs(const aName: RawUtf8; aLimit: integer): variant;
+var
+  runs: TOrmGraphRunObjArray;
+begin
+  runs := fDatabase.Graphs.Runs(aName, aLimit);
+  result := RunsToVariant(runs);
+end;
+
+function TGraphService.RunsFor(const aUser: RawUtf8;
+  aLimit: integer): variant;
+var
+  runs: TOrmGraphRunObjArray;
+begin
+  runs := fDatabase.Graphs.RunsFor(aUser, aLimit);
+  result := RunsToVariant(runs);
 end;
 
 end.
