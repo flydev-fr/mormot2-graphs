@@ -358,6 +358,7 @@ With `graph:read`:
 |---|---|---|
 | `list_kinds` | | each kind of node, with one line on what it does |
 | `describe_kind` | `kind` | one kind in full: its ports, its fields (type, choices, required, when they are of use), what it gives, its help |
+| `get_setup` | | what the graphs can use where they run: the providers and programs an agent node may name, the model files of this computer, and the names of the stored secrets and credentials (never a value) |
 | `list_graphs` | | the stored graphs: active or not, with a draft or not, their triggers, whether `run_graph` may start them (`runByAgents`) |
 | `get_graph` | `name` | a graph as JSON, its draft when it has one; its `version`, `approved`, and what a user has to approve (`toApprove`) |
 | `list_versions` | `name`, `limit` (20, at most 100) | the versions, the last first: when, by whom, by which program (`origin`), approved or not |

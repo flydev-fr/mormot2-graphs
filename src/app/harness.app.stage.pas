@@ -63,6 +63,8 @@ type
     constructor Create(aRunner: TAgentRunner; const aTrees: ITreeRepository;
       const aSessions: ISessionRepository;
       const aProcess: IProcessRunner = nil); reintroduce;
+    /// whether an agent which names no provider of its own can run
+    function HasProvider: boolean;
     /// run an agent over the aTree files, from a workflow step
     // - the cost, the session and the output are set to aContext
     // - raise EAgentStage if the agent did not complete: the session and its
@@ -205,6 +207,12 @@ end;
 function TStepMeter.Left: double;
 begin
   result := fContext.Flow.LeftUsd;
+end;
+
+function TAgentStage.HasProvider: boolean;
+begin
+  result := (fRunner <> nil) and
+            fRunner.HasClient;
 end;
 
 function TAgentStage.Execute(aContext: TFlowContext;

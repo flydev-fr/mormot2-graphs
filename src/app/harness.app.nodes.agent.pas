@@ -71,7 +71,8 @@ type
     /// what Execute would refuse, as far as the parameters tell it
     function Problems(const aParams: variant): TRawUtf8DynArray;
     // IFieldChoices methods
-    /// the tools of the server, for the "mcpTools" field
+    /// the tools of the server, for the "mcpTools" field, the files for
+    // "localModel", and what can be used here for "provider" and "program"
     function Choices(const aField: RawUtf8; const aParams: variant;
       const aCredentials: ICredentialStore): variant;
     /// set by who knows the Model Context Protocol - without it, an agent
@@ -163,6 +164,38 @@ begin
     list.InitFast(length(names), dvArray);
     for i := 0 to high(names) do
       list.AddItem(_ObjFast(['value', names[i], 'text', names[i]]));
+    result := variant(list);
+    exit;
+  end;
+  if aField = 'provider' then
+  begin
+    list.InitFast(4, dvArray);
+    if (fStage <> nil) and
+       fStage.HasProvider then
+      list.AddItem(_ObjFast(['value', 'the default one',
+        'text', 'set up here: only the model is to be named']));
+    if Assigned(fOnClient) then
+    begin
+      list.AddItem(_ObjFast(['value', 'openai compatible',
+        'text', 'with its address, and the stored secret which has its key']));
+      list.AddItem(_ObjFast(['value', 'anthropic',
+        'text', 'with the stored secret which has its key']));
+      if Assigned(fOnModels) then
+        list.AddItem(_ObjFast(['value', 'this computer',
+          'text', 'a model file: see the choices of localModel']));
+    end;
+    result := variant(list);
+    exit;
+  end;
+  if aField = 'program' then
+  begin
+    list.InitFast(3, dvArray);
+    if Assigned(fOnProgram) then
+    begin
+      list.AddItem(_ObjFast(['value', 'claude', 'text', 'Claude Code']));
+      list.AddItem(_ObjFast(['value', 'codex', 'text', 'Codex']));
+      list.AddItem(_ObjFast(['value', 'agy', 'text', 'Antigravity']));
+    end;
     result := variant(list);
     exit;
   end;

@@ -53,6 +53,16 @@ type
       const aSource: IGraphSource); override;
   end;
 
+  /// get_setup
+  TGetSetupTool = class(TGraphMcpTool)
+  protected
+    function Work(const aService: IGraphService;
+      aArgs: PDocVariantData): variant; override;
+  public
+    constructor Create(aServer: TMcpServer;
+      const aSource: IGraphSource); override;
+  end;
+
   /// describe_kind
   TDescribeKindTool = class(TGraphMcpTool)
   protected
@@ -135,8 +145,9 @@ type
 
 const
   /// the tools which exist, whatever the right they need
-  GRAPH_TOOLS: array[0..13] of TGraphMcpToolClass = (
-    TListKindsTool, TDescribeKindTool, TListGraphsTool, TGetGraphTool,
+  GRAPH_TOOLS: array[0..14] of TGraphMcpToolClass = (
+    TListKindsTool, TDescribeKindTool, TGetSetupTool, TListGraphsTool,
+    TGetGraphTool,
     TValidateGraphTool, TListRunsTool, TGetRunTool, TListVersionsTool,
     TGetVersionTool,
     TSaveGraphTool, TPatchGraphTool, TRestoreVersionTool,
@@ -223,6 +234,66 @@ begin
       'harmless', kind^.B['harmless']]));
   end;
   result := _ObjFast(['kinds', list]);
+end;
+
+
+{ TGetSetupTool }
+
+constructor TGetSetupTool.Create(aServer: TMcpServer;
+  const aSource: IGraphSource);
+begin
+  inherited Create(aServer, aSource);
+  Define(gsRead, 'get_setup', [
+    'Says what the graphs can use where they run: how an agent node may reach a model, and the names of the stored secrets and credentials.',
+    'Call it before you write an agent node, or a node which names a secret or a credential: none of this can be guessed. "providers" are the values its "provider" may have here: "the default one" is only there when one is set up, and a model is to be named in every case, which only the user knows: ask for it. "programs" are the values of "program" which may be tried here; whether each is installed and signed in is not known. "localModels" are the model files of this computer.',
+    'A secret or a credential only has a name: its value is never given. When what you need is not there, tell the user to store it in the menu of the editor, and write its name in the node.']);
+end;
+
+function TGetSetupTool.Work(const aService: IGraphService;
+  aArgs: PDocVariantData): variant;
+var
+  names: TRawUtf8DynArray;
+  stored, list, agent: variant;
+  one: PDocVariantData;
+  i: PtrInt;
+
+  /// what the agent node may have in a field, [] when it can not be asked
+  function Values(const aField: RawUtf8): variant;
+  var
+    choices: variant;
+    j: PtrInt;
+  begin
+    TDocVariant.NewFast(result, dvArray);
+    try
+      choices := aService.FieldChoices('agent', aField, _ObjFast([]));
+    except
+      exit;
+    end;
+    for j := 0 to _Safe(choices)^.Count - 1 do
+      _Safe(result)^.AddItem(_Safe(_Safe(choices)^.Values[j])^.U['value']);
+  end;
+
+begin
+  agent := _ObjFast([
+    'providers', Values('provider'),
+    'programs', Values('program'),
+    'localModels', Values('localModel')]);
+  TDocVariant.NewFast(list, dvArray);
+  names := aService.SecretNames;
+  for i := 0 to high(names) do
+    _Safe(list)^.AddItem(names[i]);
+  result := _ObjFast(['agent', agent, 'secrets', list]);
+  // only what says which one it is: not where it is sent, nor its fields
+  TDocVariant.NewFast(list, dvArray);
+  stored := aService.Credentials;
+  for i := 0 to _Safe(stored)^.Count - 1 do
+  begin
+    one := _Safe(_Safe(stored)^.Values[i]);
+    _Safe(list)^.AddItem(_ObjFast([
+      'name', one^.U['name'],
+      'kind', one^.U['kind']]));
+  end;
+  _Safe(result)^.AddValue('credentials', list);
 end;
 
 
