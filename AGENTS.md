@@ -27,7 +27,7 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 | `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`), the agents a user connected (`client`) | nothing of the others |
 | `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), what the graph of an agent may execute (`graph.guard`), what is hidden to an agent (`graph.mask`), the operations which change a graph (`graph.patch`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
-| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`: the stored graphs) and its parents, one inheriting from the other: the runs (`graph.runs`), the secrets and the consents (`graph.secrets`), what a run knows of them and its thread (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, HTTP and stdio `graph.mcp.transport`, the parent of its tools `graph.mcp.tool`, the ones which read `graph.mcp.tools`, write `graph.mcp.write` and run `graph.mcp.run`, `graphmcp.dpr` for stdio), the agents of other computers (`oauth`, the sign-in of their users `oauth.login`, the pages `oauth.page`) | all |
+| `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`: the stored graphs) and its parents, one inheriting from the other: the runs (`graph.runs`), the secrets and the consents (`graph.secrets`), what a run knows of them and its thread (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`), who fails too often (`remote.guard`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`), the MCP server of the agents (`graph.mcp`, HTTP and stdio `graph.mcp.transport`, the parent of its tools `graph.mcp.tool`, the ones which read `graph.mcp.tools`, write `graph.mcp.write` and run `graph.mcp.run`, `graphmcp.dpr` for stdio), the agents of other computers (`oauth`, the sign-in of their users `oauth.login`, the pages `oauth.page`) | all |
 | `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
 
 A unit holds one subject, about 1,000 lines at most when there is a natural cut; a part is `harness.<layer>.<subject>.<part>.pas`
@@ -127,6 +127,11 @@ end;
   by a user who is not an administrator is theirs alone until shared. Roles: viewer, operator, editor, admin.
 - Passwords: the server keeps a bcrypt SCRAM verifier (`GraphPasswordHash`, `graphd cfg.json /hash NAME /password
   ENV`). `PasswordHash` in the configuration, for the first user too: no password is then on the server.
+- `IGraphGuard` counts the failures by user **and** address, for the editors and the page of the agents. Never refuse a
+  name alone in the login of the editors: anybody would then lock the administrator out. An address which is not public
+  may be everyone's, so it waits for a minute only. `TGraphClient` stops giving a refused password, or it locks its own address.
+- Another password disconnects the agents of its user (`Mark` of `TOrmGraphClient`, compared by `ForgetWhoLeft`), another role
+  does not: the role counts at each call.
 - The users are read again when the file of the configuration changes (`TGraphDaemon.SetUsers`). mORMot keeps the
   last authenticated user for 5 seconds: `TGraphServer.SetUsers` clears that cache and deletes the sessions, or a
   removed user would still pass.
@@ -195,7 +200,7 @@ the one of mormot-oauth2, which is not to be written again nor changed from here
 `McpListen`/`McpPort`/`McpScopes` (agents of the same computer, off by default, `graph:read` by default),
 `McpTokenFile` (the token they then need; without it any program of the computer calls them),
 `McpPublicUrl`, `McpClientHosts`, `McpRedirects`, `McpRegistration`, `McpProxyHeader` (agents of other computers),
-`User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
+`ProxyHeader` (the proxy of the editors), `User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 
 - Local listening by default; another address only when the file says so.
@@ -217,8 +222,7 @@ running server is outward-facing: say what will change before doing it.
 
 ## Not done, known
 
-- No real agent was connected with `McpPublicUrl` yet; the login of the editors has no limit on failures, unlike the
-  page where an agent is connected; no sign-in with Google there: the engine has none for its users.
+- No real agent was connected with `McpPublicUrl` yet; no sign-in with Google there: the engine has none for its users.
 - TLS in the server itself (nginx does it); webhooks are not published on the server.
 - Secrets and credentials are the ones of the whole server: the graph of any editor may use them.
 - A webhook address starts its graph whoever calls, unless it has a secret.

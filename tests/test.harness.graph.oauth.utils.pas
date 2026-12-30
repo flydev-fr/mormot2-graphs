@@ -37,6 +37,7 @@ uses
   harness.serv.graph.mcp.tool,
   harness.serv.remote,
   harness.serv.remote.gate,
+  harness.serv.remote.guard,
   harness.serv.remote.client,
   harness.serv.daemon,
   harness.serv.oauth,
@@ -64,12 +65,22 @@ type
       aHosts: PRawUtf8 = nil): boolean;
   end;
 
+  /// a guard whose time a test moves
+  TClockGuard = class(TGraphGuard)
+  protected
+    function Tick: Int64; override;
+  public
+    Ahead: Int64;
+  end;
+
   /// a daemon whose agents publish their documents nowhere
   TOAuthDaemon = class(TGraphDaemon)
   protected
     function NewDocuments(aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
       override;
+    function NewGuard: IGraphGuard; override;
   public
+    Guard: TClockGuard;
     property Vault: TStoredSecrets
       read fVault;
     property Database: THarnessDatabase
@@ -189,7 +200,21 @@ begin
 end;
 
 
+{ TClockGuard }
+
+function TClockGuard.Tick: Int64;
+begin
+  result := inherited Tick + Ahead;
+end;
+
+
 { TOAuthDaemon }
+
+function TOAuthDaemon.NewGuard: IGraphGuard;
+begin
+  Guard := TClockGuard.Create;
+  result := Guard;
+end;
 
 function TOAuthDaemon.NewDocuments(
   aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
@@ -338,6 +363,7 @@ begin
   fConfig.McpScopes := 'graph:read,graph:write,graph:run';
   fConfig.McpRegistration := aRegistration;
   fConfig.McpProxyHeader := 'X-Real-IP';
+  fConfig.ProxyHeader := 'X-Real-IP';
   fDaemon := TOAuthDaemon.Create(fConfig, Executable.ProgramFilePath, fKeep);
 end;
 

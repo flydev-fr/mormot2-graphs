@@ -58,6 +58,7 @@ uses
   harness.serv.triggers,
   harness.serv.remote,
   harness.serv.remote.gate,
+  harness.serv.remote.guard,
   harness.serv.oauth;
 
 type
@@ -70,7 +71,8 @@ type
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
     fWebhookListen, fMcpListen, fMcpScopes, fMcpTokenFile, fReach,
-    fSecretsKeyEnv, fMcpPublicUrl, fMcpProxyHeader: RawUtf8;
+    fSecretsKeyEnv, fMcpPublicUrl, fMcpProxyHeader,
+      fProxyHeader: RawUtf8;
     fPort, fWebhookPort, fMcpPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
@@ -100,6 +102,13 @@ type
     /// the port the editors connect to - 0 by default: no editor
     property Port: integer
       read fPort write fPort;
+    /// the header where the proxy of this port writes the address of who
+    // calls, as McpProxyHeader - '' by default
+    // - who fails ten times is then refused for its own address: without it,
+    // all who come through the proxy have the same one, and one of them may
+    // keep the others from logging in while it tries passwords
+    property ProxyHeader: RawUtf8
+      read fProxyHeader write fProxyHeader;
     /// the only user of the editors
     property User: RawUtf8
       read fUser write fUser;
@@ -237,6 +246,7 @@ type
     fServer: TGraphServer;
     fMcp: TGraphMcpServer;
     fOAuth: TGraphOAuth;
+    fGuard: IGraphGuard;
     fVault: TStoredSecrets;
     fKeepRuns, fKeepVersions: integer;
     fLastPrune: Int64;
@@ -245,6 +255,8 @@ type
     /// what reads the metadata documents of the agents
     function NewDocuments(aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
       virtual;
+    /// what counts the wrong passwords
+    function NewGuard: IGraphGuard; virtual;
     procedure StartOAuth(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
       const aUsers: TGraphUserDynArray);
   public
@@ -432,6 +444,11 @@ begin
   result := TOAuth2ClientDocuments.Create(aConfig.McpClientHosts);
 end;
 
+function TGraphDaemon.NewGuard: IGraphGuard;
+begin
+  result := TGraphGuard.Create;
+end;
+
 procedure TGraphDaemon.StartOAuth(aConfig: TGraphDaemonConfig;
   const aRoot: TFileName; const aUsers: TGraphUserDynArray);
 var
@@ -454,7 +471,7 @@ begin
   store := TOAuth2OrmStore.CreateSqlite3(tokens);
   try
     fOAuth := TGraphOAuth.Create(fImpl, settings, aUsers, store,
-      NewDocuments(aConfig));
+      NewDocuments(aConfig), fGuard);
   finally
     FillZero(settings.Key);
   end;
@@ -598,10 +615,11 @@ begin
   fTriggers.StartSchedules;
   if aConfig.WebhookPort <> 0 then
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
+  fGuard := NewGuard;
   try
     if aConfig.Port <> 0 then
       fServer := TGraphServer.CreateFor(fImpl, users, aConfig.Port,
-        aConfig.Listen);
+        aConfig.Listen, fGuard, aConfig.ProxyHeader);
     if SignsIn(aConfig) then
       StartOAuth(aConfig, aRoot, users);
   finally

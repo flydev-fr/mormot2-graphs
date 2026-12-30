@@ -55,6 +55,7 @@ uses
   harness.serv.graph.mcp.transport,
   harness.serv.remote,
   harness.serv.remote.gate,
+  harness.serv.remote.guard,
   harness.serv.oauth.login,
   harness.serv.oauth.page,
   harness.serv.oauth.text;
@@ -154,7 +155,6 @@ type
     procedure Decide(const aRequest: TOAuth2ServerRequest;
       out aResponse: TOAuth2ServerResponse);
     /// the address of who calls, as far as it is known
-    function AddressOf(Ctxt: THttpServerRequestAbstract): RawUtf8;
     /// true if this agent has still a grant of this user
     function Alive(const aOwner, aClient: RawUtf8): boolean;
     /// disconnect the agents of who is not one of aUsers, or has another
@@ -167,11 +167,13 @@ type
     // - aUsers are who may sign in: see CheckGraphUsers
     // - aStore keeps the tokens, or rather their digests
     // - aDocuments reads the metadata documents of the agents
+    // - aGuard is shared with the editors: one of its own by default
     // - raise EGraphOAuth, EOAuth2Server or EGraphRemote if it can not be
     constructor Create(aService: TGraphService;
       const aSettings: TGraphOAuthSettings; const aUsers: TGraphUserDynArray;
       const aStore: IOAuth2Store;
-      const aDocuments: IOAuth2ClientResolver); reintroduce;
+      const aDocuments: IOAuth2ClientResolver;
+      const aGuard: IGraphGuard = nil); reintroduce;
     destructor Destroy; override;
     /// answer what is asked to the port of the agents out of /mcp
     function Request(Ctxt: THttpServerRequestAbstract): cardinal;
@@ -388,7 +390,8 @@ end;
 
 constructor TGraphOAuth.Create(aService: TGraphService;
   const aSettings: TGraphOAuthSettings; const aUsers: TGraphUserDynArray;
-  const aStore: IOAuth2Store; const aDocuments: IOAuth2ClientResolver);
+  const aStore: IOAuth2Store; const aDocuments: IOAuth2ClientResolver;
+  const aGuard: IGraphGuard);
 var
   oauth: TOAuth2ServerSettings;
   checker: TOAuth2McpVerifier;
@@ -405,10 +408,9 @@ begin
     EGraphOAuth.RaiseUtf8('%: there is no right to give to the agents', [self]);
   fHost := OAuth2RedirectHost(fSettings.PublicUrl + '/');
   fSecure := StartWithExact(fSettings.PublicUrl, 'https://');
-  if aSettings.ProxyHeader <> '' then
-    fProxyHeader := UpperCaseU(TrimU(aSettings.ProxyHeader)) + ':';
+  fProxyHeader := GraphProxyHeader(aSettings.ProxyHeader);
   fLimit := TOAuth2RateLimiter.Create;
-  fLogin := TGraphLogin.Create(aUsers);
+  fLogin := TGraphLogin.Create(aUsers, aGuard);
   oauth := OAuth2ServerSettings(fSettings.PublicUrl);
   AddRawUtf8(oauth.Resources, Address);
   oauth.ScopesSupported := GraphScopes(fSettings.Scopes);
@@ -964,30 +966,6 @@ begin
     Show(EndPage(page, {allowed=}true, url), HTTP_SUCCESS, aResponse);
 end;
 
-function TGraphOAuth.AddressOf(Ctxt: THttpServerRequestAbstract): RawUtf8;
-var
-  said: RawUtf8;
-  i: PtrInt;
-begin
-  result := Ctxt.RemoteIP;
-  // only a proxy of this network is believed: a caller of the internet may
-  // write any header
-  if (fProxyHeader = '') or
-     OAuth2IsPublicIP(result) then
-    exit;
-  FindNameValue(Ctxt.InHeaders, pointer(fProxyHeader), said);
-  // the last one is what the proxy itself added
-  repeat
-    i := PosExChar(',', said);
-    if i > 0 then
-      delete(said, 1, i);
-  until i = 0;
-  said := TrimU(said);
-  if (said <> '') and
-     (length(said) <= 45) then
-    result := said;
-end;
-
 function TGraphOAuth.Request(Ctxt: THttpServerRequestAbstract): cardinal;
 var
   request: TOAuth2ServerRequest;
@@ -995,7 +973,8 @@ var
   now: Int64;
 begin
   request := OAuth2RequestFromContext(Ctxt);
-  request.RemoteIP := AddressOf(Ctxt);
+  request.RemoteIP := GraphCallerAddress(Ctxt.RemoteIP, Ctxt.InHeaders,
+    fProxyHeader);
   now := GetTickCount64;
   if length(request.Body) > CONSENT_FORM_MAX then
     Tell(TXT_STOPPED, TXT_TOO_BIG, HTTP_PAYLOADTOOLARGE, response)

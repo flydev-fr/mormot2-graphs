@@ -41,7 +41,8 @@ uses
   test.harness.graph.mcp.write,
   test.harness.graph.mcp.toolbox,
   test.harness.graph.oauth,
-  test.harness.graph.oauth.change;
+  test.harness.graph.oauth.change,
+  test.harness.graph.guard;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -75,7 +76,7 @@ begin
     TTestGraphRuns, TTestGraphTriggers, TTestGraphSecrets, TTestGraphServer,
     TTestGraphDaemon, TTestGraphMcpServer,
     TTestGraphMcpWrite, TTestGraphMcpToolbox, TTestGraphOAuth,
-    TTestGraphOAuthChange]);
+    TTestGraphOAuthChange, TTestGraphGuard]);
 end;
 
 procedure THarnessTests.Improvement;

@@ -14,6 +14,10 @@ unit harness.serv.oauth.login;
     row. What is answered never says which one it was, nor if there is such a
     user.
 
+    Whoever knows a name can lock it here. So a user is let through from the
+    address it already got in from, by this page or by an editor: there, only
+    the failures of this address count - see IGraphGuard.
+
   *****************************************************************************
 }
 
@@ -33,7 +37,8 @@ uses
   mormot.ext.oauth2,
   mormot.ext.oauth2.clients,
   harness.serv.remote,
-  harness.serv.remote.gate;
+  harness.serv.remote.gate,
+  harness.serv.remote.guard;
 
 const
   /// how many tries a minute from one address, for one name, and in all
@@ -75,11 +80,14 @@ type
     fUsers: TGraphLoginUserDynArray;
     fNobody: RawUtf8;
     fLimit: TOAuth2RateLimiter;
+    fGuard: IGraphGuard;
     function Find(const aName: RawUtf8): PtrInt;
     /// note what a check gave, and return false if this name is locked
     function Judged(const aName: RawUtf8; aGood: boolean): boolean;
   public
-    constructor Create(const aUsers: TGraphUserDynArray); reintroduce;
+    /// aGuard is shared with the editors: one of its own by default
+    constructor Create(const aUsers: TGraphUserDynArray;
+      const aGuard: IGraphGuard = nil); reintroduce;
     destructor Destroy; override;
     /// who may sign in from now on - raise EGraphRemote as CheckGraphUsers,
     // and nothing is then changed
@@ -165,9 +173,13 @@ end;
 
 { TGraphLogin }
 
-constructor TGraphLogin.Create(const aUsers: TGraphUserDynArray);
+constructor TGraphLogin.Create(const aUsers: TGraphUserDynArray;
+  const aGuard: IGraphGuard);
 begin
   inherited Create;
+  fGuard := aGuard;
+  if fGuard = nil then
+    fGuard := TGraphGuard.Create;
   fChecking.Init;
   fLimit := TOAuth2RateLimiter.Create;
   // what a name which is not known is checked against: it costs the same time
@@ -304,14 +316,17 @@ var
   name, hash: RawUtf8;
   now: Int64;
   i: PtrInt;
-  known, good: boolean;
+  known, good, own: boolean;
 begin
   aUser := '';
   result := glTooMany;
   now := GetTickCount64;
+  // what others do with this name does not count where its user is known
+  own := fGuard.Knows(aName, aAddress);
   if not fLimit.Accept('a' + aAddress, LOGIN_PER_ADDRESS, now) or
-     not fLimit.Accept('n' + LowerCaseU(aName), LOGIN_PER_NAME, now) or
-     not fLimit.Accept('s', LOGIN_PER_SERVER, now) then
+     (not own and
+      (not fLimit.Accept('n' + LowerCaseU(aName), LOGIN_PER_NAME, now) or
+       not fLimit.Accept('s', LOGIN_PER_SERVER, now))) then
     exit;
   result := glRefused;
   if (aPassword = '') or
@@ -339,8 +354,10 @@ begin
     fChecking.UnLock;
   end;
   // a locked name is refused with its password too, and after the same time
-  if Judged(aName, good) and
-     good then
+  if known and
+     (own or
+      Judged(aName, good)) and
+     fGuard.Judged(gdPage, name, aAddress, good) then
   begin
     aUser := name;
     if aMark <> nil then

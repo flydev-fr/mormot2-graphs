@@ -26,6 +26,7 @@ uses
   mormot.core.text,
   mormot.core.variants,
   mormot.crypt.other, // the BCrypt of the passwords is there
+  mormot.orm.base,
   mormot.rest.http.client,
   mormot.soa.core,
   harness.dom.graph.value,
@@ -109,6 +110,8 @@ type
     fService: IGraphService;
     fUser: RawUtf8;
     fPassword: SpiUtf8;
+    fTries: integer;
+    fTriedAt: Int64;
     function Again(Retry: integer; var aUserName, aPassword: string;
       out aPasswordHashed: boolean): boolean;
   public
@@ -123,6 +126,13 @@ type
 
 
 implementation
+
+const
+  /// how many times in a row a password which is refused is given again, then
+  // how long it waits before each other one
+  AGAIN_TRIES = 2;
+  AGAIN_MS = 5 * 60 * 1000;
+
 
 { TGraphProxy }
 
@@ -714,9 +724,17 @@ function TGraphClient.Again(Retry: integer; var aUserName, aPassword: string;
   out aPasswordHashed: boolean): boolean;
 begin
   aPasswordHashed := false;
-  result := Retry <= 1;
+  if fClient.SessionID > CONST_AUTHENTICATION_NOT_USED then
+    fTries := 0;
+  // a password which was changed on the server is not given at each call: an
+  // editor which is left open would have its address refused there
+  result := (Retry <= 1) and
+            ((fTries < AGAIN_TRIES) or
+             (GetTickCount64 - fTriedAt > AGAIN_MS));
   if result then
   begin
+    inc(fTries);
+    fTriedAt := GetTickCount64;
     Utf8ToStringVar(fUser, aUserName);
     Utf8ToStringVar(fPassword, aPassword);
   end;

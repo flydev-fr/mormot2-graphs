@@ -7,6 +7,7 @@ unit harness.serv.remote;
 
     TGraphServer publishes the IGraphService of a process to its users:
     - harness.serv.remote.gate: what each user may see and do
+    - harness.serv.remote.guard: who tries the passwords too often
     - harness.serv.remote.client: the other end, in another process
 
     Its users, each with a password and a role, may call the service: what
@@ -38,7 +39,8 @@ uses
   harness.dom.graph.value,
   harness.serv.graph,
   harness.serv.graph.api,
-  harness.serv.remote.gate;
+  harness.serv.remote.gate,
+  harness.serv.remote.guard;
 
 const
   /// the address of this machine for itself
@@ -76,9 +78,13 @@ type
     /// several users, each with its role
     // - raise EGraphRemote without a user, for a name given twice, or for a
     // password of less than 12 characters
+    // - aGuard counts the failures: one of its own by default
+    // - aProxyHeader is where a proxy writes the address of who calls: see
+    // GraphCallerAddress
     constructor CreateFor(aService: TGraphService;
       const aUsers: TGraphUserDynArray; aPort: integer;
-      const aAddress: RawUtf8 = GRAPH_LOCAL);
+      const aAddress: RawUtf8 = GRAPH_LOCAL; const aGuard: IGraphGuard = nil;
+      const aProxyHeader: RawUtf8 = '');
     destructor Destroy; override;
     /// the users become these ones, while the server runs
     // - raise EGraphRemote as CreateFor does, and nothing is then changed
@@ -108,6 +114,25 @@ const
 type
   // the user it remembers is for the classes which inherit
   TRestServerLastUser = class(TRestServerAuthentication);
+
+  /// the login of mORMot 2, for who does not fail too often
+  TGraphLoginScheme = class(TRestServerAuthenticationDefault)
+  protected
+    fGuard: IGraphGuard;
+    fProxyHeader: RawUtf8;
+    function CheckPassword(Ctxt: TRestServerUriContext; User: TAuthUser;
+      const aClientNonce, aPassWord: RawUtf8): boolean; override;
+  end;
+
+function TGraphLoginScheme.CheckPassword(Ctxt: TRestServerUriContext;
+  User: TAuthUser; const aClientNonce, aPassWord: RawUtf8): boolean;
+begin
+  // a password is checked in any case: what is answered does not tell why
+  result := fGuard.Judged(gdEditor, User.LogonName,
+    GraphCallerAddress(Ctxt.Call^.LowLevelRemoteIP, Ctxt.Call^.InHead,
+      fProxyHeader),
+    inherited CheckPassword(Ctxt, User, aClientNonce, aPassWord));
+end;
 
 function GraphPasswordHash(const aUser: RawUtf8;
   const aPassword: SpiUtf8): RawUtf8;
@@ -249,7 +274,8 @@ begin
 end;
 
 constructor TGraphServer.CreateFor(aService: TGraphService;
-  const aUsers: TGraphUserDynArray; aPort: integer; const aAddress: RawUtf8);
+  const aUsers: TGraphUserDynArray; aPort: integer; const aAddress: RawUtf8;
+  const aGuard: IGraphGuard; const aProxyHeader: RawUtf8);
 var
   user: TAuthUser;
   group: TAuthGroup;
@@ -258,11 +284,24 @@ var
   i, j: PtrInt;
   role: TGraphRole;
   factory: TServiceFactoryServerAbstract;
+  scheme: TGraphLoginScheme;
 begin
   inherited Create;
   CheckGraphUsers(aUsers);
   fRest := TGraphRest.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
+  fRest.AuthenticationUnregister(TRestServerAuthenticationDefault);
+  scheme := fRest.AuthenticationRegister(TGraphLoginScheme) as
+    TGraphLoginScheme;
+  scheme.fGuard := aGuard;
+  if aGuard = nil then
+    scheme.fGuard := TGraphGuard.Create;
+  scheme.fProxyHeader := GraphProxyHeader(aProxyHeader);
+  // a name which is not a user is answered as a wrong password, and is asked
+  // for the same proof as the other ones
+  fRest.Options := fRest.Options + [rsoNoUnknownUserResponse];
+  fRest.AuthFakeMcf := mcfBCryptSha256;
+  fRest.AuthFakeMcfMutualAuth := true;
   fRest.Server.CreateMissingTables;
   // the users every such server has are known by everyone
   names := nil;
