@@ -38,6 +38,7 @@ type
     fActive: boolean;
     fOwner: RawUtf8;
     fShared: boolean;
+    fVersion: integer;
   published
     property Name: RawUtf8 index 250
       read fName write fName stored AS_UNIQUE;
@@ -60,6 +61,10 @@ type
     /// the other users see it as well
     property Shared: boolean
       read fShared write fShared;
+    /// the number of its last TOrmGraphVersion - 0 if it was not written
+    // since there are versions
+    property Version: integer
+      read fVersion write fVersion;
   end;
   TOrmGraphObjArray = array of TOrmGraph;
 
@@ -155,6 +160,7 @@ type
     function SaveDraft(const aName, aDraft: RawUtf8): boolean;
     /// returns false if this graph has no draft
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
+    /// remove a graph with its versions
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     /// every graph, or the active ones - to be freed by ObjArrayClear()
