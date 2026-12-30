@@ -9,9 +9,11 @@ unit harness.serv.graph.api;
     same interface is used in the same process, or over HTTP as a mORMot
     interface-based service.
 
-    This unit is all a client needs: nothing of what executes the graphs.
-    - harness.serv.graph implements it in a process
-    - harness.serv.remote publishes it, harness.serv.remote.client calls it
+    This unit is all a client needs to know: nothing of what executes the
+    graphs. The two ends of a connection share it.
+    - harness.serv.graph implements IGraphService in a process
+    - harness.serv.remote publishes it, for the users of a server
+    - harness.serv.remote.client calls it from another process
 
   *****************************************************************************
 }
@@ -22,9 +24,17 @@ interface
 
 uses
   mormot.core.base,
+  mormot.core.text,
   mormot.core.interfaces;
 
+const
+  /// the first part of the address of the service
+  GRAPH_ROOT = 'harness';
+
 type
+  /// exception raised when a server can not be started or reached
+  EGraphRemote = class(ESynException);
+
   /// draw, store, execute and follow graphs
   // - every method is thread-safe, and raises an exception on error
   IGraphService = interface(IInvokable)

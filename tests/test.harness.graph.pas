@@ -53,6 +53,8 @@ uses
   harness.infra.sound,
   harness.serv.triggers,
   harness.serv.remote,
+  harness.serv.remote.gate,
+  harness.serv.remote.client,
   harness.serv.daemon,
   harness.infra.store.orm,
   harness.serv.graph,

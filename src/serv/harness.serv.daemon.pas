@@ -47,7 +47,8 @@ uses
   harness.serv.graph,
   harness.serv.graph.api,
   harness.serv.triggers,
-  harness.serv.remote;
+  harness.serv.remote,
+  harness.serv.remote.gate;
 
 type
   /// exception raised when a daemon can not start
