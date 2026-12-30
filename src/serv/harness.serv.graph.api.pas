@@ -48,7 +48,8 @@ type
     procedure Save(const aName: RawUtf8; const aGraph: variant);
     /// what is written of a graph, with its present number as "version"
     // - it also has "approved": false if an agent wrote it, and no user
-    // approved it since
+    // approved it since, and "runByAgents": true if a user lets the agents
+    // start it - what a caller saves with these members does not change them
     // - returns null if there is no such graph
     function Load(const aName: RawUtf8): variant;
     function Names: TRawUtf8DynArray;
@@ -58,6 +59,8 @@ type
     // "updatedAt", "version" and the kinds of their "triggers"
     // - "approved" is false if an agent wrote what is written of it, and no
     // user approved it since: see ApproveVersion
+    // - "runByAgents" is true if a user lets the agents start it: see
+    // LetAgentsRun
     function List: variant;
     /// let the triggers of a graph start it, or not
     // - Save then keeps what is written of it as a draft: its triggers, and
@@ -70,6 +73,14 @@ type
     // its owner and to the administrators
     // - raise EGraph where the graphs have no owner: a program with no user
     procedure Share(const aName: RawUtf8; aShared: boolean);
+    /// a user lets the agents start a graph once it is approved, with any
+    // input, or not any more: false for a graph which nobody allowed
+    // - what an agent wrote and nobody approved needs no permission, since it
+    // is only executed if it is harmless
+    // - it is kept with the graph whatever its versions become, until the
+    // graph is removed - raise EGraph if there is no such graph
+    // - the server of the agents never calls this
+    procedure LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
     /// what was written of an active graph becomes what it executes
     // - raise EGraph if it has no draft, or if its draft is not valid
     procedure Publish(const aName: RawUtf8);
@@ -149,6 +160,8 @@ type
     /// as Start, or StartDraft with aDraft, for an agent: always a new run
     // - aOrigin says which agent, and begins with 'mcp' as for SaveVersion:
     // Run and Runs give it as "origin", with its user as "author"
+    // - raise EGraph if this graph is approved, and no user lets the agents
+    // start it: see LetAgentsRun
     function StartByAgent(const aName: RawUtf8; const aInput: variant;
       aDraft: boolean; const aOrigin: RawUtf8): Int64;
     /// answer an approval node which is waiting

@@ -300,7 +300,7 @@ begin
   Define(gsRead, 'list_graphs', [
     'Lists the stored graphs: their name, whether they are active (their triggers start them), whether they have a draft, when they were last written (UTC) and the kinds of their triggers.',
     'A graph which is active executes what was published; its draft is what is being written, and is not executed by its triggers.',
-    '"approved" is false when an agent wrote what is written of it, and no user approved it since.']);
+    '"approved" is false when an agent wrote what is written of it, and no user approved it since. "runByAgents" is true if a user lets run_graph start it once it is approved.']);
 end;
 
 function TListGraphsTool.Work(const aService: IGraphService;
@@ -329,7 +329,7 @@ begin
   inherited Create(aServer, aSource);
   Define(gsRead, 'get_graph', [
     'Gives a stored graph, in the form which validate_graph describes. When the graph has a draft, the draft is given.',
-    '"version" is the number to give as "base" to the tools which write it. "approved" is false when an agent wrote it and no user approved it since: "toApprove" then says what it does which needs it.',
+    '"version" is the number to give as "base" to the tools which write it. "approved" is false when an agent wrote it and no user approved it since: "toApprove" then says what it does which needs it. "runByAgents" is true if a user lets run_graph start it once it is approved: no tool changes this.',
     'A secret which was typed in the graph is replaced by *** and "masked" says where: such a graph is not the stored one, and save_graph refuses it. Change it with patch_graph, which keeps what you do not name.'],
     '{"name":{"type":"string","description":"the name of the graph, as ' +
     'list_graphs gives it"}}', 'name');
@@ -346,6 +346,7 @@ begin
   if not _Safe(graph)^.IsObject then
     EGraph.RaiseUtf8('There is no graph [%]: list_graphs gives them', [name]);
   result := GraphAnswer(aService, name, graph);
+  _Safe(result)^.AddValue('runByAgents', _Safe(graph)^.B['runByAgents']);
   AddApproval(result, aService, name);
 end;
 

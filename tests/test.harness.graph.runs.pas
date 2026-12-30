@@ -294,8 +294,12 @@ begin
     g.AddNode('slow', 'test.echo', '{"text":"working"}');
     g.AddLink('t', 'out', 'slow', 'in');
     svc.Save('busy', g.ToVariant);
+    svc.LetAgentsRun('ask', true);
     ask := svc.StartByAgent('ask', input, {draft=}false, 'mcp:a');
     Check(Asked(ask));
+    // nothing is taken back from a run which goes on, but it does not start
+    // again without it: see below
+    svc.LetAgentsRun('ask', false);
     waited := svc.Start('wait', input, 0);
     // a node which waits is stored at once, not with the next one
     Check(Reaches(waited, 'w', 'running'), 'the wait is stored');
@@ -313,6 +317,7 @@ begin
     CheckEqual(length(svc.Active), 0);
     // the runs which only waited go on: the one which worked does not, since
     // what it did is not known
+    svc.LetAgentsRun('ask', true);
     CheckEqual(impl.Recover, 2);
     CheckEqual(impl.Recover, 0, 'once');
     CheckEqual(_Safe(svc.Run(busy))^.U['state'], 'stopped');
@@ -378,6 +383,14 @@ begin
     tix := GetTickCount64 - tix;
     CheckEqual(_Safe(svc.Run(waited))^.U['state'], 'completed');
     Check(tix >= 1900, 'a stopped wait is a new one');
+    // a user does not let the agents start this one any more
+    svc.LetAgentsRun('ask', true);
+    ask := svc.StartByAgent('ask', input, {draft=}false, 'mcp:a');
+    Check(Asked(ask));
+    svc.LetAgentsRun('ask', false);
+    Crash([ask]);
+    CheckEqual(impl.Recover, 0, 'not allowed');
+    CheckEqual(_Safe(svc.Run(ask))^.U['error'], 'interrupted');
     // a graph which was removed meanwhile leaves its run as it is
     ask := svc.Start('ask', input, 0);
     Check(Asked(ask));

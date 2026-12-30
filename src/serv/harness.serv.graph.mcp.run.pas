@@ -66,6 +66,7 @@ begin
     '- "input" is what the graph receives: any JSON value, usually an object, which {{$run.member}} reads.',
     '- "draft" is true to execute what is written of an active graph and is not published yet. Without it, what was published is executed.',
     'What an agent wrote and no user approved is refused if it uses a secret or a credential, sends a mail, starts an agent or a program, calls a tool, reads or writes a file, or calls a graph which does: the reason is given, and get_graph says it too. Its http requests only reach public addresses.',
+    'A graph which is approved is only started if a user lets the agents run it ("runByAgents" of get_graph and list_graphs). No tool does this: ask the user. What you write and nobody approved yet needs no such permission, as long as it is harmless.',
     'A run may stop at a question for a user ("approvals" of get_run): no tool answers it.'],
     '{"name":{"type":"string","description":"the name of the graph"},' +
     '"input":{"description":"what the graph receives"},' +

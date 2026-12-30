@@ -295,7 +295,7 @@ With `graph:read`:
 |---|---|---|
 | `list_kinds` | | each kind of node, with one line on what it does |
 | `describe_kind` | `kind` | one kind in full: its ports, its fields (type, choices, required, when they are of use), what it gives, its help |
-| `list_graphs` | | the stored graphs: active or not, with a draft or not, their triggers |
+| `list_graphs` | | the stored graphs: active or not, with a draft or not, their triggers, whether `run_graph` may start them (`runByAgents`) |
 | `get_graph` | `name` | a graph as JSON, its draft when it has one; its `version`, `approved`, and what a user has to approve (`toApprove`) |
 | `list_versions` | `name`, `limit` (20, at most 100) | the versions, the last first: when, by whom, by which program (`origin`), approved or not |
 | `get_version` | `name`, `version` | what a graph was |
@@ -315,7 +315,7 @@ With `graph:run`:
 
 | tool | arguments | does |
 |---|---|---|
-| `run_graph` | `name`, `input`, `draft` | starts what is published, or the draft; gives the number of the run at once |
+| `run_graph` | `name`, `input`, `draft` | starts what is published, or the draft, of a graph which a user lets the agents start; gives the number of the run at once |
 | `stop_run` | `run` | stops a run which the same caller started with `run_graph`, and no other one |
 
 `base` is the version which the agent read: nothing is written if the graph changed since. What is written of an active graph is its draft, and a graph which is not valid is refused with what is wrong. An operation of `patch_graph` is one of `add_node` (`node`), `remove_node` (`id`), `set_params` (`id`, `params`), `set_settings` (`id`, `settings`), `set_title` (`id`, `title`), `rename_node` (`id`, `to`), `move_node` (`id`, `x`, `y`), `connect` and `disconnect` (`from`, `to`, `fromPort`, `toPort`), `set_graph_settings` (`settings`):
@@ -330,7 +330,7 @@ A run keeps the agent which started it: `origin` is `mcp:<its name>` and `author
 
 `null` removes a parameter or a setting. What is not named stays as it is, also what the agent only saw as `***`.
 
-**No tool removes a graph, shares it, publishes a draft, activates triggers, approves a version, answers the approval of a run, nor reads or writes a secret or a credential.** `graph:activate` is the name of a right which no configuration gives.
+**No tool removes a graph, shares it, publishes a draft, activates triggers, approves a version, lets the agents start a graph, answers the approval of a run, nor reads or writes a secret or a credential.** `graph:activate` is the name of a right which no configuration gives.
 
 #### What a user approves
 
@@ -340,7 +340,16 @@ A graph which an agent wrote is the graph of someone else. Its version says so (
 - The next version of an agent has to be approved again. The draft and what is published are approved apart: what a user published goes on while an agent writes the draft.
 - An approved graph only calls approved graphs, also with `onFailure`: an agent can not change what it does by writing a graph it calls. Such a call fails until a user approves the other graph.
 - `List`, `Versions` and `Load` say `approved`, and `ApprovalReasons` what is not harmless.
-- The approval is about what is executed, not about its input: once approved, a graph is started by an agent with any input.
+- The approval is about what is executed, not about who starts it: see below.
+
+#### Which graphs an agent may start
+
+`run_graph` starts an approved graph only if a user allowed it, with `IGraphService.LetAgentsRun(name, true)` (an `editor` may do it). It is `false` for every graph, new or already stored, and the agent is then told to ask the user. Once allowed, the graph is started with any input the agent likes, as often as it likes: read what the graph does with its input first. `list_graphs` and `get_graph` show it as `runByAgents`, and so do `List` and `Load`.
+
+- It is kept beside the graph, not in it: nothing which is saved, patched, restored, approved or published changes it, and an agent can not write it. It goes away with the graph.
+- What an agent wrote and nobody approved needs no permission: it is only executed when it is harmless, as said above, and the agent could write the same thing in a new graph anyway. This is how it tries what it wrote. Once a user approves it, the permission is needed.
+- An allowed graph may call the other approved graphs, whether they are allowed or not: who allows it allows what it does.
+- A run which waited when `graphd` stopped goes on only if its graph is still allowed.
 
 #### What is always refused to an agent
 

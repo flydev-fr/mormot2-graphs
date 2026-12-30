@@ -102,6 +102,7 @@ type
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
     procedure Share(const aName: RawUtf8; aShared: boolean);
+    procedure LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
     function SaveVersion(const aName: RawUtf8; const aGraph: variant;
@@ -163,7 +164,7 @@ const
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
     'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons',
     'Start,Decide,Stop,StartByAgent,StopByAgent',
-    'Save,Remove,Activate,Share,Publish,Discard,StartDraft,StartUpTo,' +
+    'Save,Remove,Activate,Share,LetAgentsRun,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
     'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion');
@@ -481,6 +482,12 @@ begin
     owner := user;
   if not fGraphs.SetGraphOwner(aName, owner, aShared) then
     EGraph.RaiseUtf8('[%] could not be changed', [aName]);
+end;
+
+procedure TGraphGate.LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
+begin
+  Need(aName);
+  fService.LetAgentsRun(aName, aAllowed);
 end;
 
 procedure TGraphGate.Publish(const aName: RawUtf8);

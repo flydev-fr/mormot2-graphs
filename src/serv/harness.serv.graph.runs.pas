@@ -486,6 +486,13 @@ begin
     if not fDatabase.Graphs.LoadExecuted(name, aDraft, json,
          job.ToApprove) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
+    // what nobody approved is only executed if it is harmless: see below
+    if (aOrigin <> '') and
+       not job.ToApprove and
+       not fDatabase.Graphs.GraphRunByAgents(name) then
+      EGraph.RaiseUtf8('[%] is not started by an agent: no user allowed it. ' +
+        'No tool does this: ask the user to let the agents run this graph in ' +
+        'the editor, or to start it there', [name]);
     job.Graph := TGraphDef.Create;
     job.Graph.FromJson(json);
     errors := ValidateGraph(job.Graph, fRegistry);

@@ -62,6 +62,7 @@ type
     procedure Programs;
     procedure Versions;
     procedure Approval;
+    procedure Allowed;
     procedure RunAndStop;
     procedure Rights;
     procedure OlderClients;
@@ -323,6 +324,7 @@ begin
     // an active graph goes on with what a user published
     fService.Save('live', _JsonFast(One('compose', '{"value":"published"}')));
     fService.Activate('live', true);
+    fService.LetAgentsRun('live', true);
     Save('live', One('compose', '{"value":"written"}'), 1);
     Check(PosEx('"draft":true,"approved":false', fText) > 0, fText);
     CheckEqual(RunIt('live'), '');
@@ -576,9 +578,11 @@ begin
     Check(PosEx('approve it or to save it there', fText) > 0, fText);
     // and a user does it, for what was read
     fService.ApproveVersion('key', 1);
+    fService.LetAgentsRun('key', true);
     CheckEqual(RunIt('key'), '');
     Check(PosEx('no user approved it', RunIt('calls')) > 0, fText);
     fService.ApproveVersion('calls', 1);
+    fService.LetAgentsRun('calls', true);
     CheckEqual(RunIt('calls'), '');
     Call('get_graph', '{"name":"key"}');
     Check(PosEx('"approved":true', fText) > 0, fText);
@@ -608,6 +612,99 @@ begin
   end;
 end;
 
+procedure TTestGraphMcpWrite.Allowed;
+const
+  NO_USER = 'no user allowed it';
+
+  /// what the two tools which show it say
+  function Shown(const aName: RawUtf8): RawUtf8;
+  var
+    res: variant;
+    i: PtrInt;
+  begin
+    res := Call('get_graph', FormatUtf8('{"name":"%"}', [aName]));
+    result := BOOL_UTF8[_Safe(res)^.B['runByAgents']];
+    Check(_Safe(res)^.O['graph']^.GetValueIndex('runByAgents') < 0);
+    res := Call('list_graphs');
+    for i := 0 to _Safe(res)^.A['graphs']^.Count - 1 do
+      with _Safe(_Safe(res)^.A['graphs']^.Values[i])^ do
+        if U['name'] = aName then
+          CheckEqual(BOOL_UTF8[B['runByAgents']], result, fText);
+  end;
+
+var
+  graph: variant;
+begin
+  OpenServer(ALL_RIGHTS);
+  try
+    // a new graph of a user: an agent does not start it, whatever it does
+    fService.Save('mine', _JsonFast(One('compose', '{"value":1}')));
+    CheckEqual(Shown('mine'), 'false');
+    Check(Refused('run_graph', '{"name":"mine"}', NO_USER), fText);
+    Check(PosEx('ask the user to let the agents run', fText) > 0, fText);
+    Check(Refused('run_graph', '{"name":"mine","draft":true}', NO_USER),
+      fText);
+    CheckEqual(_Safe(fService.Runs('mine', 0))^.Count, 0, 'nothing began');
+    // a user starts it as before
+    Check(fImpl.WaitFor(fService.Start('mine', _ObjFast([]), 0), 15000));
+    // allowed: with any input
+    fService.LetAgentsRun('mine', true);
+    CheckEqual(Shown('mine'), 'true');
+    CheckEqual(RunIt('mine'), '');
+    // no writing changes it, neither the one of an agent...
+    fService.LetAgentsRun('mine', false);
+    Save('mine', '{"runByAgents":true,"nodes":[{"id":"t","kind":' +
+      '"trigger.manual"}]}', 1);
+    Check(not fFailed, fText);
+    CheckEqual(Shown('mine'), 'false');
+    Patch('mine', 2, '{"op":"set_graph_settings","settings":' +
+      '{"runByAgents":true}}');
+    CheckEqual(Shown('mine'), 'false');
+    Call('restore_version', FormatUtf8('{"name":"mine","version":1,' +
+      '"base":%}', [_Safe(fService.Load('mine'))^.I['version']]));
+    Check(not fFailed, fText);
+    CheckEqual(Shown('mine'), 'false');
+    // ...nor the one of a user, who may save what Load gave
+    fService.LetAgentsRun('mine', true);
+    graph := fService.Load('mine');
+    Check(_Safe(graph)^.B['runByAgents']);
+    fService.LetAgentsRun('mine', false);
+    fService.Save('mine', graph);
+    CheckEqual(Shown('mine'), 'false');
+    fService.LetAgentsRun('mine', true);
+    fService.Save('mine', _JsonFast(One('compose', '{"value":2}')));
+    fService.Activate('mine', true);
+    fService.Activate('mine', false);
+    CheckEqual(Shown('mine'), 'true', 'kept with the graph');
+    // what an agent wrote and nobody approved is tried without it
+    Save('try', One('compose', '{"value":1}'), 0);
+    CheckEqual(RunIt('try'), '');
+    CheckEqual(Shown('try'), 'false');
+    // once it is approved, it is the graph of a user
+    fService.ApproveVersion('try', 1);
+    Check(PosEx(NO_USER, RunIt('try')) > 0, fText);
+    // the draft of an agent is tried, and not what was published
+    fService.Activate('try', true);
+    Save('try', One('compose', '{"value":2}'), 1);
+    CheckEqual(RunIt('try', {draft=}true), '');
+    Check(PosEx(NO_USER, RunIt('try')) > 0, fText);
+    // it is not given to another graph of this name
+    fService.LetAgentsRun('try', true);
+    Check(fService.Remove('try'));
+    fService.Save('try', _JsonFast(One('compose', '{"value":1}')));
+    CheckEqual(Shown('try'), 'false');
+    try
+      fService.LetAgentsRun('none', true);
+      Check(false, 'unknown');
+    except
+      on E: EGraph do
+        Check(PosEx('[none]', StringToUtf8(E.Message)) > 0);
+    end;
+  finally
+    CloseServer;
+  end;
+end;
+
 procedure TTestGraphMcpWrite.RunAndStop;
 var
   res: variant;
@@ -625,6 +722,7 @@ begin
     // one which waits
     Save('slow', One('test.echo', '{"text":"x"}'), 0);
     fService.ApproveVersion('slow', 1);
+    fService.LetAgentsRun('slow', true);
     fEcho.DelayMs := 20000;
     res := Call('run_graph', '{"name":"slow"}');
     Check(not fFailed, fText);
@@ -931,6 +1029,7 @@ begin
     CheckEqual(_Safe(fService.Load('mine'))^.I['version'], 2);
     // a viewer reads what is shared, whatever the scopes
     fService.Save('shared', _JsonFast(One('compose', '{"value":"one"}')));
+    fService.LetAgentsRun('shared', true);
     As_('vera');
     Call('get_graph', '{"name":"shared"}');
     Check(not fFailed, fText);
@@ -950,6 +1049,7 @@ begin
     // a run belongs to the user whose agent started it, whatever this agent
     // says of itself
     fService.Save('slow', _JsonFast(One('test.echo', '{"text":"x"}')));
+    fService.LetAgentsRun('slow', true);
     fEcho.DelayMs := 20000;
     res := Call('run_graph', '{"name":"slow"}');
     id := _Safe(res)^.I['run'];

@@ -98,6 +98,9 @@ type
       out aShared: boolean): boolean;
     function SetGraphOwner(const aName, aOwner: RawUtf8;
       aShared: boolean): boolean;
+    function GraphRunByAgents(const aName: RawUtf8): boolean;
+    function SetGraphRunByAgents(const aName: RawUtf8;
+      aAllowed: boolean): boolean;
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
     function RunGraphs: TRawUtf8DynArray;
     procedure SaveSecret(const aName: RawUtf8; const aValue: RawByteString);
@@ -771,6 +774,38 @@ begin
     rec.Free;
   end;
 end;
+
+function TGraphRepositoryOrm.GraphRunByAgents(const aName: RawUtf8): boolean;
+var
+  rec: TOrmGraph;
+begin
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec, 'RunByAgents') and
+              rec.RunByAgents;
+  finally
+    rec.Free;
+  end;
+end;
+
+function TGraphRepositoryOrm.SetGraphRunByAgents(const aName: RawUtf8;
+  aAllowed: boolean): boolean;
+var
+  rec: TOrmGraph;
+begin
+  rec := TOrmGraph.Create;
+  try
+    result := fOrm.Retrieve('Name=?', [], [aName], rec, 'RowID,RunByAgents');
+    if not result then
+      exit;
+    rec.RunByAgents := aAllowed;
+    // only this: another thread may write the graph now
+    result := fOrm.Update(rec, 'RunByAgents');
+  finally
+    rec.Free;
+  end;
+end;
+
 function TGraphRepositoryOrm.PruneRuns(const aGraph: RawUtf8;
   aKeep: integer): integer;
 var

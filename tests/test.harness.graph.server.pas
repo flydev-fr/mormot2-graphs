@@ -208,6 +208,12 @@ var
             svc[r].Stop(id);
           11:
             svc[r].RemoveSecret('NOT_THERE');
+          12:
+            svc[r].LetAgentsRun('plain', true);
+          13:
+            svc[r].StartByAgent('plain', input, {draft=}false, 'mcp:a');
+          14:
+            svc[r].StartByAgent('plain', input, {draft=}true, 'mcp:a');
         end;
       except
         done := false;
@@ -282,6 +288,9 @@ begin
     May(grEditor, 'start a draft', 8);
     May(grEditor, 'activate', 9);
     May(grEditor, 'names of the secrets', 4);
+    May(grEditor, 'let the agents run', 12);
+    May(grOperator, 'an agent starts', 13);
+    May(grEditor, 'an agent starts a draft', 14);
     May(grAdmin, 'a secret', 5);
     May(grAdmin, 'remove a secret', 11);
     May(grAdmin, 'a credential', 7);

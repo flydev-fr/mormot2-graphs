@@ -661,6 +661,11 @@ begin
       CheckEqual(fSvc.PublishVersion('drafted', 0, ''), 1);
       CheckEqual(TextOf(fSvc.LoadVersion('drafted', 1)), 'two');
       CheckEqual(_Safe(_Safe(fSvc.List)^.Values[1])^.U['owner'], 'edith');
+      // no agent starts what was there, until a user says so
+      Check(not _Safe(_Safe(fSvc.List)^.Values[1])^.B['runByAgents']);
+      Check(not fDb.Graphs.GraphRunByAgents('drafted'));
+      fSvc.LetAgentsRun('drafted', true);
+      Check(_Safe(_Safe(fSvc.List)^.Values[1])^.B['runByAgents']);
     finally
       fSvc := nil;
       FreeAndNil(fDb);

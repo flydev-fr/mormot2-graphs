@@ -72,6 +72,7 @@ type
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
     procedure Share(const aName: RawUtf8; aShared: boolean);
+    procedure LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
     function SaveVersion(const aName: RawUtf8; const aGraph: variant;
@@ -219,6 +220,7 @@ begin
         'updatedAt', graphs[g].UpdatedAt,
         'version', graphs[g].Version,
         'approved', not WrittenToApprove(graphs[g]),
+        'runByAgents', graphs[g].RunByAgents,
         'triggers', triggers]));
       if graphs[g].Owner <> '' then
         with _Safe(TDocVariantData(result).Values[
@@ -244,6 +246,12 @@ end;
 procedure TGraphService.Activate(const aName: RawUtf8; aActive: boolean);
 begin
   fWriter.Activate(aName, aActive, GraphBy(''));
+end;
+
+procedure TGraphService.LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
+begin
+  if not fDatabase.Graphs.SetGraphRunByAgents(aName, aAllowed) then
+    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
 end;
 
 procedure TGraphService.Publish(const aName: RawUtf8);

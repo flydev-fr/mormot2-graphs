@@ -41,6 +41,7 @@ type
     fVersion: integer;
     fToApprove: boolean;
     fDraftToApprove: boolean;
+    fRunByAgents: boolean;
   published
     property Name: RawUtf8 index 250
       read fName write fName stored AS_UNIQUE;
@@ -74,6 +75,10 @@ type
     /// the same of its Draft - false without one
     property DraftToApprove: boolean
       read fDraftToApprove write fDraftToApprove;
+    /// a user lets the agents start it once it is approved
+    // - it is no part of its versions: writing the graph never changes it
+    property RunByAgents: boolean
+      read fRunByAgents write fRunByAgents;
   end;
   TOrmGraphObjArray = array of TOrmGraph;
 
@@ -191,6 +196,11 @@ type
       out aShared: boolean): boolean;
     function SetGraphOwner(const aName, aOwner: RawUtf8;
       aShared: boolean): boolean;
+    /// whether a user lets the agents start a graph - false if unknown
+    function GraphRunByAgents(const aName: RawUtf8): boolean;
+    /// returns false if there is no such graph
+    function SetGraphRunByAgents(const aName: RawUtf8;
+      aAllowed: boolean): boolean;
     /// forget the runs of a graph but its aKeep last ones, with their journal
     // and the sessions of their agents: the files they stored stay
     // - a run in execution is kept - returns how many were forgotten

@@ -52,6 +52,7 @@ type
     function List: variant;
     procedure Activate(const aName: RawUtf8; aActive: boolean);
     procedure Share(const aName: RawUtf8; aShared: boolean);
+    procedure LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
     function SaveVersion(const aName: RawUtf8; const aGraph: variant;
@@ -236,6 +237,16 @@ procedure TGraphProxy.Share(const aName: RawUtf8; aShared: boolean);
 begin
   try
     fRemote.Share(aName, aShared);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
+begin
+  try
+    fRemote.LetAgentsRun(aName, aAllowed);
   except
     on E: Exception do
       Fail(E);

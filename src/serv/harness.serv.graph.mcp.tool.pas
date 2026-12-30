@@ -298,6 +298,7 @@ begin
     // what is about the graph is not a part of it
     _Safe(graph)^.Delete('version');
     _Safe(graph)^.Delete('approved');
+    _Safe(graph)^.Delete('runByAgents');
     result := _ObjFast([
       'name', aName,
       'version', _Safe(aGraph)^.I['version'],

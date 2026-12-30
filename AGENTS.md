@@ -116,6 +116,9 @@ end;
   `DraftToApprove` for its draft. Every start goes through `Launch` or `TSubGraphNode`, which check it
   (`harness.app.graph.guard`): a new way to start a graph has to load the definition and its flag at once
   (`LoadExecuted`). `ApproveVersion` is for an editor, and no tool may ever call it.
+- An agent starts an approved graph only if a user said so: `LetAgentsRun`, which no tool may call either. `Launch`
+  checks it for any origin of an agent, also when `Recover` goes on with its run. `RunByAgents` is a column of the
+  graph, never a part of its versions: the fields a writer stores (`WRITTEN`) must not have it.
 - A new method changes the contract of the service: an application and a server which do not both have it refuse
   each other. Build and deploy them together.
 - `TGraphServer` publishes the gate, never the service: each call is answered for its user. A graph first written
@@ -133,7 +136,7 @@ end;
 
 - One class per tool, over `IGraphService` only, listed in `GRAPH_TOOLS`. A new tool says its right in `Define`
   (`gsRead`, `gsWrite`, `gsRun`); `McpScopes` or `--scopes` gives it, only `gsRead` by default. `gsActivate` is given
-  by no configuration, and no tool may remove, share, publish, activate, approve, answer an approval, or touch the
+  by no configuration, and no tool may remove, share, publish, activate, approve, let the agents run, answer an approval, or touch the
   value of a secret.
 - What an agent writes goes through `SaveVersion` or `RestoreVersion` with the version it read and `McpOrigin`, after
   the checks of `TGraphWriteTool` (`***`, `AllowRun`, a typed secret, `program`, validity). A new parameter which

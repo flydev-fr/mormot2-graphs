@@ -104,6 +104,7 @@ type
     function Remove(const aName: RawUtf8): boolean;
     /// what is written of a graph, with its "version" - null if unknown
     // - and "approved": false if an agent wrote it and nobody approved it
+    // - and "runByAgents": true if a user lets the agents start it
     function Load(const aName: RawUtf8): variant;
     /// what a graph was at a version, as Load gives it - null if unknown
     function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
@@ -479,6 +480,9 @@ begin
       result := Written(graph.Draft, graph.Version, graph.DraftToApprove)
     else
       result := Written(graph.Definition, graph.Version, graph.ToApprove);
+    if graph.RunByAgents and
+       _Safe(result)^.IsObject then
+      _Safe(result)^.AddOrUpdateValue('runByAgents', true);
   finally
     graph.Free;
   end;
