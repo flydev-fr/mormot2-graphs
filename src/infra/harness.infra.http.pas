@@ -82,12 +82,13 @@ type
   end;
 
   /// sends nothing to a server which is not at a public address
-  // - https needs no such check when it is not over our own sockets: a server
-  // of this network has no certificate for the name which was checked
+  // - over our own sockets for https too: the client of the system does not
+  // tell where it is connected before the request is sent
   TPublicHttpClient = class(TSimpleHttpClient)
   public
     /// it was connected to an address which is not public
     Refused: boolean;
+    constructor Create; reintroduce;
     procedure RawConnect(const Server: TUri); override;
   end;
 
@@ -265,15 +266,21 @@ begin
   fSafe.UnLock;
 end;
 
+constructor TPublicHttpClient.Create;
+begin
+  inherited Create({onlyclientsocket=}true);
+  // it would connect again by itself, maybe elsewhere, and send at once
+  include(Options^.RequestOptions, hcoNoRetry);
+end;
+
 procedure TPublicHttpClient.RawConnect(const Server: TUri);
 var
   addr: TNetAddr;
 begin
   inherited RawConnect(Server);
-  if fHttp = nil then
-    exit;
   // where it is connected, not what its name says now
-  Refused := (fHttp.Sock.GetPeer(addr) <> nrOk) or
+  Refused := (fHttp = nil) or
+             (fHttp.Sock.GetPeer(addr) <> nrOk) or
              IsLocalAddress(addr.IP);
   if Refused then
     EHttpPort.RaiseUtf8('% is not at a public address', [Server.Server]);

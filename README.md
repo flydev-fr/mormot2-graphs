@@ -400,7 +400,7 @@ IPv4 address is checked: a name with a public IPv4 address and a local IPv6 one,
 which changes between both, is not detected. On a server, a firewall for outgoing connections is
 the real protection.
 
-What an agent wrote and no user approved is limited further (`IHttpPort.CallPublic`): the server also has to be at a public address, whatever `Reach` and `Allowed` say, for the address of the tokens too. Over plain http the address is checked once more when it is connected, before anything is sent; over https a server of the local network would need a certificate for the name.
+What an agent wrote and no user approved is limited further (`IHttpPort.CallPublic`): the server also has to be at a public address, whatever `Reach` and `Allowed` say, for the address of the tokens too. The address which is really connected, IPv4 or IPv6, is checked again before the request is sent, over http and https, and the connection is never made again by itself: a DNS answer which changes in between leads nowhere. A proxy of the system at a private address (one of this computer, for example) is not a public address either: such a request is then refused.
 ## Compared to the original
 
 `tests/fixtures/harness2.py` executes the original code to produce the reference values.

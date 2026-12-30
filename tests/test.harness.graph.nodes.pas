@@ -16,6 +16,7 @@ uses
   mormot.core.variants,
   mormot.net.http,
   mormot.net.server,
+  mormot.net.client,
   harness.infra.http,
   harness.dom.graph,
   harness.dom.graph.value,
@@ -36,12 +37,14 @@ type
   /// the kinds of nodes, and the network they call
   TTestGraphNodes = class(TGraphTest)
   protected
+    fServed: integer;
     function OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
   published
     procedure LogicNodes;
     procedure PortNodes;
     procedure Requests;
     procedure Network;
+    procedure PublicOverTls;
     procedure Gmail;
     procedure Speech;
     procedure Sound;
@@ -308,6 +311,7 @@ end;
 
 function TTestGraphNodes.OnServer(Ctxt: THttpServerRequestAbstract): cardinal;
 begin
+  LockedInc32(@fServed);
   if Ctxt.Url = '/missing' then
   begin
     result := 404;
@@ -319,6 +323,58 @@ begin
   Ctxt.OutContentType := 'application/json';
   Ctxt.OutCustomHeaders := 'Set-Cookie: sid=1'#13#10'X-Kept: yes';
   result := 200;
+end;
+
+procedure TTestGraphNodes.PublicOverTls;
+var
+  server: THttpServer;
+  client: TSimpleHttpClient;
+  direct: TPublicHttpClient;
+
+  // returns what the client had as its status
+  function Asked(aClient: TSimpleHttpClient; aTrusted: boolean): integer;
+  begin
+    try
+      aClient.Options^.CreateTimeoutMS := 5000;
+      aClient.Options^.TLS.IgnoreCertificateErrors := aTrusted;
+      result := aClient.Request('https://127.0.0.1:18918/items', 'POST', '',
+        'secret', 'text/plain', 0);
+    finally
+      aClient.Free;
+    end;
+  end;
+
+begin
+  server := THttpServer.Create('127.0.0.1:18918', nil, nil, 'test', 2, 30000,
+    [hsoEnableTls]);
+  try
+    server.OnRequest := OnServer;
+    server.WaitStartedHttps;
+    fServed := 0;
+    client := TSimpleHttpClient.Create({onlyclientsocket=}true);
+    CheckEqual(Asked(client, {trusted=}true), 200, 'the server works');
+    CheckEqual(fServed, 1);
+    // nobody signed its certificate
+    client := TSimpleHttpClient.Create({onlyclientsocket=}true);
+    CheckEqual(Asked(client, {trusted=}false), 0, 'its certificate');
+    CheckEqual(fServed, 1);
+    // even with a good one, nothing is sent to an address which is not public
+    direct := TPublicHttpClient.Create;
+    try
+      Check(hcoNoRetry in direct.Options^.RequestOptions);
+      direct.Options^.TLS.IgnoreCertificateErrors := true;
+      CheckEqual(direct.Request('https://127.0.0.1:18918/items', 'POST', '',
+        'secret', 'text/plain', 0), 0);
+      Check(direct.Refused);
+      Check(PosEx('not at a public address',
+        StringToUtf8(direct.LastError)) > 0);
+    finally
+      direct.Free;
+    end;
+    CheckEqual(fServed, 1, 'no request came');
+  finally
+    server.Free;
+  end;
 end;
 
 procedure TTestGraphNodes.Network;
