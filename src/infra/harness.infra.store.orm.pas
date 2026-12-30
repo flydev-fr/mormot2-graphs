@@ -26,7 +26,9 @@ uses
   harness.dom.flow,
   harness.dom.graph.store,
   harness.dom.graph.version,
-  harness.infra.store.version;
+  harness.dom.client,
+  harness.infra.store.version,
+  harness.infra.store.client;
 
 type
   /// ITreeRepository over any IRestOrm storage
@@ -123,6 +125,7 @@ type
     fFlows: IFlowRepository;
     fGraphs: IGraphRepository;
     fVersions: IGraphVersions;
+    fClients: IGraphClients;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -145,6 +148,9 @@ type
     /// the graphs, each change with its version
     property Versions: IGraphVersions
       read fVersions;
+    /// the agents which the users of a server connected
+    property Clients: IGraphClients
+      read fClients;
   end;
 
 
@@ -864,7 +870,7 @@ begin
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
-    TOrmTriggerState, TOrmGraphVersion], fn);
+    TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
@@ -878,6 +884,7 @@ begin
   fFlows := TFlowRepositoryOrm.Create(fOrm);
   fGraphs := TGraphRepositoryOrm.Create(fOrm);
   fVersions := TGraphVersionsOrm.Create(fOrm);
+  fClients := TGraphClientsOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmAgentSession, ['ParentSession'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmGraphRun, ['Graph'], false);
@@ -886,6 +893,7 @@ end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fClients := nil;
   fVersions := nil;
   fGraphs := nil;
   fFlows := nil;
