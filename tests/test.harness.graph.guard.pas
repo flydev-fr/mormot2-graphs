@@ -263,15 +263,18 @@ end;
 
 procedure TTestGraphGuard.Pages;
 var
-  i: integer;
+  i, status: integer;
 begin
   Open;
   try
     CheckEqual(Told('adam', Password, HOME), '');
     for i := 1 to LOGIN_FAILURES do
       CheckEqual(Page('adam', 'wrong', AWAY), HTTP_FORBIDDEN);
-    // its name is locked there, but not where this user is known
-    CheckEqual(Page('adam', Password, OTHERS), 429);
+    // its name is refused there - as tried too often in this minute, or as
+    // locked once another minute began - but not where this user is known
+    status := Page('adam', Password, OTHERS);
+    Check((status = 429) or
+          (status = HTTP_FORBIDDEN), 'refused with the right password');
     CheckEqual(Page('adam', Password, HOME), HTTP_SUCCESS);
     // the failures of an address count for both doors
     Check(Told('adam', Password, AWAY) <> '');
