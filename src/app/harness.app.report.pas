@@ -1,5 +1,5 @@
 /// readable summary of some improvements
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.report;
 
 interface

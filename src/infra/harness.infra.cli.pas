@@ -1,5 +1,5 @@
 /// improvement sessions executed by some installed agent programs
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.cli;
 
 {

@@ -1,5 +1,5 @@
 /// syntax check of the python scripts of a harness
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.python;
 
 interface

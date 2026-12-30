@@ -1,5 +1,5 @@
 /// improvement of an agent harness from its executions
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.improve;
 
 {

@@ -1,5 +1,5 @@
 /// a server of the Model Context Protocol, for the agents which read graphs
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.mcp;
 
 {

@@ -1,5 +1,5 @@
 /// how the agents reach their tools: HTTP on this computer, or stdio
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.mcp.transport;
 
 {

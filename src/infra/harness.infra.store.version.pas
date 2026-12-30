@@ -1,5 +1,5 @@
 /// the versions of the stored graphs via the mORMot ORM
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.store.version;
 
 interface

@@ -1,5 +1,5 @@
 /// what a user interface needs to display an improvement
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.monitor;
 
 {

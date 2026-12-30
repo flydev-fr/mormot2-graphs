@@ -1,5 +1,5 @@
 /// text helpers matching the behavior of the Harness2 reference
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.text;
 
 {

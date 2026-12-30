@@ -1,5 +1,5 @@
 /// the kind of node which calls a server
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.nodes.http;
 
 {

@@ -1,5 +1,5 @@
 /// execution of real programs over an in-memory tree of files
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.process;
 
 interface

@@ -1,5 +1,5 @@
 /// hide what looks like a secret in what an agent reads of the graphs
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.graph.mask;
 
 {

@@ -1,5 +1,5 @@
 /// the files supplied to the models which improve a harness
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.evidence;
 
 {

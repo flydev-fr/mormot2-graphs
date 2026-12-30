@@ -1,5 +1,5 @@
 /// one improvement executed in the background, followed by its events
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.job;
 
 {

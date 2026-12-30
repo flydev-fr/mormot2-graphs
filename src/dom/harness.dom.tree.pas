@@ -1,5 +1,5 @@
 /// in-memory tree of files, as edited by the agents
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.tree;
 
 {

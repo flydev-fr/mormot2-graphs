@@ -1,5 +1,5 @@
 /// durable execution of a graph of nodes
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.graph;
 
 {

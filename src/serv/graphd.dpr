@@ -1,5 +1,5 @@
 /// server which stores, executes and publishes the graphs of nodes
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 program graphd;
 
 {$I mormot.defines.inc}

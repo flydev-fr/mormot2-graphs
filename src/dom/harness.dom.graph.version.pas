@@ -1,5 +1,5 @@
 /// the versions of the stored graphs, and the port which stores them
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.graph.version;
 
 {

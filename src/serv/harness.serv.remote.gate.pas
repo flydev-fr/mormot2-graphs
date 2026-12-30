@@ -1,5 +1,5 @@
 /// the service of the graphs, for each user of a server
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.remote.gate;
 
 {

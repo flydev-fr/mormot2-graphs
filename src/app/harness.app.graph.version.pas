@@ -1,5 +1,5 @@
 /// writes the stored graphs, and keeps each change as a version
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.graph.version;
 
 {

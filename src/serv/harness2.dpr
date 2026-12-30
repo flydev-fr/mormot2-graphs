@@ -1,5 +1,5 @@
 /// command line program improving the harness of some agents
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 program harness2;
 
 {$I mormot.defines.inc}

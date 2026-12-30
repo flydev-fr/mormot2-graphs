@@ -1,5 +1,5 @@
 /// which files of an agent harness can be edited, and their rules
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.surface;
 
 {

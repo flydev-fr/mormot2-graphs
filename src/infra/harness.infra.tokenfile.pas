@@ -1,5 +1,5 @@
 /// a token of this computer, kept in a file which only its account reads
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.tokenfile;
 
 {

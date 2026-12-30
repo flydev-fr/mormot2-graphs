@@ -1,5 +1,5 @@
 /// the runs of the graphs: started, followed and stopped
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.runs;
 
 {

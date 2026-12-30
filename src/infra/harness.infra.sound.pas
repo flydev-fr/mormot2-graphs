@@ -1,5 +1,5 @@
 /// plays a sound file of the graphs on the computer of the process
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 // - for a program which a user sits at: a server has nobody to hear it
 unit harness.infra.sound;
 

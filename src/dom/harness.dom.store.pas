@@ -1,5 +1,5 @@
 /// persistence entities and port of the file trees
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.store;
 
 {

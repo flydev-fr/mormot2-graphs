@@ -1,5 +1,5 @@
 /// changes a graph as a list of small operations says
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.graph.patch;
 
 {

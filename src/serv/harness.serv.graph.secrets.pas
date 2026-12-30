@@ -1,5 +1,5 @@
 /// the secrets, the credentials and the consents of the graphs
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.secrets;
 
 {

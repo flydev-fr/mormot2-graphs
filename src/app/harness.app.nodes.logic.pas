@@ -1,5 +1,5 @@
 /// the kinds of nodes which decide, build and wait, and call nobody
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.nodes.logic;
 
 {

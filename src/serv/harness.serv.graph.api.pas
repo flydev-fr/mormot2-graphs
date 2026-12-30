@@ -1,5 +1,5 @@
 /// what an editor or a remote client calls to draw and run graphs
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.api;
 
 {

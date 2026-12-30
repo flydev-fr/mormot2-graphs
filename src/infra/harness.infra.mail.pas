@@ -1,5 +1,5 @@
 /// send the mails of the graphs through a SMTP server
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.infra.mail;
 
 interface

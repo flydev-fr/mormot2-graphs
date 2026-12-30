@@ -1,5 +1,5 @@
 /// improvement of the harness of our own agents
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.native;
 
 {

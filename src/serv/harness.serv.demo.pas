@@ -1,5 +1,5 @@
 /// deterministic improvement of a small harness, without any model
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.demo;
 
 {

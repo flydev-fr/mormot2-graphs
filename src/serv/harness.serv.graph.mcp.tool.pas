@@ -1,5 +1,5 @@
 /// what every tool of the agents is made of
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.mcp.tool;
 
 {

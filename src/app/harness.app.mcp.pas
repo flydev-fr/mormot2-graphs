@@ -1,5 +1,5 @@
 /// call the tools of a Model Context Protocol server from a graph
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.mcp;
 
 {

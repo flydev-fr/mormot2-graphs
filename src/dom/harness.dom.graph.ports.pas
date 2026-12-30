@@ -1,5 +1,5 @@
 /// what the graphs ask to the outside, with no word on how it is done
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.graph.ports;
 
 {

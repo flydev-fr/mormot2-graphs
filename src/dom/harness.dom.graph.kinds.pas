@@ -1,5 +1,5 @@
 /// the kinds of nodes: what each one declares, and executes
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.graph.kinds;
 
 {

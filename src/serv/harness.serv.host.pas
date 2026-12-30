@@ -1,5 +1,5 @@
 /// composition of all layers from a JSON configuration
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.host;
 
 {

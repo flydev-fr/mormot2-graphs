@@ -1,5 +1,5 @@
 /// the kinds of nodes where a graph begins
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.nodes.trigger;
 
 {

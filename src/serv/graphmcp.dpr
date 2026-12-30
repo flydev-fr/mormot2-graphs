@@ -1,5 +1,5 @@
 /// lets an agent of this computer use the graphs, over stdio
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 program graphmcp;
 
 {$I mormot.defines.inc}

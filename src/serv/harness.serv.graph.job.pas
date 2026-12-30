@@ -1,5 +1,5 @@
 /// one run of a graph in execution, as TGraphService starts it
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.serv.graph.job;
 
 {

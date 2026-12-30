@@ -1,5 +1,5 @@
 /// run an agent over some stored files, as a workflow step
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.stage;
 
 interface

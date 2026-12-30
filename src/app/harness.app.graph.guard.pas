@@ -1,5 +1,5 @@
 /// what a graph which an agent wrote may execute before a user approves it
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.graph.guard;
 
 {

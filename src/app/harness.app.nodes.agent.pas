@@ -1,5 +1,5 @@
 /// the kind of node where a model works
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.app.nodes.agent;
 
 {

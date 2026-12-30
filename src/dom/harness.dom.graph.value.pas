@@ -1,5 +1,5 @@
 /// the values of the graphs, and the templates which read them
-// - part of the harness2-pascal project
+// - part of the mormot2-graphs project
 unit harness.dom.graph.value;
 
 {
