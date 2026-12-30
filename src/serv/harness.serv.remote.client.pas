@@ -134,7 +134,10 @@ begin
       JSON_FAST))^.U['errorText'];
   if said = '' then
     said := FormatUtf8('The server did not answer as expected (%)',
-      [E.ClassType]);
+      [E.ClassType])
+  else if said = 'Unauthorized method' then
+    // what the REST server says of a method which its role does not have
+    said := 'The role of this user on the server does not allow it';
   EGraph.RaiseU(said);
 end;
 

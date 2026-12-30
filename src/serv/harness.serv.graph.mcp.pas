@@ -8,6 +8,7 @@ unit harness.serv.graph.mcp;
     - TGraphMcpServer: the tools over a service, for HTTP on this computer or
       for the program which started this one (stdio)
     - TGraphFile: the graphs of a database file, which is only read
+    - TGraphRemote: the graphs of a running graphd, as one of its users
 
     There is no login yet, so HTTP is refused on anything else than the
     loopback address. Protect() is where OAuth goes: it takes what checks the
@@ -38,6 +39,7 @@ uses
   harness.dom.graph.value,
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
+  harness.app.graph,
   harness.app.session,
   harness.app.stage,
   harness.app.nodes,
@@ -49,6 +51,7 @@ uses
   harness.serv.graph,
   harness.serv.graph.api,
   harness.serv.remote,
+  harness.serv.remote.client,
   harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp.transport;
@@ -105,6 +108,25 @@ type
     procedure Open(out aService: IGraphService; out aKeep: IInterface);
   end;
 
+  /// the graphs of a server which runs, for agents
+  // - they may do what this user may, and what they write has it as its author
+  // - the connection is kept, and made again when it was lost
+  TGraphRemote = class(TInterfacedObject, IGraphSource)
+  protected
+    fClient: TGraphClient;
+  public
+    /// connect to a graphd - raise EGraphMcp or EGraphRemote if it can not
+    // - aAddress is host:port, and aHttps is needed out of this computer
+    // - aPasswordEnv is the name of the environment variable which has the
+    // password, never the password
+    // - aSecrets is the environment variables by default
+    constructor Create(const aAddress, aUser, aPasswordEnv: RawUtf8;
+      aHttps: boolean = false; const aSecrets: ISecretStore = nil); reintroduce;
+    destructor Destroy; override;
+    // IGraphSource methods
+    procedure Open(out aService: IGraphService; out aKeep: IInterface);
+  end;
+
 /// the rights an agent is given, as the configuration of its server says it
 // - e.g. 'graph:read,graph:write' - '' is graph:read
 // - raise EGraphMcp for an unknown one, or for graph:activate: only a user
@@ -152,6 +174,58 @@ begin
   end;
   if result = [] then
     result := [gsRead];
+end;
+
+
+{ TGraphRemote }
+
+constructor TGraphRemote.Create(const aAddress, aUser, aPasswordEnv: RawUtf8;
+  aHttps: boolean; const aSecrets: ISecretStore);
+var
+  host, port: RawUtf8;
+  password: SpiUtf8;
+  own: ISecretStore;
+  number: integer;
+begin
+  inherited Create;
+  host := '';
+  port := SplitRight(aAddress, ':', @host);
+  number := GetInteger(pointer(port));
+  if (host = '') or
+     (number <= 0) or
+     (number > 65535) then
+    EGraphMcp.RaiseUtf8('[%] should be the address and the port of a graphd, ' +
+      'e.g. %:8941', [aAddress, GRAPH_LOCAL]);
+  if not aHttps and
+     (host <> GRAPH_LOCAL) and
+     not IdemPropNameU(host, 'localhost') then
+    EGraphMcp.RaiseUtf8('[%] is not this computer: it is only reached with ' +
+      'https', [host]);
+  own := aSecrets;
+  if own = nil then
+    own := TEnvSecrets.Create('');
+  if (aUser = '') or
+     (aPasswordEnv = '') or
+     not own.Get(aPasswordEnv, password) then
+    EGraphMcp.RaiseUtf8('A user is needed, and the name of the environment ' +
+      'variable which has its password: [%] has none', [aPasswordEnv]);
+  try
+    fClient := TGraphClient.Create(host, number, aUser, password, aHttps);
+  finally
+    FillZero(password);
+  end;
+end;
+
+destructor TGraphRemote.Destroy;
+begin
+  fClient.Free;
+  inherited Destroy;
+end;
+
+procedure TGraphRemote.Open(out aService: IGraphService; out aKeep: IInterface);
+begin
+  aService := fClient.Service;
+  aKeep := nil;
 end;
 
 
@@ -285,8 +359,8 @@ begin
   except
     on ESqlite3Exception do
       EGraph.RaiseU('The database can not be read now. A program which uses ' +
-        'it keeps it for itself: close this program, or ask graphd by its ' +
-        'McpPort');
+        'it keeps it for itself: close this program, or give the address of ' +
+        'a graphd with --server');
   end;
   fRest := TRestServerDB.Create(TOrmModel.Create([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
