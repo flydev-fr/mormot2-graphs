@@ -24,8 +24,8 @@ The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its u
 
 | Folder | Holds | May use |
 |---|---|---|
-| `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`) | nothing of the others |
-| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
+| `src/dom` | a graph and its validation (`graph`), values and templates (`graph.value`), what a node asks of the outside (`graph.ports`), `TNodeKind` and `TNodeKindInfo` (`graph.kinds`), runs and repository (`graph.store`), the versions of a graph (`graph.version`) | nothing of the others |
+| `src/app` | the runner (`harness.app.graph`), the kinds of nodes (`nodes` registers them, `nodes.<family>`, `mcp`, `subgraph`), what writes the stored graphs (`graph.version`), secrets and credentials (`secrets`), agents (`stage`, `session`) | dom |
 | `src/infra` | HTTP with the reach (`http`), mail, the ORM store, programs (`cli`), local models (`native`), sound | dom, app |
 | `src/serv` | `IGraphService` (`graph.api`), `TGraphService` (`graph`), the thread of a run (`graph.job`), triggers, the server (`remote`), its users (`remote.gate`) and its client (`remote.client`), the daemon (`daemon`, `graphd.dpr`) | all |
 | `tests` | `test.harness.graph.pas` and `test.harness.graph.<part>.pas` are the suite of the graphs: one class per unit (`TTestGraph<Part>`), one published method per subject, what they share in `.utils` | all |
@@ -54,7 +54,7 @@ $p = Start-Process bin\fpc\harness.tests.exe -ArgumentList '/noenter','/test','T
 ```
 
 - A change is done when the suite passed twice on Windows and once on Linux, and the README says it.
-- Two passes: some failures only show the second time (timing, ports). The whole suite is 4,300+ assertions in
+- Two passes: some failures only show the second time (timing, ports). The whole suite is 4,500+ assertions in
   about a minute. Do not edit sources while a suite runs in the background.
 - No test calls a real https address: **what only a real server shows is not covered** (the Linux build had no
   TLS for weeks and every suite was green). After a change of the network code, try it for real.
@@ -104,6 +104,11 @@ end;
 - `IGraphService` (`harness.serv.graph.api`) is all an editor calls. A new method needs: `TGraphService`
   (`harness.serv.graph`), the gate `TGraphGate` and its role in `ROLE_METHODS` (`harness.serv.remote.gate`; a
   method no role names is for the admins only), and the proxy `TGraphProxy` (`harness.serv.remote.client`).
+- `TGraphWriter` (`harness.app.graph.version`) is the only one which changes what a stored graph is: each change is a
+  version, stored with the graph in one transaction, and the number of the graph moves whenever what `Load` gives
+  changes. The gate calls it with its user (`GraphBy`), never through the methods of `TGraphService`, which have none.
+- A new method changes the contract of the service: an application and a server which do not both have it refuse
+  each other. Build and deploy them together.
 - `TGraphServer` publishes the gate, never the service: each call is answered for its user. A graph first written
   by a user who is not an administrator is theirs alone until shared. Roles: viewer, operator, editor, admin.
 - Passwords: the server keeps a bcrypt SCRAM verifier (`GraphPasswordHash`, `graphd cfg.json /hash NAME /password
@@ -118,7 +123,7 @@ end;
 ## The daemon and its configuration
 
 `graphd config.json`: `Database`, `Files`, `Models`, `Listen`/`Port` (editors), `WebhookListen`/`WebhookPort`,
-`User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `MaxUsd`, `Reach`,
+`User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 
 - Local listening by default; another address only when the file says so.

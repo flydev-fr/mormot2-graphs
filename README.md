@@ -151,6 +151,8 @@ A trigger which asks a server (`trigger.gmail`) stores what it already saw: star
 
 A graph which is active has two writings: what was published, which its triggers and the graphs which call it execute, and its draft, which `Save` then keeps and which only who writes it executes (`StartDraft`, `StartUpTo`). `Publish` makes the draft what is executed, if it is valid, and `Discard` forgets it. A graph which is not active has one writing only, and a graph which stops being active keeps what was written of it. `List` says which graphs have a `draft`.
 
+Every change of what is written of a graph is kept as a version, in a table of its own (`TOrmGraphVersion`): its number, which grows for each graph, its time, its author (the user of the server, or nobody in a program without users), its `origin` (some words of who made the call: `editor` by default, `mcp:<client>`...) and the whole graph. A version is made when a graph is saved, published, discarded or restored, and when a graph with a draft stops being active; the graph and its version are stored together or not at all. A graph saved as it already is stays at its version, since an editor saves before each run. `Load` and `List` give the present number as `version`. `SaveVersion` and `PublishVersion` take the number which was read, and are refused if the graph changed since; `Save` and `Publish` still write whatever the version. `Versions` lists them, `LoadVersion` gives one, `RestoreVersion` writes one again as a new version (the draft of an active graph), `PruneVersions` forgets all but the last ones, and `Remove` removes them with their graph: another graph of this name starts again at 1. A graph which was stored before there were versions is at version 0, and what it was is not kept when it is next written.
+
 The `error` output of a node gives `{"message":..,"node":..,"kind":..,"status":..,"attempt":..}`: `kind` says of which sort the failure is - `status` (a server answered an error, whose number is `status`), `credential`, `network`, `tool`, `agent`, `raised` (a `stop` node asked for it), `node` (what the node was given is not what it needs) or `internal` - so that what follows may choose what to do. The result of a failed node says it too, as `errorKind` and `errorStatus`; they are not stored: a failure read back from the journal of a previous execution has none.
 
 Each node may have `settings`, whatever its kind: `retries` with `retryDelay` and `retryBackoff`,
@@ -220,7 +222,7 @@ secret. A secret of the environment, or one written with `SetSecret`, may go to 
 `IGraphService` in `harness.serv.graph.api` is what an editor or a remote client needs: the catalog
 of the kinds, `Validate`, `Save`, `Load`, `List`, `Activate`, `Start`, `StartUpTo` a node, `Stop`,
 `Decide` an approval, the `Events` of a run after a sequence number, `Run` for its state, `Runs`,
-`Prune`, and the secrets. It only exchanges names, numbers and JSON values, so that it can be published later
+`Prune`, the versions of a graph, and the secrets. It only exchanges names, numbers and JSON values, so that it can be published later
 as a mORMot interface-based service. `TGraphService` is its implementation in the current
 process: one thread per run, `MaxRuns` of them at once, the others waiting for their turn.
 
@@ -246,7 +248,7 @@ editor uses the same interface for this process or for a server.
   "User": "me", "PasswordEnv": "GRAPHD_PASSWORD",
   "WebhookListen": "127.0.0.1", "WebhookPort": 8766,
   "SecretsKeyEnv": "GRAPHD_SECRETS_KEY",
-  "MaxRuns": 4, "KeepRuns": 50, "MaxUsd": 2,
+  "MaxRuns": 4, "KeepRuns": 50, "KeepVersions": 200, "MaxUsd": 2,
   "Reach": "public", "Allowed": ["localhost:11434"],
   "Provider": { "Kind": "anthropic", "ApiKeyEnv": "ANTHROPIC_API_KEY" }
 }
@@ -254,7 +256,7 @@ editor uses the same interface for this process or for a server.
 
 Both addresses are `127.0.0.1` unless the file says `0.0.0.0`, or one address of the machine.
 The editors have a first user (`User`), who may do everything, whose password of at least 12 characters is in an environment
-variable; the users every mORMot server has by default are removed. The first user too may have a `PasswordHash` in place of its `PasswordEnv`: no password is then anywhere on the server. `Users` adds other ones, each with a `Name`, a `Role`, and a `PasswordEnv` or a `PasswordHash`: a `viewer` reads the graphs and their runs; an `operator` also starts what is published, answers the approvals and stops a run; an `editor` also writes, publishes and activates the graphs, starts their drafts, and reads the names of the stored secrets and credentials; an `admin` also writes the secrets and the credentials, and forgets runs. A method which no role names is for the admins only. An editor is trusted: its graphs may use any stored secret or credential, where these may be sent. Requests are signed, not
+variable; the users every mORMot server has by default are removed. The first user too may have a `PasswordHash` in place of its `PasswordEnv`: no password is then anywhere on the server. `Users` adds other ones, each with a `Name`, a `Role`, and a `PasswordEnv` or a `PasswordHash`: a `viewer` reads the graphs, their versions and their runs; an `operator` also starts what is published, answers the approvals and stops a run; an `editor` also writes, publishes, restores and activates the graphs, starts their drafts, and reads the names of the stored secrets and credentials; an `admin` also writes the secrets and the credentials, and forgets runs and versions. A method which no role names is for the admins only. An editor is trusted: its graphs may use any stored secret or credential, where these may be sent. Requests are signed, not
 encrypted, and the password of a mail server or the secret of a webhook travel as the nodes send
 them: out of the machine, put a TLS proxy or a tunnel before both ports. Every run has the rights
 of the process, whoever started it: what separates the users is which graphs and runs each of them sees, as said below.
@@ -274,6 +276,8 @@ A graph of a server belongs to who wrote it first, when this user is not an admi
 The catalog tells for a kind of node the members of what it gives when they are always the same (`gives`: `status`, `body`, `headers` for a request, `answer`, `tree`, `session` for an agent), so that an editor offers `{{in.status}}` before the node ever ran; a kind whose output depends on its parameters or on a server tells none.
 
 A server whose configuration has no `Provider` still offers the agent node: each node then names its provider and the stored secret which has its key, which an administrator stores from an editor (`SecretsKeyEnv` is needed); no key is then in a file or in the environment of the server.
+
+`KeepRuns` and `KeepVersions` in the configuration are how many runs and versions of each graph the server keeps, checked every minute: all of them by default.
 
 `"Log": "log"` in the configuration names a folder, beside it, where the server writes what failed: the exceptions, the errors and the warnings, with their reason. A request, its values, a secret or a password are never written there.
 
