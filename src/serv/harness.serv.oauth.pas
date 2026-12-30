@@ -52,7 +52,8 @@ uses
   harness.serv.remote,
   harness.serv.remote.gate,
   harness.serv.oauth.login,
-  harness.serv.oauth.page;
+  harness.serv.oauth.page,
+  harness.serv.oauth.text;
 
 const
   /// how long a user has to sign in and to choose
@@ -116,7 +117,7 @@ type
     fSafe: TLightLock;
     fTickets: TConsentTicketDynArray;
     fSecure: boolean;
-    fProxyHeader: RawUtf8;
+    fProxyHeader, fHost: RawUtf8;
     fNextClean: Int64;
     // the event of TOAuth2McpVerifier: what this token may do now
     function Verified(const Token: TOAuth2AccessToken;
@@ -137,8 +138,11 @@ type
       out aResponse: TOAuth2ServerResponse): boolean;
     procedure FillPage(const aTicket: TConsentTicket;
       const aPending: TOAuth2PendingAuthorization; out aPage: TConsentPage);
-    procedure Show(const aHtml, aRedirect: RawUtf8; aStatus: integer;
+    procedure Show(const aHtml: RawUtf8; aStatus: integer;
       out aResponse: TOAuth2ServerResponse; const aCookie: RawUtf8 = '');
+    /// only say something
+    procedure Tell(const aTitle, aText: RawUtf8; aStatus: integer;
+      out aResponse: TOAuth2ServerResponse);
     procedure SignIn(const aRequest: TOAuth2ServerRequest;
       out aResponse: TOAuth2ServerResponse);
     procedure Decide(const aRequest: TOAuth2ServerRequest;
@@ -383,6 +387,7 @@ begin
   exclude(fSettings.Scopes, gsActivate);
   if fSettings.Scopes = [] then
     EGraphOAuth.RaiseUtf8('%: there is no right to give to the agents', [self]);
+  fHost := OAuth2RedirectHost(fSettings.PublicUrl + '/');
   fSecure := StartWithExact(fSettings.PublicUrl, 'https://');
   if aSettings.ProxyHeader <> '' then
     fProxyHeader := UpperCaseU(TrimU(aSettings.ProxyHeader)) + ':';
@@ -584,15 +589,21 @@ end;
 
 { ----- the pages }
 
-procedure TGraphOAuth.Show(const aHtml, aRedirect: RawUtf8; aStatus: integer;
+procedure TGraphOAuth.Show(const aHtml: RawUtf8; aStatus: integer;
   out aResponse: TOAuth2ServerResponse; const aCookie: RawUtf8);
 begin
   aResponse.Status := aStatus;
   aResponse.ContentType := 'text/html; charset=utf-8';
   aResponse.Body := aHtml;
-  aResponse.Headers := PageHeaders(OriginOf(aRedirect));
+  aResponse.Headers := PageHeaders;
   if aCookie <> '' then
     aResponse.Headers := aResponse.Headers + #13#10 + aCookie;
+end;
+
+procedure TGraphOAuth.Tell(const aTitle, aText: RawUtf8; aStatus: integer;
+  out aResponse: TOAuth2ServerResponse);
+begin
+  Show(MessagePage(fHost, aTitle, aText), aStatus, aResponse);
 end;
 
 function TGraphOAuth.CookieName(const aTicket: RawUtf8): RawUtf8;
@@ -646,13 +657,13 @@ var
   role: TGraphRole;
   row: TOrmGraphClient;
 begin
+  aPage.Server := fHost;
   aPage.Ticket := aTicket.Id;
   aPage.Proof := aTicket.Proof;
-  aPage.Name := aPending.ClientName;
+  aPage.Name := PlainText(aPending.ClientName);
   if aPending.ClientIsDocument then
     aPage.Host := OAuth2RedirectHost(aPending.ClientId);
   aPage.Redirect := OAuth2RedirectHost(aPending.RedirectUri);
-  aPage.RedirectOrigin := OriginOf(aPending.RedirectUri);
   aPage.Scopes := ScopesOf(aPending.Scopes);
   aPage.User := aTicket.User;
   aPage.Again := false;
@@ -690,7 +701,7 @@ begin
   cookie := NewCookie(ticket);
   AddTicket(ticket);
   FillPage(ticket, Pending, page);
-  Show(SignInPage(page), Pending.RedirectUri, HTTP_SUCCESS, Response, cookie);
+  Show(SignInPage(page), HTTP_SUCCESS, Response, cookie);
 end;
 
 function TGraphOAuth.TakeTicket(const aRequest: TOAuth2ServerRequest;
@@ -703,8 +714,7 @@ begin
   result := false;
   if aRequest.Method <> 'POST' then
   begin
-    Show(MessagePage('Nothing here', 'This address is only for the forms of ' +
-      'this server.'), '', HTTP_NOTALLOWED, aResponse);
+    Tell(TXT_NOTHING, TXT_ONLY_FORMS, HTTP_NOTALLOWED, aResponse);
     aResponse.Headers := aResponse.Headers + #13#10'Allow: POST';
     exit;
   end;
@@ -717,8 +727,7 @@ begin
      not IdemPChar(pointer(aRequest.ContentType),
        'APPLICATION/X-WWW-FORM-URLENCODED') then
   begin
-    Show(MessagePage('Refused', 'This form does not come from a page of this ' +
-      'server.'), '', HTTP_FORBIDDEN, aResponse);
+    Tell(TXT_STOPPED, TXT_NOT_OURS, HTTP_FORBIDDEN, aResponse);
     exit;
   end;
   id := OAuth2FormValue(aRequest.Body, FIELD_TICKET);
@@ -745,9 +754,7 @@ begin
               CookieName(id))), aTicket.Browser) and
             fServer.GetPendingAuthorization(aTicket.Request, aPending);
   if not result then
-    Show(MessagePage('Start again', 'This page is too old, or was already ' +
-      'answered. Go back to the agent and connect it again. The browser has ' +
-      'to accept the cookies of this server.'), '', HTTP_BADREQUEST, aResponse);
+    Tell(TXT_AGAIN_TITLE, TXT_OLD, HTTP_BADREQUEST, aResponse);
 end;
 
 procedure TGraphOAuth.SignIn(const aRequest: TOAuth2ServerRequest;
@@ -773,13 +780,12 @@ begin
       glTooMany:
         begin
           status := HTTP_TOOMANYREQUESTS;
-          problem := 'Too many tries: wait a minute.';
+          problem := TXT_TOO_MANY;
         end;
     else
       begin
         status := HTTP_FORBIDDEN;
-        problem := 'This name and this password are not accepted. After ' +
-          'several failures, a name has to wait a quarter of an hour.';
+        problem := TXT_REFUSED;
       end;
     end;
   finally
@@ -796,7 +802,7 @@ begin
     html := SignInPage(page)
   else
     html := ConsentPage(page);
-  Show(html, pending.RedirectUri, status, aResponse, cookie);
+  Show(html, status, aResponse, cookie);
 end;
 
 procedure TGraphOAuth.Decide(const aRequest: TOAuth2ServerRequest;
@@ -818,21 +824,19 @@ begin
   if (ticket.User = '') or
      not fLogin.RoleOf(ticket.User, role) then
   begin
-    Show(MessagePage('Start again', 'Nobody is signed in here. Go back to ' +
-      'the agent and connect it again.'), '', HTTP_FORBIDDEN, aResponse);
+    Tell(TXT_AGAIN_TITLE, TXT_NOBODY, HTTP_FORBIDDEN, aResponse);
     exit;
   end;
+  FillPage(ticket, pending, page);
   if OAuth2FormValue(aRequest.Body, FIELD_DECISION) <> DECISION_ALLOW then
   begin
     url := fServer.DenyAuthorization(ticket.Request);
     if url = '' then
-      Show(MessagePage('Refused', 'This agent was given nothing.'), '',
-        HTTP_SUCCESS, aResponse)
+      Tell(TXT_AGAIN_TITLE, TXT_TOO_LONG, HTTP_BADREQUEST, aResponse)
     else
-      OAuth2Redirect(aResponse, url);
+      Show(EndPage(page, {allowed=}false, url), HTTP_SUCCESS, aResponse);
     exit;
   end;
-  FillPage(ticket, pending, page);
   // never more than what was asked, whatever the form says
   scopes := ScopesOf(FormValues(aRequest.Body, FIELD_SCOPE)) * page.Scopes;
   reach := OAuth2FormValue(aRequest.Body, FIELD_REACH);
@@ -846,10 +850,10 @@ begin
         AddRawUtf8(graphs, chosen[i]);
   end;
   if scopes = [] then
-    problem := 'Check at least one thing it may do, or refuse.'
+    problem := TXT_NO_SCOPE
   else if (reach <> REACH_ALL) and
           (graphs = nil) then
-    problem := 'Choose all your graphs, or check at least one.';
+    problem := TXT_NO_REACH;
   if problem <> '' then
   begin
     ticket.Id := OAuth2RandomToken;
@@ -859,8 +863,7 @@ begin
     page.Ticket := ticket.Id;
     page.Proof := ticket.Proof;
     page.Problem := problem;
-    Show(ConsentPage(page), pending.RedirectUri, HTTP_SUCCESS, aResponse,
-      cookie);
+    Show(ConsentPage(page), HTTP_SUCCESS, aResponse, cookie);
     exit;
   end;
   row := TOrmGraphClient.Create;
@@ -884,10 +887,9 @@ begin
     row.Free;
   end;
   if url = '' then
-    Show(MessagePage('Start again', 'This took too long. Go back to the agent ' +
-      'and connect it again.'), '', HTTP_BADREQUEST, aResponse)
+    Tell(TXT_AGAIN_TITLE, TXT_TOO_LONG, HTTP_BADREQUEST, aResponse)
   else
-    OAuth2Redirect(aResponse, url);
+    Show(EndPage(page, {allowed=}true, url), HTTP_SUCCESS, aResponse);
 end;
 
 function TGraphOAuth.AddressOf(Ctxt: THttpServerRequestAbstract): RawUtf8;
@@ -924,8 +926,7 @@ begin
   request.RemoteIP := AddressOf(Ctxt);
   now := GetTickCount64;
   if length(request.Body) > CONSENT_FORM_MAX then
-    Show(MessagePage('Refused', 'This is too long.'), '',
-      HTTP_PAYLOADTOOLARGE, response)
+    Tell(TXT_STOPPED, TXT_TOO_BIG, HTTP_PAYLOADTOOLARGE, response)
   else if request.Path = OAUTH_SIGNIN then
     SignIn(request, response)
   else if request.Path = OAUTH_DECIDE then
@@ -936,8 +937,7 @@ begin
           ((request.Path = '/oauth/register') and
            not fLimit.Accept('r' + request.RemoteIP, REGISTER_PER_ADDRESS,
              now)) then
-    Show(MessagePage('Too many tries', 'Wait a minute, then connect the agent ' +
-      'again.'), '', HTTP_TOOMANYREQUESTS, response)
+    Tell(TXT_SLOW, TXT_SLOW_MORE, HTTP_TOOMANYREQUESTS, response)
   else if not fServer.Process(request, response) then
     OAuth2JsonResponse(response, HTTP_NOTFOUND, '{"error":"not_found"}');
   // what a page was given stays in it

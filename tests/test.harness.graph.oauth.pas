@@ -135,6 +135,7 @@ var
   page: TConsentPage;
   html, head: RawUtf8;
 begin
+  page.Server := 'graphs.example.org';
   page.Ticket := 'the-ticket';
   page.Proof := 'the-proof';
   page.Name := '<script>alert(1)</script>';
@@ -147,38 +148,56 @@ begin
   AddRawUtf8(page.Graphs, '"><img src=x>');
   page.Again := false;
   page.Problem := '<i>';
-  html := SignInPage(page) + ConsentPage(page) + MessagePage('<u>', '<s>');
+  html := SignInPage(page) + ConsentPage(page) + 
+    MessagePage('<b>', '<u>', '<s>') +
+    EndPage(page, true, 'app:/x?a=1&b="><s>');
   Check(PosEx('<script', html) = 0);
   Check(PosEx('<img', html) = 0);
   Check(PosEx('<i>', html) = 0);
+  Check(PosEx('<b>', html) = 0);
   Check(PosEx('<u>', html) = 0);
   Check(PosEx('<s>', html) = 0);
   Check(PosEx('&lt;script&gt;', html) > 0);
   Check(PosEx('agent.example.org', html) > 0);
   // nothing is loaded
   Check(PosEx('src=', StringReplaceAll(html, 'src=x', '')) = 0);
-  Check(PosEx('http', html) = 0);
+  Check(PosEx('http:', html) = 0);
+  Check(PosEx('https:', html) = 0);
   html := ConsentPage(page);
   // only what reads is checked beforehand, and only what was asked is there
   Check(PosEx('value="graph:read" checked', html) > 0);
   Check(PosEx('value="graph:write">', html) > 0);
   CheckEqual(PosEx('graph:run', html), 0);
   CheckEqual(PosEx('graph:activate', html), 0);
-  Check(PosEx('Your role on this server does not allow it', html) > 0);
+  Check(PosEx('Your role (viewer) does not allow this', html) > 0);
   Check(PosEx('already connected', html) = 0);
-  head := PageHeaders('http://127.0.0.1:33418');
-  Check(PosEx('form-action ''self'' http://127.0.0.1:33418;', head) > 0);
+  head := PageHeaders;
+  Check(PosEx('form-action ''self'';', head) > 0);
   Check(PosEx('default-src ''none''', head) > 0);
   Check(PosEx('frame-ancestors ''none''', head) > 0);
   Check(PosEx('X-Frame-Options: DENY', head) > 0);
   Check(PosEx('no-store', head) > 0);
-  // an address can not add a rule
-  head := PageHeaders('https://a.org; script-src *');
   Check(PosEx('script-src', head) = 0);
-  Check(PosEx('form-action ''self'';', head) > 0);
-  CheckEqual(OriginOf('https://a.org:8443/x/y'), 'https://a.org:8443');
-  CheckEqual(OriginOf('https://a.org'), 'https://a.org');
-  CheckEqual(OriginOf('a.org/x'), '');
+  // how it ended
+  html := EndPage(page, {allowed=}true, 'http://127.0.0.1:9/cb?code=1&state=2');
+  Check(PosEx('Agent connected', html) > 0);
+  Check(PosEx('close this window', html) > 0);
+  Check(PosEx('href="http://127.0.0.1:9/cb?code=1&amp;state=2"', html) > 0);
+  html := EndPage(page, {allowed=}false, 'http://127.0.0.1:9/cb');
+  Check(PosEx('Access denied', html) > 0);
+  // a long name is cut, and a long host keeps its end
+  page.Name := RawUtf8OfChar('w', 500);
+  page.Host := RawUtf8OfChar('h', 200) + '.example.org';
+  html := SignInPage(page) + ConsentPage(page);
+  Check(PosEx(RawUtf8OfChar('w', NAME_MAX), html) > 0);
+  Check(PosEx(RawUtf8OfChar('w', NAME_MAX + 1), html) = 0);
+  Check(PosEx('h.example.org', html) > 0);
+  Check(PosEx(RawUtf8OfChar('h', HOST_MAX), html) = 0);
+  // what is not shown, or turns the letters round
+  CheckEqual(PlainText(' a'#13#10'b'#$e2#$80#$ae'c'#$e2#$80#$8b'd'#$c3#$a9' '),
+    'a  bcd'#$c3#$a9);
+  CheckEqual(PlainText(#$ef#$bb#$bf#$e2#$82#$ac#$f0#$9f#$98#$80#$e2),
+    #$e2#$82#$ac#$f0#$9f#$98#$80#$e2);
 end;
 
 procedure TTestGraphOAuth.Settings;

@@ -281,14 +281,26 @@ begin
 end;
 
 function TPageReader.Query: RawUtf8;
+const
+  GO = '<meta http-equiv="refresh" content="1;url=' + BACK + '?';
 var
+  i: PtrInt;
   url: RawUtf8;
 begin
+  // the server redirects before its pages, then its last page leads there
   result := '';
   url := Header('LOCATION:');
+  i := PosEx(GO, Html);
   if (Status = HTTP_FOUND) and
      StartWithExact(url, BACK + '?') then
-    result := copy(url, length(BACK) + 2, maxInt);
+    result := copy(url, length(BACK) + 2, maxInt)
+  else if (Status = HTTP_SUCCESS) and
+          (i > 0) then
+  begin
+    inc(i, length(GO));
+    result := StringReplaceAll(copy(Html, i, PosEx('"', Html, i) - i),
+      '&amp;', '&');
+  end;
 end;
 
 
