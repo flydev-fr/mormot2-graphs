@@ -40,6 +40,7 @@ uses
   harness.app.subgraph,
   harness.app.secrets,
   harness.infra.http,
+  harness.infra.tokenfile,
   harness.dom.graph.version,
   harness.infra.mail,
   harness.infra.store.orm,
@@ -63,7 +64,8 @@ type
   protected
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
-    fWebhookListen, fMcpListen, fMcpScopes, fReach, fSecretsKeyEnv: RawUtf8;
+    fWebhookListen, fMcpListen, fMcpScopes, fMcpTokenFile, fReach,
+    fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMcpPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
@@ -130,8 +132,8 @@ type
     /// the port where the agents of this computer read and check the graphs,
     // on http://127.0.0.1:port/mcp - 0 by default: none
     // - any program of this computer then does with every graph and every run
-    // what McpScopes says, whoever they belong to: never let a proxy give this
-    // port to others
+    // what McpScopes says, whoever they belong to, unless McpTokenFile is set:
+    // never let a proxy give this port to others
     // - what is written and started there has the author 'local', which no
     // user of the editors may then be named
     property McpPort: integer
@@ -143,6 +145,14 @@ type
     // way to give them "graph:activate"
     property McpScopes: RawUtf8
       read fMcpScopes write fMcpScopes;
+    /// the file of the token which these agents then have to give, as
+    // 'Authorization: Bearer <token>' - '' by default: none is asked
+    // - relative to the configuration file; made with a random token if it is
+    // missing, for the account of this process only: see TokenFromFile
+    // - read when the daemon starts: remove it, then start again, to have a
+    // new token
+    property McpTokenFile: RawUtf8
+      read fMcpTokenFile write fMcpTokenFile;
     /// how many runs are executed at once - 4 by default
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -356,7 +366,7 @@ var
   http: THttpPort;
   port: IHttpPort;
   files: TFileName;
-  password, master: SpiUtf8;
+  password, master, token: SpiUtf8;
   vault: TStoredSecrets;
   users: TGraphUserDynArray;
   more, one: PDocVariantData;
@@ -379,6 +389,10 @@ begin
     McpScopesFromText(aConfig.McpScopes);
   end;
   users := UsersOf(aConfig);
+  token := '';
+  if (aConfig.McpPort <> 0) and
+     (aConfig.McpTokenFile <> '') then
+    token := TokenFromFile(Located(aRoot, aConfig.McpTokenFile));
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
      not fOwn.Get(aConfig.SecretsKeyEnv, master) then
@@ -487,6 +501,9 @@ begin
   begin
     fMcp := TGraphMcpServer.Create(TGraphSource.Create(
       TGraphLocalGate.Create(fImpl)), McpScopesFromText(aConfig.McpScopes));
+    if token <> '' then
+      fMcp.NeedToken(token);
+    FillZero(token);
     fMcp.StartHttp(aConfig.McpPort, aConfig.McpListen);
   end;
 end;

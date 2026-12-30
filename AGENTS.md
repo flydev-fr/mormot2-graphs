@@ -152,14 +152,17 @@ end;
   must never be stored: `patch_graph` changes the stored graph, never the masked copy.
 - Where nobody logs in (`McpPort`), the tools go through `TGraphLocalGate`: the user is `local`, with the rights of an
   administrator, and only `McpScopes` limits them. `local` is refused as the name of a user.
-- HTTP is on the loopback address only, whatever the configuration says, until there is a login.
+- HTTP is on the loopback address only, whatever the configuration says, until there is a login. The fixed token of
+  `McpTokenFile` (`harness.infra.tokenfile`, `NeedToken`) is not one: it is not OAuth and does not go through `Protect`.
+  Never print it, log it, nor put it in a message: only the name of its file.
 - `graphmcp <file>` never writes its database, and can not read one which an application has open (exclusive lock);
   `graphmcp --server` is a client of `graphd` like an editor, with the role of its user.
 
 ## The daemon and its configuration
 
 `graphd config.json`: `Database`, `Files`, `Models`, `Listen`/`Port` (editors), `WebhookListen`/`WebhookPort`,
-`McpListen`/`McpPort`/`McpScopes` (agents of the same computer, no login, off by default, `graph:read` by default),
+`McpListen`/`McpPort`/`McpScopes` (agents of the same computer, off by default, `graph:read` by default),
+`McpTokenFile` (the token they then need; without it any program of the computer calls them),
 `User` + `PasswordHash` or `PasswordEnv`, `Users`, `SecretsKeyEnv`, `MaxRuns`, `KeepRuns`, `KeepVersions`, `MaxUsd`, `Reach`,
 `Allowed`, `Provider`, `Log`. `/rekey ENV` seals the stored secrets with another key.
 

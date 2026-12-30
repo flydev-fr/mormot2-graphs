@@ -10,9 +10,10 @@ unit harness.serv.graph.mcp;
     - TGraphFile: the graphs of a database file, which is only read
     - TGraphRemote: the graphs of a running graphd, as one of its users
 
-    There is no login yet, so HTTP is refused on anything else than the
-    loopback address. Protect() is where OAuth goes: it takes what checks the
-    tokens, whichever library it is from.
+    There is no TLS and no login, so HTTP is refused on anything else than the
+    loopback address. NeedToken() asks for one fixed token, which only says
+    that the caller may read its file. Protect() is where OAuth goes: it takes
+    what checks the tokens, whichever library it is from.
 
   *****************************************************************************
 }
@@ -67,6 +68,7 @@ type
     fHttp: TGraphMcpHttp;
     fScopes: TGraphMcpScopes;
     fToolCount: integer;
+    fToken: SpiUtf8;
   public
     /// aScopes is what an agent may do at most: the tools which need another
     // right are not even listed
@@ -80,6 +82,12 @@ type
     // aIssuers the servers which give them
     procedure Protect(const aVerifier: IMcpTokenVerifier;
       const aResource: RawUtf8; const aIssuers: TRawUtf8DynArray);
+    /// ask each caller of StartHttp for this token, the same for all: to be
+    // called before it
+    // - it gives the rights of Create, and no identity
+    // - raise EGraphMcp if it is void, or with Protect: a request has one
+    // token only
+    procedure NeedToken(const aToken: SpiUtf8);
     /// listen to the agents of this computer, on http://127.0.0.1:aPort/mcp
     // - raise EGraphMcp if aListen is not the loopback address
     procedure StartHttp(aPort: integer; const aListen: RawUtf8 = GRAPH_LOCAL);
@@ -146,7 +154,7 @@ begin
      (aListen <> GRAPH_LOCAL) and
      not IdemPropNameU(aListen, 'localhost') then
     EGraphMcp.RaiseUtf8('The agents are only served on %, not on [%]: there ' +
-      'is no login, so whoever reaches this port reads every graph',
+      'is no login and no TLS there',
       [GRAPH_LOCAL, aListen]);
 end;
 
@@ -247,7 +255,20 @@ begin
     fHttp.Stop;
   fHttp.Free;
   fServer.Free;
+  FillZero(fToken);
   inherited Destroy;
+end;
+
+procedure TGraphMcpServer.NeedToken(const aToken: SpiUtf8);
+begin
+  if aToken = '' then
+    EGraphMcp.RaiseUtf8('%.NeedToken needs a token', [self]);
+  if fServer.IsProtected or
+     (fHttp <> nil) then
+    EGraphMcp.RaiseUtf8('%.NeedToken is for a server which is not started ' +
+      'and has no Protect', [self]);
+  fToken := aToken;
+  UniqueString(fToken);
 end;
 
 procedure TGraphMcpServer.Protect(const aVerifier: IMcpTokenVerifier;
@@ -255,6 +276,8 @@ procedure TGraphMcpServer.Protect(const aVerifier: IMcpTokenVerifier;
 begin
   if aVerifier = nil then
     EGraphMcp.RaiseUtf8('%.Protect needs what checks the tokens', [self]);
+  if fToken <> '' then
+    EGraphMcp.RaiseUtf8('%.Protect can not be used with NeedToken', [self]);
   fServer.TokenVerifier := aVerifier;
   fServer.AuthResource := aResource;
   fServer.AuthorizationServers := aIssuers;
@@ -274,6 +297,8 @@ begin
   try
     fHttp.Port := aPort;
     fHttp.BindAddress := GRAPH_LOCAL;
+    if fToken <> '' then
+      fHttp.NeedToken(fToken);
     fHttp.Start;
   except
     FreeAndNil(fHttp);

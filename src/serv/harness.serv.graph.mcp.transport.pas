@@ -94,6 +94,10 @@ type
     fHttp: THttpAsyncServer;
     fSafe: TLightLock;
     fSessions: array of TGraphMcpSession;
+    fTokenNeeded: boolean;
+    fTokenDigest: TSha256Digest;
+    /// false, with the answer, if a request has not the token
+    function CheckToken(Ctxt: THttpServerRequestAbstract): boolean;
     function Find(const aId: RawUtf8): TGraphMcpSession;
     function Open(aTalk: TGraphMcpTalk): RawUtf8;
     procedure Release(aSession: TGraphMcpSession);
@@ -107,6 +111,9 @@ type
     function OnMetadata(Ctxt: THttpServerRequestAbstract): cardinal;
   public
     destructor Destroy; override;
+    /// every request then needs this token: only its digest is kept
+    // - to be called before Start
+    procedure NeedToken(const aToken: SpiUtf8);
     procedure Start; override;
     procedure Stop; override;
     /// how many clients of an older revision are known
@@ -228,6 +235,26 @@ begin
   for i := 0 to high(fSessions) do
     fSessions[i].Free;
   inherited Destroy;
+end;
+
+procedure TGraphMcpHttp.NeedToken(const aToken: SpiUtf8);
+begin
+  fTokenDigest := Sha256Digest(aToken);
+  fTokenNeeded := true;
+end;
+
+function TGraphMcpHttp.CheckToken(Ctxt: THttpServerRequestAbstract): boolean;
+begin
+  // the time of a comparison of digests says nothing of the token
+  result := not fTokenNeeded or
+            ((Ctxt.AuthBearer <> '') and
+             IsEqual(Sha256Digest(Ctxt.AuthBearer), fTokenDigest));
+  if result then
+    exit;
+  // no server gives this token: there is no metadata to name here
+  Ctxt.AddOutHeader(['WWW-Authenticate: Bearer']);
+  Ctxt.SetOutJson('{"error":"this server needs the token of its file, as ' +
+    '\"Authorization: Bearer <token>\""}');
 end;
 
 procedure TGraphMcpHttp.Start;
@@ -402,6 +429,11 @@ begin
     result := HTTP_FORBIDDEN;
     exit;
   end;
+  if not CheckToken(Ctxt) then
+  begin
+    result := HTTP_UNAUTHORIZED;
+    exit;
+  end;
   // before anything is read of the request - always valid without Protect
   token := fServer.AuthorizeToken(Ctxt.AuthBearer, auth);
   if token <> mtrValid then
@@ -480,7 +512,10 @@ begin
        'MCP-Protocol-Version, Mcp-Method, Mcp-Name, ' + MCP_SESSION_HEADER) then
     result := HTTP_FORBIDDEN
   else if Ctxt.Method = 'OPTIONS' then
+    // a browser asks this without any token, and learns nothing
     result := HTTP_NOCONTENT
+  else if not CheckToken(Ctxt) then
+    result := HTTP_UNAUTHORIZED
   else if (Ctxt.Method = 'DELETE') and
           (id <> '') and
           Close(id) then

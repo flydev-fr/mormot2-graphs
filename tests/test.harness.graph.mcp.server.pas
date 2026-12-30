@@ -6,6 +6,11 @@ interface
 {$I mormot.defines.inc}
 
 uses
+  {$ifdef OSWINDOWS}
+  mormot.core.os.security,
+  {$else}
+  baseunix,
+  {$endif OSWINDOWS}
   sysutils,
   mormot.core.base,
   mormot.core.os,
@@ -14,6 +19,7 @@ uses
   mormot.core.variants,
   mormot.ai.mcp,
   harness.infra.http,
+  harness.infra.tokenfile,
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.ports,
@@ -65,6 +71,8 @@ type
     procedure Http;
     procedure DatabaseFile;
     procedure Daemon;
+    procedure TokenFile;
+    procedure DaemonToken;
   end;
 
 
@@ -687,6 +695,258 @@ begin
   finally
     d.Free;
     config.Free;
+  end;
+end;
+
+procedure TTestGraphMcpServer.TokenFile;
+var
+  name: TFileName;
+  one, two: RawUtf8;
+  {$ifdef OSWINDOWS}
+  rights: TSecurityDescriptor;
+  {$else}
+  st: stat;
+  {$endif OSWINDOWS}
+
+  procedure Wrong(const aContent, aText: RawUtf8);
+  begin
+    FileFromString(aContent, name);
+    try
+      TokenFromFile(name);
+      Check(false, aText);
+    except
+      on E: ETokenFile do
+      begin
+        Check(PosEx('has no token', StringToUtf8(E.Message)) > 0, aText);
+        Check((aContent = '') or
+              (PosEx(aContent, StringToUtf8(E.Message)) = 0), 'not said');
+      end;
+    end;
+    CheckEqual(StringFromFile(name), aContent, 'as it was');
+  end;
+
+begin
+  name := TemporaryFileName;
+  DeleteFile(name);
+  try
+    one := TokenFromFile(name);
+    CheckEqual(length(one), 64, 'a random one');
+    CheckEqual(StringFromFile(name), one);
+    // for this account only, whatever the folder gives
+    {$ifdef OSWINDOWS}
+    Check(GetSystemSecurityDescriptor(name, rights));
+    Check(scDaclProtected in rights.Flags, 'nothing from the folder');
+    if CheckEqual(length(rights.Dacl), 1) then
+      CheckEqual(RawSidToText(rights.Dacl[0].Sid), CurrentSid);
+    {$else}
+    Check(FpStat(name, st) = 0);
+    CheckEqual(st.st_mode and &777, &600);
+    {$endif OSWINDOWS}
+    CheckEqual(TokenFromFile(name), one, 'the same one later');
+    DeleteFile(name);
+    two := TokenFromFile(name);
+    Check(two <> one, 'a new one');
+    // one which a user wrote, with the end of its line
+    FileFromString(one + #13#10, name);
+    CheckEqual(TokenFromFile(name), one);
+    Wrong('', 'void');
+    Wrong(copy(one, 1, 31), 'too short');
+    Wrong(one + ' ' + two, 'two words');
+    Wrong(one + #10 + two, 'two lines');
+    Wrong(one + #195#169, 'not visible');
+    Wrong(RawUtf8OfChar('x', 1025), 'too long');
+  finally
+    DeleteFile(name);
+  end;
+  try
+    TokenFromFile(name + '.none' + PathDelim + 'token');
+    Check(false, 'no folder');
+  except
+    on E: ETokenFile do
+      Check(PosEx('could not be made', StringToUtf8(E.Message)) > 0);
+  end;
+end;
+
+procedure TTestGraphMcpServer.DaemonToken;
+var
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  secrets: ISecretStore;
+  real: THttpPort;
+  port: IHttpPort;
+  name: TFileName;
+  token, scopes: RawUtf8;
+  reply: THttpReply;
+  answer: variant;
+  id: Int64;
+
+  function Started: boolean;
+  var
+    i: integer;
+  begin
+    for i := 0 to 19 do
+      try
+        config.McpPort := 22470 + i;
+        d := TGraphDaemon.Create(config, ExtractFilePath(name), secrets);
+        break;
+      except
+        // this port is taken
+      end;
+    result := d <> nil;
+    Check(result, 'started');
+  end;
+
+  function Ask(const aMethod, aHeaders: RawUtf8): integer;
+  var
+    ask1: THttpCall;
+  begin
+    ask1.Method := aMethod;
+    ask1.Url := d.Mcp.Url;
+    ask1.Headers := aHeaders;
+    if aMethod = 'POST' then
+    begin
+      AppendLine(ask1.Headers, ['Content-Type: application/json']);
+      ask1.Body := '{"jsonrpc":"2.0","id":1,"method":"initialize",' +
+        '"params":{"protocolVersion":"2025-06-18","capabilities":{},' +
+        '"clientInfo":{"name":"a","version":"1"}}}';
+    end;
+    port.Call(ask1, reply);
+    result := reply.Status;
+  end;
+
+  function Tool(const aName: RawUtf8; const aArgs: variant): variant;
+  var
+    client: TMcpClient;
+    header: SpiUtf8;
+  begin
+    header := '';
+    if token <> '' then
+      header := 'Authorization: Bearer ' + token;
+    client := TMcpClient.Create(port, d.Mcp.Url, header, MCP_MODERN);
+    try
+      client.Open;
+      result := _JsonFast(McpText(client.Call(aName, aArgs)));
+    finally
+      client.Free;
+    end;
+  end;
+
+  procedure SaidLocal(const aGraph: RawUtf8);
+  begin
+    answer := Tool('save_graph', _JsonFast(FormatUtf8('{"name":"%","base":0,' +
+      '"graph":{"nodes":[{"id":"t","kind":"trigger.manual"}]}}', [aGraph])));
+    CheckEqual(_Safe(answer)^.I['version'], 1, VariantSaveJson(answer));
+    answer := d.Service.Versions(aGraph, 1);
+    CheckEqual(_Safe(_Safe(answer)^.Values[0])^.U['author'], 'local');
+    CheckEqual(_Safe(_Safe(answer)^.Values[0])^.U['origin'], 'mcp:harness');
+    // as before, it belongs to nobody
+    CheckEqual(_Safe(_Safe(d.Service.List)^.Values[0])^.U['owner'], '');
+    id := _Safe(Tool('run_graph', _ObjFast(['name', aGraph])))^.I['run'];
+    Check(id > 0);
+    answer := d.Service.Run(id);
+    CheckEqual(_Safe(answer)^.U['author'], 'local');
+    CheckEqual(_Safe(answer)^.U['origin'], 'mcp:harness');
+  end;
+
+begin
+  secrets := TFakeSecrets.Create;
+  real := THttpPort.Create(5000);
+  real.Reach := hrLocal;
+  port := real;
+  d := nil;
+  scopes := 'graph:read,graph:write,graph:run';
+  name := TemporaryFileName;
+  DeleteFile(name);
+  config := TGraphDaemonConfig.Create;
+  try
+    config.Database := '';
+    config.McpScopes := scopes;
+    CheckEqual(config.McpTokenFile, '', 'none by default');
+    // without it, any program of this computer
+    if not Started then
+      exit;
+    Check(not FileExists(name));
+    token := '';
+    SaidLocal('open');
+    FreeAndNil(d);
+    // with it, the file is made, beside the configuration
+    config.McpTokenFile := StringToUtf8(ExtractFileName(name));
+    if not Started then
+      exit;
+    token := StringFromFile(name);
+    CheckEqual(length(token), 64);
+    CheckEqual(Ask('POST', ''), 401, 'no token');
+    Check(PosEx('WWW-AUTHENTICATE: BEARER', UpperCaseU(reply.Headers)) > 0,
+      reply.Headers);
+    Check(PosEx(token, reply.Body + reply.Headers) = 0, 'never said');
+    CheckEqual(Ask('POST', 'Authorization: Bearer ' + copy(token, 1, 63)), 401);
+    CheckEqual(Ask('POST', 'Authorization: Bearer ' + token + '0'), 401);
+    CheckEqual(Ask('POST', 'Authorization: Basic ' + token), 401);
+    CheckEqual(Ask('POST', 'X-Token: ' + token), 401);
+    CheckEqual(Ask('GET', ''), 401);
+    CheckEqual(Ask('DELETE', 'Mcp-Session-Id: 0123'), 401);
+    CheckEqual(Ask('OPTIONS', ''), 204);
+    CheckEqual(Ask('POST', 'Authorization: Bearer ' + token), 200);
+    // no server gives these tokens
+    Check(PosEx('resource_metadata', reply.Headers) = 0);
+    CheckEqual(Ask('GET', 'Authorization: Bearer ' + token), 405);
+    SaidLocal('kept');
+    Check(PosEx(token, d.Describe) = 0);
+    FreeAndNil(d);
+    // the same one the next time
+    if not Started then
+      exit;
+    CheckEqual(StringFromFile(name), token);
+    CheckEqual(Ask('POST', 'Authorization: Bearer ' + token), 200);
+    FreeAndNil(d);
+    // a file which has none: nothing starts
+    FileFromString('short', name);
+    try
+      TGraphDaemon.Create(config, ExtractFilePath(name), secrets).Free;
+      Check(false, 'no token');
+    except
+      on ETokenFile do
+        ;
+    end;
+    // nobody may pass for these agents, nor they for a user
+    config.McpTokenFile := '';
+    config.Port := 18933;
+    config.User := 'Local';
+    config.PasswordEnv := 'EDITOR_PW';
+    try
+      TGraphDaemon.Create(config, ExtractFilePath(name), secrets).Free;
+      Check(false, 'a user of this name');
+    except
+      on E: EGraphDaemon do
+        Check(PosEx('no user may be named [local]',
+          StringToUtf8(E.Message)) > 0);
+    end;
+  finally
+    d.Free;
+    config.Free;
+    DeleteFile(name);
+  end;
+  // one way or the other
+  OpenServer;
+  try
+    try
+      fServer.NeedToken('');
+      Check(false, 'void');
+    except
+      on EGraphMcp do
+        ;
+    end;
+    fServer.NeedToken(token);
+    try
+      fServer.Protect(TFakeVerifier.Create, 'http://127.0.0.1/mcp',
+        ['https://login.example.org']);
+      Check(false, 'both');
+    except
+      on EGraphMcp do
+        ;
+    end;
+  finally
+    CloseServer;
   end;
 end;
 

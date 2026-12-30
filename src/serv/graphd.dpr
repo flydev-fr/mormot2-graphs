@@ -102,8 +102,14 @@ begin
         ConsoleWrite('Webhooks: %:%', [config.WebhookListen,
           config.WebhookPort]);
       if daemon.Mcp <> nil then
-        ConsoleWrite('Agents of this computer: % (% tools, no login, %)',
-          [daemon.Mcp.Url, daemon.Mcp.ToolCount, config.McpScopes]);
+        if config.McpTokenFile = '' then
+          ConsoleWrite('Agents of this computer: % (% tools, any program may ' +
+            'call them, %)', [daemon.Mcp.Url, daemon.Mcp.ToolCount,
+            config.McpScopes])
+        else
+          ConsoleWrite('Agents of this computer: % (% tools, for who has the ' +
+            'token of %, %)', [daemon.Mcp.Url, daemon.Mcp.ToolCount,
+            config.McpTokenFile, config.McpScopes]);
       {$ifdef OSWINDOWS}
       ConsoleWrite('Enter to stop');
       while not ConsoleKeyPressed(13) do
