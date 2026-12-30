@@ -80,7 +80,6 @@ type
     // IGraphRepository methods
     procedure SaveGraph(const aName, aDefinition: RawUtf8);
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
-    function SaveDraft(const aName, aDraft: RawUtf8): boolean;
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
@@ -427,23 +426,6 @@ begin
     result := fOrm.Retrieve('Name=?', [], [aName], rec);
     if result then
       aDefinition := rec.Definition;
-  finally
-    rec.Free;
-  end;
-end;
-
-function TGraphRepositoryOrm.SaveDraft(const aName, aDraft: RawUtf8): boolean;
-var
-  rec: TOrmGraph;
-begin
-  rec := TOrmGraph.Create;
-  try
-    result := fOrm.Retrieve('Name=?', [], [aName], rec);
-    if not result then
-      exit;
-    rec.Draft := aDraft;
-    rec.UpdatedAt := UnixMSTimeUtc;
-    result := fOrm.Update(rec, 'Draft,UpdatedAt');
   finally
     rec.Free;
   end;

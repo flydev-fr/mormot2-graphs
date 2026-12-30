@@ -26,6 +26,8 @@ uses
   mormot.rest.server,
   harness.dom.graph.value,
   harness.dom.graph.store,
+  harness.dom.graph.version,
+  harness.app.graph.version,
   harness.serv.graph,
   harness.serv.graph.api;
 
@@ -81,8 +83,9 @@ type
       const aGraph: RawUtf8): boolean;
     function SeesRun(const aUser: RawUtf8; aAdmin: boolean;
       aRun: Int64): boolean;
-    procedure Need(const aGraph: RawUtf8);
+    function Need(const aGraph: RawUtf8): RawUtf8;
     procedure NeedRun(aRun: Int64);
+    procedure NeedCalled(const aUser: RawUtf8; const aGraph: variant);
   public
     constructor Create(aService: TGraphService;
       const aUsers: TGraphUserDynArray); reintroduce;
@@ -100,6 +103,15 @@ type
     procedure Share(const aName: RawUtf8; aShared: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
+    function SaveVersion(const aName: RawUtf8; const aGraph: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
+    function PublishVersion(const aName: RawUtf8; aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function Versions(const aName: RawUtf8; aLimit: integer): variant;
+    function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
+    function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
@@ -143,11 +155,12 @@ const
   // for grAdmin only
   ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
-    'CanStoreSecrets',
+    'CanStoreSecrets,Versions,LoadVersion',
     'Start,Decide,Stop',
     'Save,Remove,Activate,Share,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
-    'SecretNames,SecretHosts,Credentials');
+    'SecretNames,SecretHosts,Credentials,' +
+    'SaveVersion,PublishVersion,RestoreVersion');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 begin
@@ -255,14 +268,14 @@ begin
             IdemPropNameU(owner, aUser);
 end;
 
-procedure TGraphGate.Need(const aGraph: RawUtf8);
+function TGraphGate.Need(const aGraph: RawUtf8): RawUtf8;
 var
-  user: RawUtf8;
   admin: boolean;
 begin
-  Who(user, admin);
+  // returns the user who calls
+  Who(result, admin);
   // as if it was not there
-  if not Sees(user, admin, aGraph) then
+  if not Sees(result, admin, aGraph) then
     EGraph.RaiseUtf8('Unknown graph [%]', [aGraph]);
 end;
 
@@ -324,38 +337,49 @@ begin
   result := fService.Validate(aGraph);
 end;
 
-procedure TGraphGate.Save(const aName: RawUtf8; const aGraph: variant);
+procedure TGraphGate.NeedCalled(const aUser: RawUtf8; const aGraph: variant);
 var
-  user, owner, called: RawUtf8;
-  admin, shared, known: boolean;
   nodes, node: PDocVariantData;
+  called: RawUtf8;
   i: PtrInt;
+begin
+  // a graph can not execute what its writer may not see
+  nodes := _Safe(aGraph)^.A['nodes'];
+  for i := 0 to nodes^.Count - 1 do
+  begin
+    node := _Safe(nodes^.Values[i]);
+    if node^.U['kind'] <> 'graph.run' then
+      continue;
+    called := TrimU(node^.O['params']^.U['graph']);
+    if PosEx('{{', called) > 0 then
+      EGraph.RaiseUtf8('[%] should name the graph it calls: on this ' +
+        'server, only an administrator may compute this name',
+        [node^.U['id']]);
+    if (called <> '') and
+       not Sees(aUser, {admin=}false, called) then
+      EGraph.RaiseUtf8('[%] calls an unknown graph [%]', [node^.U['id'],
+        called]);
+  end;
+end;
+
+procedure TGraphGate.Save(const aName: RawUtf8; const aGraph: variant);
+begin
+  SaveVersion(aName, aGraph, GRAPH_ANY_VERSION, '');
+end;
+
+function TGraphGate.SaveVersion(const aName: RawUtf8; const aGraph: variant;
+  aBase: integer; const aOrigin: RawUtf8): integer;
+var
+  user, owner: RawUtf8;
+  admin, shared, known: boolean;
 begin
   Who(user, admin);
   known := fGraphs.GraphOwner(aName, owner, shared);
   if not Sees(user, admin, aName) then
     EGraph.RaiseUtf8('The name [%] is taken: choose another one', [aName]);
   if not admin then
-  begin
-    // a graph can not execute what its writer may not see
-    nodes := _Safe(aGraph)^.A['nodes'];
-    for i := 0 to nodes^.Count - 1 do
-    begin
-      node := _Safe(nodes^.Values[i]);
-      if node^.U['kind'] <> 'graph.run' then
-        continue;
-      called := TrimU(node^.O['params']^.U['graph']);
-      if PosEx('{{', called) > 0 then
-        EGraph.RaiseUtf8('[%] should name the graph it calls: on this ' +
-          'server, only an administrator may compute this name',
-          [node^.U['id']]);
-      if (called <> '') and
-         not Sees(user, admin, called) then
-        EGraph.RaiseUtf8('[%] calls an unknown graph [%]', [node^.U['id'],
-          called]);
-    end;
-  end;
-  fService.Save(aName, aGraph);
+    NeedCalled(user, aGraph);
+  result := fService.Writer.Save(aName, aGraph, GraphBy(user, aOrigin, aBase));
   // what an administrator writes first is for everyone, until it says no
   if not known and
      not admin then
@@ -430,8 +454,7 @@ end;
 
 procedure TGraphGate.Activate(const aName: RawUtf8; aActive: boolean);
 begin
-  Need(aName);
-  fService.Activate(aName, aActive);
+  fService.Writer.Activate(aName, aActive, GraphBy(Need(aName)));
 end;
 
 procedure TGraphGate.Share(const aName: RawUtf8; aShared: boolean);
@@ -456,14 +479,67 @@ end;
 
 procedure TGraphGate.Publish(const aName: RawUtf8);
 begin
-  Need(aName);
-  fService.Publish(aName);
+  PublishVersion(aName, GRAPH_ANY_VERSION, '');
+end;
+
+function TGraphGate.PublishVersion(const aName: RawUtf8; aBase: integer;
+  const aOrigin: RawUtf8): integer;
+begin
+  result := fService.Writer.Publish(aName, GraphBy(Need(aName), aOrigin,
+    aBase));
 end;
 
 procedure TGraphGate.Discard(const aName: RawUtf8);
 begin
+  fService.Writer.Discard(aName, GraphBy(Need(aName)));
+end;
+
+function TGraphGate.Versions(const aName: RawUtf8; aLimit: integer): variant;
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
+  Who(user, admin);
+  if Sees(user, admin, aName) then
+    result := fService.Versions(aName, aLimit)
+  else
+  begin
+    VarClear(result);
+    TDocVariantData(result).InitFast(dvArray);
+  end;
+end;
+
+function TGraphGate.LoadVersion(const aName: RawUtf8;
+  aVersion: integer): variant;
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
+  Who(user, admin);
+  if Sees(user, admin, aName) then
+    result := fService.LoadVersion(aName, aVersion)
+  else
+    SetVariantNull(result);
+end;
+
+function TGraphGate.RestoreVersion(const aName: RawUtf8;
+  aVersion, aBase: integer; const aOrigin: RawUtf8): integer;
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
   Need(aName);
-  fService.Discard(aName);
+  Who(user, admin);
+  // what an administrator wrote is not written again by who may not write it
+  if not admin then
+    NeedCalled(user, fService.LoadVersion(aName, aVersion));
+  result := fService.Writer.Restore(aName, aVersion, GraphBy(user, aOrigin,
+    aBase));
+end;
+
+function TGraphGate.PruneVersions(aKeep: integer): integer;
+begin
+  result := fService.PruneVersions(aKeep);
 end;
 
 function TGraphGate.StartDraft(const aName: RawUtf8; const aInput: variant;

@@ -33,6 +33,7 @@ uses
   harness.dom.graph.store,
   harness.app.session,
   harness.app.graph,
+  harness.app.graph.version,
   harness.app.secrets,
   harness.infra.store.orm,
   harness.serv.graph.api,
@@ -54,6 +55,7 @@ type
     fHttp: IHttpPort;
     fConsents: TConsents;
     fConsentLifeMs: Int64;
+    fWriter: TGraphWriter;
     function Consents: TConsents;
     procedure SetHttp(const aValue: IHttpPort);
     procedure SetConsentLifeMs(aValue: Int64);
@@ -66,7 +68,7 @@ type
     procedure SetAttempts(aValue: integer);
     function GetSecrets: ISecretStore;
     procedure SetSecrets(const aValue: ISecretStore);
-    function IsActive(const aName: RawUtf8): boolean;
+
     function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
       const aNode: RawUtf8; aDraft: boolean): Int64;
   public
@@ -83,6 +85,10 @@ type
     /// where the graphs are stored
     property Database: THarnessDatabase
       read fDatabase;
+    /// changes the stored graphs, for who knows the user of the change: the
+    // methods below have none
+    property Writer: TGraphWriter
+      read fWriter;
     /// go on with the runs which the previous process left while they only
     // waited, for an approval or in a wait node - returns how many
     // - what they had done is not executed again, an approval asks again, and
@@ -105,6 +111,15 @@ type
     procedure Share(const aName: RawUtf8; aShared: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
+    function SaveVersion(const aName: RawUtf8; const aGraph: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
+    function PublishVersion(const aName: RawUtf8; aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function Versions(const aName: RawUtf8; aLimit: integer): variant;
+    function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
+    function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
@@ -192,6 +207,8 @@ begin
   fDatabase := aDatabase;
   fRegistry := aRegistry;
   fRunner := TGraphRunner.Create(aRegistry);
+  fWriter := TGraphWriter.Create(aDatabase.Graphs, aDatabase.Versions,
+    aRegistry);
   if aRegistry.Find('approval') = nil then
     aRegistry.Register(TApprovalNode.Create);
   // a run left as running belongs to a process which ended
@@ -221,6 +238,7 @@ begin
   fJobs := nil;
   fRunner.Free;
   fConsents.Free;
+  fWriter.Free;
   fLock.Done;
   inherited Destroy;
 end;
@@ -576,62 +594,15 @@ begin
   end;
 end;
 
-function TGraphService.IsActive(const aName: RawUtf8): boolean;
-var
-  graphs: TOrmGraphObjArray;
-  i: PtrInt;
-begin
-  result := false;
-  graphs := fDatabase.Graphs.Graphs({activeonly=}true);
-  try
-    for i := 0 to high(graphs) do
-      if graphs[i].Name = aName then
-        result := true;
-  finally
-    ObjArrayClear(graphs);
-  end;
-end;
-
 procedure TGraphService.Save(const aName: RawUtf8; const aGraph: variant);
-var
-  g: TGraphDef;
-  json, published: RawUtf8;
 begin
-  if TrimU(aName) = '' then
-    EGraph.RaiseU('A graph needs a name');
-  if PosExChar('/', aName) > 0 then
-    EGraph.RaiseUtf8('[%] should not contain a slash', [aName]);
-  g := TGraphDef.Create;
-  try
-    g.FromVariant(aGraph);
-    json := g.ToJson;
-    if IsActive(aName) then
-    begin
-      // its triggers go on with what was published
-      if fDatabase.Graphs.LoadGraph(aName, published) and
-         (published = json) then
-        json := '';
-      fDatabase.Graphs.SaveDraft(aName, json);
-    end
-    else
-      fDatabase.Graphs.SaveGraph(aName, json);
-  finally
-    g.Free;
-  end;
+  fWriter.Save(aName, aGraph, GraphBy(''));
 end;
 
 function TGraphService.Load(const aName: RawUtf8): variant;
-var
-  json: RawUtf8;
 begin
-  // what is being written of it, if it is not what it executes
-  if fDatabase.Graphs.LoadDraft(aName, json) or
-     fDatabase.Graphs.LoadGraph(aName, json) then
-    result := _JsonFast(json)
-  else
-    SetVariantNull(result);
+  result := fWriter.Load(aName);
 end;
-
 function TGraphService.Names: TRawUtf8DynArray;
 begin
   result := fDatabase.Graphs.GraphNames;
@@ -639,7 +610,7 @@ end;
 
 function TGraphService.Remove(const aName: RawUtf8): boolean;
 begin
-  result := fDatabase.Graphs.DeleteGraph(aName);
+  result := fWriter.Remove(aName);
 end;
 
 function TGraphService.List: variant;
@@ -672,6 +643,7 @@ begin
         'active', graphs[g].Active,
         'draft', graphs[g].Draft <> '',
         'updatedAt', graphs[g].UpdatedAt,
+        'version', graphs[g].Version,
         'triggers', triggers]));
       if graphs[g].Owner <> '' then
         with _Safe(TDocVariantData(result).Values[
@@ -709,45 +681,54 @@ begin
 end;
 
 procedure TGraphService.Activate(const aName: RawUtf8; aActive: boolean);
-var
-  draft: RawUtf8;
 begin
-  if not fDatabase.Graphs.SetActive(aName, aActive) then
-    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
-  // what came while it was not active is not new
-  fDatabase.Graphs.DeleteTriggerStates(aName);
-  // nothing starts it any more: what was written of it is what it is
-  if not aActive and
-     fDatabase.Graphs.LoadDraft(aName, draft) then
-    fDatabase.Graphs.SaveGraph(aName, draft);
+  fWriter.Activate(aName, aActive, GraphBy(''));
 end;
 
 procedure TGraphService.Publish(const aName: RawUtf8);
-var
-  draft: RawUtf8;
-  g: TGraphDef;
-  errors: TRawUtf8DynArray;
 begin
-  if not fDatabase.Graphs.LoadDraft(aName, draft) then
-    EGraph.RaiseUtf8('[%] has nothing to publish', [aName]);
-  g := TGraphDef.Create;
-  try
-    g.FromJson(draft);
-    errors := ValidateGraph(g, fRegistry);
-    if errors <> nil then
-      EGraph.RaiseUtf8('Invalid graph: %', [RawUtf8ArrayToCsv(errors, '; ')]);
-  finally
-    g.Free;
-  end;
-  fDatabase.Graphs.SaveGraph(aName, draft);
+  fWriter.Publish(aName, GraphBy(''));
 end;
 
 procedure TGraphService.Discard(const aName: RawUtf8);
 begin
-  if not fDatabase.Graphs.SaveDraft(aName, '') then
-    EGraph.RaiseUtf8('Unknown graph [%]', [aName]);
+  fWriter.Discard(aName, GraphBy(''));
 end;
 
+function TGraphService.SaveVersion(const aName: RawUtf8;
+  const aGraph: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := fWriter.Save(aName, aGraph, GraphBy('', aOrigin, aBase));
+end;
+
+function TGraphService.PublishVersion(const aName: RawUtf8; aBase: integer;
+  const aOrigin: RawUtf8): integer;
+begin
+  result := fWriter.Publish(aName, GraphBy('', aOrigin, aBase));
+end;
+
+function TGraphService.Versions(const aName: RawUtf8;
+  aLimit: integer): variant;
+begin
+  result := fWriter.Versions(aName, aLimit);
+end;
+
+function TGraphService.LoadVersion(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  result := fWriter.LoadVersion(aName, aVersion);
+end;
+
+function TGraphService.RestoreVersion(const aName: RawUtf8;
+  aVersion, aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := fWriter.Restore(aName, aVersion, GraphBy('', aOrigin, aBase));
+end;
+
+function TGraphService.PruneVersions(aKeep: integer): integer;
+begin
+  result := fWriter.Prune(aKeep);
+end;
 function TGraphService.StartDraft(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin

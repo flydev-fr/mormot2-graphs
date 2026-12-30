@@ -44,13 +44,16 @@ type
     /// what is wrong in a graph - returns nothing if it can be executed
     function Validate(const aGraph: variant): TRawUtf8DynArray;
     /// store a graph, which may not be valid yet
+    // - whatever its version is now: see SaveVersion
     procedure Save(const aName: RawUtf8; const aGraph: variant);
-    /// returns null if there is no such graph
+    /// what is written of a graph, with its present number as "version"
+    // - returns null if there is no such graph
     function Load(const aName: RawUtf8): variant;
     function Names: TRawUtf8DynArray;
+    /// remove a graph and its versions - its runs stay
     function Remove(const aName: RawUtf8): boolean;
     /// the stored graphs, as an array of objects with "name", "active",
-    // "updatedAt" and the kinds of their "triggers"
+    // "updatedAt", "version" and the kinds of their "triggers"
     function List: variant;
     /// let the triggers of a graph start it, or not
     // - Save then keeps what is written of it as a draft: its triggers, and
@@ -67,6 +70,41 @@ type
     procedure Publish(const aName: RawUtf8);
     /// forget what was written of an active graph since it was published
     procedure Discard(const aName: RawUtf8);
+    /// as Save, only if the graph is still at the version which was read, and
+    // returns its new version
+    // - aBase is the "version" Load or List gave, 0 for a graph which is not
+    // stored yet, or a negative number to write over any version
+    // - aOrigin says in some words what makes the change, e.g. 'mcp:claude':
+    // 'editor' if it is '', cut after 100 bytes - its author is not given:
+    // the server knows its user
+    // - a graph which is saved as it already is stays at its version
+    // - raise EGraph if the graph is at another version
+    function SaveVersion(const aName: RawUtf8; const aGraph: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
+    /// as Publish, with the same aBase and aOrigin as SaveVersion
+    function PublishVersion(const aName: RawUtf8; aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    /// the last versions of a graph, last one first, as an array of objects
+    // with "number", "savedAt", "author", "origin", "draft" and "restored"
+    // - every change of what is written of a graph is a version: when it is
+    // saved, published, discarded or restored, and when a graph which has a
+    // draft stops being active
+    // - "draft" is true if its triggers did not execute it, "restored" is the
+    // version whose content it has again, or 0
+    // - aLimit is 0 for all of them
+    function Versions(const aName: RawUtf8; aLimit: integer): variant;
+    /// what a graph was at a version, as Load gives it
+    // - returns null if this version is not there
+    function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
+    /// write again what a graph was at a version, as SaveVersion does: it is
+    // always a new version, and the draft of an active graph
+    // - raise EGraph if this version is not there
+    function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    /// forget the versions of every graph but its aKeep last ones
+    // - the last one is always kept, and the numbers go on
+    // - returns how many were forgotten
+    function PruneVersions(aKeep: integer): integer;
     /// as Start, with what is written of the graph, published or not
     function StartDraft(const aName: RawUtf8; const aInput: variant;
       aRun: Int64): Int64;

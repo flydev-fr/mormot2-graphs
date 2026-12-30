@@ -153,11 +153,9 @@ type
   IGraphRepository = interface
     ['{2C9F4D60-8A13-4B0E-A6D2-91E3B7F5C0A4}']
     /// store what a graph executes: its draft is forgotten
+    // - no version is kept of it: TGraphWriter is what changes it for a user
     procedure SaveGraph(const aName, aDefinition: RawUtf8);
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
-    /// store what is being written of a graph, or forget it with ''
-    // - returns false if there is no such graph
-    function SaveDraft(const aName, aDraft: RawUtf8): boolean;
     /// returns false if this graph has no draft
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
     /// remove a graph with its versions

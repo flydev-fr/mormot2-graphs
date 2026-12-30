@@ -52,6 +52,15 @@ type
     procedure Share(const aName: RawUtf8; aShared: boolean);
     procedure Publish(const aName: RawUtf8);
     procedure Discard(const aName: RawUtf8);
+    function SaveVersion(const aName: RawUtf8; const aGraph: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
+    function PublishVersion(const aName: RawUtf8; aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function Versions(const aName: RawUtf8; aLimit: integer): variant;
+    function LoadVersion(const aName: RawUtf8; aVersion: integer): variant;
+    function RestoreVersion(const aName: RawUtf8; aVersion, aBase: integer;
+      const aOrigin: RawUtf8): integer;
+    function PruneVersions(aKeep: integer): integer;
     function StartDraft(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
     function Prune(aKeep: integer): integer;
     function Start(const aName: RawUtf8; const aInput: variant; aRun: Int64): Int64;
@@ -231,6 +240,74 @@ procedure TGraphProxy.Discard(const aName: RawUtf8);
 begin
   try
     fRemote.Discard(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SaveVersion(const aName: RawUtf8; const aGraph: variant;
+  aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.SaveVersion(aName, aGraph, aBase, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.PublishVersion(const aName: RawUtf8; aBase: integer;
+  const aOrigin: RawUtf8): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.PublishVersion(aName, aBase, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.Versions(const aName: RawUtf8; aLimit: integer): variant;
+begin
+  try
+    result := fRemote.Versions(aName, aLimit);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.LoadVersion(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  try
+    result := fRemote.LoadVersion(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.RestoreVersion(const aName: RawUtf8;
+  aVersion, aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.RestoreVersion(aName, aVersion, aBase, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.PruneVersions(aKeep: integer): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.PruneVersions(aKeep);
   except
     on E: Exception do
       Fail(E);
