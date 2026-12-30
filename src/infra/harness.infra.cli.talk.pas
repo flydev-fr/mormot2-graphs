@@ -151,6 +151,10 @@ type
     function Asked(const aCommand, aWhat: RawUtf8;
       const aVariables: TRawUtf8DynArray; const aCancel: ICancelToken;
       var aTurn: TCliTurn; out aResult: TProcessResult): boolean;
+    /// read whether the program has a login, or set why in aTurn
+    // - what it answered is never repeated: it may name the account
+    procedure AskSignedIn(const aVariables: TRawUtf8DynArray;
+      const aCancel: ICancelToken; var aTurn: TCliTurn);
     /// know the features of codex to turn off, or set why in aTurn
     procedure AskFeatures(const aVariables: TRawUtf8DynArray;
       const aCancel: ICancelToken; var aTurn: TCliTurn);
@@ -792,6 +796,47 @@ begin
       aTurn.Error);
 end;
 
+procedure TCliTalk.AskSignedIn(const aVariables: TRawUtf8DynArray;
+  const aCancel: ICancelToken; var aTurn: TCliTurn);
+const
+  WHAT = 'its sign-in';
+var
+  r: TProcessResult;
+  said: TDocVariantData;
+  known: boolean;
+begin
+  if not Asked(TALK_CHECK[fOptions.Kind], WHAT, aVariables, aCancel, aTurn, r) then
+    exit;
+  if fOptions.Kind = ckClaude then
+  begin
+    // it ends with 1 when it says that there is no login
+    {%H-}said.Init;
+    known := said.InitJson(r.Output, JSON_FAST) and
+             (said.GetValueIndex('loggedIn') >= 0);
+    if known and
+       not said.B['loggedIn'] then
+      aTurn.State := ctSignedOut;
+  end
+  else
+  begin
+    known := true;
+    if SaysSignedOut(r.Output) or
+       SaysSignedOut(r.Errors) then
+      aTurn.State := ctSignedOut;
+  end;
+  if (aTurn.State = ctSignedOut) or
+     (known and
+      (r.ExitCode = 0)) then
+    exit;
+  aTurn.State := ctFailed;
+  if r.ExitCode <> 0 then
+    FormatUtf8('% could not be checked: exit code %', [WHAT, r.ExitCode],
+      aTurn.Error)
+  else
+    FormatUtf8('% could not be checked: its answer is not known', [WHAT],
+      aTurn.Error);
+end;
+
 procedure TCliTalk.AskFeatures(const aVariables: TRawUtf8DynArray;
   const aCancel: ICancelToken; var aTurn: TCliTurn);
 const
@@ -824,8 +869,6 @@ function TCliTalk.Check(out aWhy: RawUtf8;
 var
   o: TCliOptions;
   vars: TRawUtf8DynArray;
-  r: TProcessResult;
-  said: TDocVariantData;
   turn: TCliTurn;
 begin
   aWhy := '';
@@ -844,26 +887,10 @@ begin
       vars := nil;
       if o.ConfigDir <> '' then
         AddRawUtf8(vars, CliVariable(o));
-      r := Run(TALK_CHECK[fOptions.Kind], '', vars, CHECK_MS, aCancel, nil);
-      if r.State = psCancelled then
-        turn.State := ctCancelled
-      else if fOptions.Kind = ckClaude then
-      begin
-        {%H-}said.Init;
-        // an answer which is not known says nothing: the first turn will
-        if said.InitJson(r.Output, JSON_FAST) and
-           (said.GetValueIndex('loggedIn') >= 0) and
-           not said.B['loggedIn'] then
-          turn.State := ctSignedOut;
-      end
-      else
-      begin
-        if SaysSignedOut(r.Output) or
-           SaysSignedOut(r.Errors) then
-          turn.State := ctSignedOut
-        else
-          AskFeatures(vars, aCancel, turn);
-      end;
+      AskSignedIn(vars, aCancel, turn);
+      if (turn.State = ctReady) and
+         (fOptions.Kind = ckCodex) then
+        AskFeatures(vars, aCancel, turn);
     end;
   except
     on E: Exception do

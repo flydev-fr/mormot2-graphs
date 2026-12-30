@@ -34,8 +34,8 @@ type
     Missing: boolean;
     /// what each command answers, by what it begins with
     CheckOutput, FeaturesOutput, HelpOutput, TurnOutput, TurnErrors: RawUtf8;
-    TurnExit, FeaturesExit: integer;
-    TurnState, FeaturesState, HelpState: TProcessState;
+    TurnExit, CheckExit, FeaturesExit: integer;
+    TurnState, CheckState, FeaturesState, HelpState: TProcessState;
     /// cancelled while the features are asked, which still end well
     CancelFeatures: ICancelToken;
     Command, Input, Variables: RawUtf8;
@@ -67,6 +67,7 @@ type
     procedure Codex;
     procedure Turns;
     procedure Unfinished;
+    procedure SignedIn;
     procedure Reasons;
     procedure RealProcess;
   end;
@@ -142,7 +143,11 @@ begin
   Finalize(result);
   FillCharFast(result, SizeOf(result), 0);
   if PosEx(' status', aCommand) > 0 then
-    result.Output := CheckOutput
+  begin
+    result.Output := CheckOutput;
+    result.ExitCode := CheckExit;
+    result.State := CheckState;
+  end
   else if PosEx(' features ', aCommand) > 0 then
   begin
     result.Output := FeaturesOutput;
@@ -486,6 +491,65 @@ begin
     r := t.Turn('hello', URL, 'x', OnEvent, t.CancelFeatures);
     Check(r.State = ctCancelled);
     CheckEqual(t.Turns, 0);
+    Check(t.Check(why, t.CancelFeatures) = ctCancelled);
+  finally
+    t.Free;
+  end;
+end;
+
+procedure TTestCliTalk.SignedIn;
+const
+  YES: array[ckClaude .. ckCodex] of RawUtf8 = (
+    '{"loggedIn": true,"email":"ada@example.org"}', 'Logged in using ChatGPT');
+var
+  t: TPlayedTalk;
+  kind: TCliKind;
+  why: RawUtf8;
+
+  procedure NotReady(const aOutput: RawUtf8; aState: TProcessState;
+    aExit: integer; const aWhy: RawUtf8);
+  begin
+    t.CheckOutput := aOutput;
+    t.CheckState := aState;
+    t.CheckExit := aExit;
+    Check(t.Check(why) = ctFailed);
+    Check(PosEx('its sign-in could not be checked: ' + aWhy, why) > 0, why);
+    Check(PosEx('ada', why) = 0, 'the account is not repeated');
+  end;
+
+begin
+  for kind := ckClaude to ckCodex do
+  begin
+    t := TPlayedTalk.Create(CliTalkOptions(kind, ['get_graph']));
+    try
+      t.FeaturesOutput := FEATURES;
+      t.CheckOutput := YES[kind];
+      Check(t.Check(why) = ctReady);
+      CheckEqual(why, '');
+      NotReady('', psTimeout, -1, 'no answer within 30 seconds');
+      NotReady(YES[kind], psTimeout, -1, 'no answer within 30 seconds');
+      NotReady('', psNotStarted, -1, 'it did not start');
+      NotReady('ada: a reason which is not known', psExited, 3, 'exit code 3');
+      NotReady(YES[kind], psExited, 2, 'exit code 2');
+      t.CheckState := psCancelled;
+      Check(t.Check(why) = ctCancelled);
+    finally
+      t.Free;
+    end;
+  end;
+  // claude answers in JSON, or it is not an answer
+  t := TPlayedTalk.Create(CliTalkOptions(ckClaude, ['get_graph']));
+  try
+    NotReady('unknown command ada', psExited, 0, 'its answer is not known');
+    NotReady('{"other":1}', psExited, 0, 'its answer is not known');
+  finally
+    t.Free;
+  end;
+  t := TPlayedTalk.Create(CliTalkOptions(ckCodex, ['get_graph']));
+  try
+    t.CheckOutput := 'Not logged in';
+    t.CheckExit := 1;
+    Check(t.Check(why) = ctSignedOut);
   finally
     t.Free;
   end;
@@ -502,9 +566,8 @@ begin
     t.CheckOutput := '{"loggedIn": true}';
     Check(t.Check(why) = ctReady);
     CheckEqual(why, '');
-    t.CheckOutput := 'unknown command';
-    Check(t.Check(why) = ctReady, 'the first turn will tell');
     t.CheckOutput := '{"loggedIn": false,"authMethod":"none"}';
+    t.CheckExit := 1;
     Check(t.Check(why) = ctSignedOut);
     Check(PosEx('not signed in', why) > 0, why);
     t.Missing := true;
