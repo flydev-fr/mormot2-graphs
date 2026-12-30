@@ -12,7 +12,9 @@ uses
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.json,
   mormot.core.variants,
+  mormot.crypt.core,
   mormot.ai.mcp,
   mormot.ext.oauth2,
   mormot.ext.oauth2.client,
@@ -20,6 +22,9 @@ uses
   harness.dom.graph.value,
   harness.serv.graph.api,
   harness.serv.graph.mcp.tool,
+  harness.serv.remote,
+  harness.serv.remote.gate,
+  harness.serv.oauth.login,
   harness.serv.oauth.page,
   test.harness.graph.oauth.utils;
 
@@ -39,6 +44,10 @@ type
   published
     procedure ChooseAgain;
     procedure Forgotten;
+    procedure Marks;
+    procedure NewPassword;
+    procedure NewPasswordWhileStopped;
+    procedure NewRole;
   end;
 
 
@@ -192,6 +201,186 @@ begin
     service := nil;
     source := nil;
     page.Free;
+    client.Free;
+    Close;
+  end;
+end;
+
+procedure TTestGraphOAuthChange.Marks;
+var
+  user: TGraphUser;
+  secret: SpiUtf8;
+  hash, mark: RawUtf8;
+begin
+  secret := TAesPrng.Main.FillRandomHex(10);
+  hash := GraphPasswordHash('edith', secret);
+  mark := GraphPasswordMark(hash);
+  // what checks a login is not in it
+  Check(mark <> '');
+  Check(PosEx(copy(hash, length(hash) - 85, 40), mark) = 0);
+  CheckEqual(GraphPasswordMark(''), '');
+  user.Name := 'edith';
+  user.Password := secret;
+  user.Hash := '';
+  Check(GraphPasswordMarkIs(mark, user), 'the same password');
+  Check(not GraphPasswordMarkIs('', user));
+  Check(not GraphPasswordMarkIs('x' + mark, user));
+  user.Password := secret + 'x';
+  Check(not GraphPasswordMarkIs(mark, user), 'another password');
+  user.Hash := hash;
+  Check(GraphPasswordMarkIs(mark, user), 'the same hash');
+  user.Hash := GraphPasswordHash('edith', secret);
+  Check(not GraphPasswordMarkIs(mark, user), 'nobody can tell');
+end;
+
+procedure TTestGraphOAuthChange.NewPassword;
+var
+  client, second: TOAuth2Client;
+  page, late: TPageReader;
+  edith, vera, stolen: TOAuth2TokenResponse;
+  asked: TOAuth2Authorization;
+  code: RawUtf8;
+begin
+  Open;
+  client := NewClient('graph:read');
+  second := NewClient('graph:read', OTHER);
+  page := TPageReader.Create(AGENTS);
+  late := TPageReader.Create(AGENTS);
+  try
+    fConfig.Users := _JsonFast('[{"Name":"edith","PasswordEnv":"USER_PW",' +
+      '"Role":"editor"},{"Name":"vera","PasswordHash":"' +
+      GraphPasswordHash('vera', Password) + '","Role":"viewer"}]');
+    CheckEqual(fDaemon.SetUsers(fConfig), 3);
+    edith := Connect(client, 'edith', READ_ALL);
+    Connect(second, 'edith', READ_ALL);
+    vera := Connect(client, 'vera', READ_ALL);
+    // a configuration which is written again with the same passwords
+    CheckEqual(fDaemon.SetUsers(fConfig), 3);
+    CheckEqual(Call(edith.AccessToken, 'list_graphs', '{}'), '');
+    CheckEqual(Call(vera.AccessToken, 'list_graphs', '{}'), '');
+    CheckEqual(_Safe(fDaemon.Service.Agents)^.Count, 3);
+    // someone who knows the password of edith is connecting two agents
+    asked := client.BeginAuthorization;
+    SignIn(page, asked.Url, 'edith');
+    page.Send(OAUTH_DECIDE, 'decision=allow&' + READ_ALL);
+    code := page.Query;
+    Check(code <> '');
+    SignIn(late, second.BeginAuthorization.Url, 'edith');
+    CheckEqual(late.Status, HTTP_SUCCESS);
+    // another password for who uses the variable
+    fSecrets.Password := TAesPrng.Main.FillRandomHex(16);
+    CheckEqual(fDaemon.SetUsers(fConfig), 3);
+    Check(Call(edith.AccessToken, 'list_graphs', '{}') <> '', 'over');
+    CheckEqual(Call(vera.AccessToken, 'list_graphs', '{}'), '', 'not hers');
+    CheckEqual(_Safe(fDaemon.Service.Agents)^.Count, 1);
+    try
+      client.Refresh(edith.RefreshToken);
+      Check(false, 'no other token');
+    except
+      on E: EOAuth2 do
+        Check(E.Error = oeInvalidGrant);
+    end;
+    // the page where the password of before was given gives nothing
+    late.Send(OAUTH_DECIDE, 'decision=allow&' + READ_ALL);
+    CheckEqual(late.Status, HTTP_FORBIDDEN);
+    CheckEqual(late.Query, '');
+    // and the code of before does not come back with the agent of edith
+    stolen := client.CompleteAuthorization(asked, code);
+    edith := Connect(client, 'edith', READ_ALL);
+    CheckEqual(Call(edith.AccessToken, 'list_graphs', '{}'), '');
+    Check(Call(stolen.AccessToken, 'list_graphs', '{}') <> '', 'stolen');
+    try
+      client.Refresh(stolen.RefreshToken);
+      Check(false, 'nor its refresh token');
+    except
+      on E: EOAuth2 do
+        Check(E.Error = oeInvalidGrant);
+    end;
+    // the same with what is kept of a password
+    fConfig.Users := _JsonFast('[{"Name":"edith","PasswordEnv":"USER_PW",' +
+      '"Role":"editor"},{"Name":"vera","PasswordHash":"' +
+      GraphPasswordHash('vera', Password) + '","Role":"viewer"}]');
+    CheckEqual(fDaemon.SetUsers(fConfig), 3);
+    Check(Call(vera.AccessToken, 'list_graphs', '{}') <> '', 'over');
+    CheckEqual(Call(edith.AccessToken, 'list_graphs', '{}'), '');
+  finally
+    late.Free;
+    page.Free;
+    second.Free;
+    client.Free;
+    Close;
+  end;
+end;
+
+procedure TTestGraphOAuthChange.NewPasswordWhileStopped;
+var
+  client: TOAuth2Client;
+  token: TOAuth2TokenResponse;
+
+  procedure Again;
+  begin
+    FreeAndNil(fDaemon);
+    fDaemon := TOAuthDaemon.Create(fConfig, Executable.ProgramFilePath, fKeep);
+  end;
+
+  procedure Clean;
+  begin
+    DeleteFile(Executable.ProgramFilePath + 'oauth.change.db');
+    DeleteFile(Executable.ProgramFilePath + 'oauth.change.oauth.db');
+  end;
+
+begin
+  Clean;
+  Open('oauth.change.db');
+  client := NewClient('graph:read');
+  try
+    token := Connect(client, 'edith', READ_ALL);
+    Again;
+    CheckEqual(Call(token.AccessToken, 'list_graphs', '{}'), '');
+    fSecrets.Password := TAesPrng.Main.FillRandomHex(16);
+    Again;
+    Check(Call(token.AccessToken, 'list_graphs', '{}') <> '', 'over');
+    CheckEqual(_Safe(fDaemon.Service.Agents)^.Count, 0);
+    CheckEqual(GrantedAt, 0);
+  finally
+    client.Free;
+    Close;
+    Clean;
+  end;
+end;
+
+procedure TTestGraphOAuthChange.NewRole;
+var
+  client: TOAuth2Client;
+  token: TOAuth2TokenResponse;
+
+  procedure Role(const aRole: RawUtf8);
+  begin
+    fConfig.Users := _JsonFast('[{"Name":"edith","PasswordEnv":"USER_PW",' +
+      '"Role":"' + aRole + '"}]');
+    CheckEqual(fDaemon.SetUsers(fConfig), 2);
+  end;
+
+  function Writes(const aName: RawUtf8): boolean;
+  begin
+    result := Call(token.AccessToken, 'save_graph', '{"name":"' + aName +
+      '","graph":{"nodes":[{"id":"t","kind":"trigger.manual"}],"links":[]},' +
+      '"base":0}') = '';
+  end;
+
+begin
+  Open;
+  client := NewClient('graph:read graph:write');
+  try
+    token := Connect(client, 'edith', READ_WRITE_ALL);
+    Check(Writes('one'));
+    // the agent stays, and does no more than its user from its next call
+    Role('viewer');
+    Check(not Writes('two'));
+    CheckEqual(Call(token.AccessToken, 'list_graphs', '{}'), '');
+    Role('editor');
+    Check(Writes('three'));
+  finally
     client.Free;
     Close;
   end;

@@ -86,15 +86,30 @@ type
     procedure SetUsers(const aUsers: TGraphUserDynArray);
     /// aUser is then its name as the configuration writes it
     // - aAddress is the one of who tries, as far as it is known
+    // - aMark is then the GraphPasswordMark of its password
     function Check(const aName: RawUtf8; const aPassword: SpiUtf8;
-      const aAddress: RawUtf8; out aUser: RawUtf8): TGraphLoginResult;
+      const aAddress: RawUtf8; out aUser: RawUtf8;
+      aMark: PRawUtf8 = nil): TGraphLoginResult;
     /// false if there is no such user now
     function RoleOf(const aUser: RawUtf8; out aRole: TGraphRole): boolean;
+    /// the GraphPasswordMark of the password it has now - '' if there is no
+    // such user
+    function MarkOf(const aUser: RawUtf8): RawUtf8;
   end;
 
 /// true if this is the password GraphPasswordHash(aUser) made aHash of
 function GraphPasswordIs(const aHash, aUser: RawUtf8;
   const aPassword: SpiUtf8): boolean;
+
+/// what recognises a password later, from what GraphPasswordHash gave of it
+// - its salt and a digest: neither the password nor what checks a login
+function GraphPasswordMark(const aHash: RawUtf8): RawUtf8;
+
+/// true if the password of this user is still the one of this mark
+// - always false for a Hash which was not the one of the mark, even if it was
+// made of the same password: nobody can tell
+function GraphPasswordMarkIs(const aMark: RawUtf8;
+  const aUser: TGraphUser): boolean;
 
 
 implementation
@@ -102,6 +117,8 @@ implementation
 const
   /// the two keys at the end of what is kept of a password, in Base64-uri
   KEYS_LEN = 86;
+  /// the digest at the end of a mark
+  DIGEST_LEN = SizeOf(TSha256Digest) * 2;
 
 function GraphPasswordIs(const aHash, aUser: RawUtf8;
   const aPassword: SpiUtf8): boolean;
@@ -118,6 +135,31 @@ begin
   computed := ScramPersistedKey(format, aPassword, aUser);
   result := (computed <> '') and
             OAuth2SameText(computed, aHash);
+end;
+
+function GraphPasswordMark(const aHash: RawUtf8): RawUtf8;
+begin
+  result := '';
+  if length(aHash) > KEYS_LEN then
+    result := copy(aHash, 1, length(aHash) - KEYS_LEN) + Sha256(aHash);
+end;
+
+function GraphPasswordMarkIs(const aMark: RawUtf8;
+  const aUser: TGraphUser): boolean;
+var
+  hash: RawUtf8;
+begin
+  result := false;
+  if length(aMark) <= DIGEST_LEN then
+    exit;
+  hash := aUser.Hash;
+  if hash = '' then
+  begin
+    hash := copy(aMark, 1, length(aMark) - DIGEST_LEN);
+    hash[1] := '$';
+    hash := ScramPersistedKey(hash, aUser.Password, aUser.Name);
+  end;
+  result := OAuth2SameText(GraphPasswordMark(hash), aMark);
 end;
 
 
@@ -143,6 +185,7 @@ end;
 procedure TGraphLogin.SetUsers(const aUsers: TGraphUserDynArray);
 var
   before, i: PtrInt;
+  kept: RawUtf8;
   fresh: TGraphLoginUserDynArray;
 begin
   CheckGraphUsers(aUsers);
@@ -153,9 +196,19 @@ begin
     fresh[i].Name := aUsers[i].Name;
     fresh[i].Role := aUsers[i].Role;
     fresh[i].Hash := aUsers[i].Hash;
-    if fresh[i].Hash = '' then
-      // slow, so out of the lock
-      fresh[i].Hash := GraphPasswordHash(aUsers[i].Name, aUsers[i].Password);
+    if fresh[i].Hash <> '' then
+      continue;
+    // what is slow is done out of the lock
+    kept := '';
+    fSafe.Lock;
+    before := Find(fresh[i].Name);
+    if before >= 0 then
+      kept := fUsers[before].Hash;
+    fSafe.UnLock;
+    if not GraphPasswordIs(kept, aUsers[i].Name, aUsers[i].Password) then
+      kept := GraphPasswordHash(aUsers[i].Name, aUsers[i].Password);
+    // the same password keeps its salt, and its mark
+    fresh[i].Hash := kept;
   end;
   fSafe.Lock;
   for i := 0 to high(fresh) do
@@ -196,6 +249,19 @@ begin
   fSafe.UnLock;
 end;
 
+function TGraphLogin.MarkOf(const aUser: RawUtf8): RawUtf8;
+var
+  i: PtrInt;
+begin
+  result := '';
+  fSafe.Lock;
+  i := Find(aUser);
+  if i >= 0 then
+    result := fUsers[i].Hash;
+  fSafe.UnLock;
+  result := GraphPasswordMark(result);
+end;
+
 function TGraphLogin.Judged(const aName: RawUtf8; aGood: boolean): boolean;
 var
   i: PtrInt;
@@ -232,7 +298,8 @@ begin
 end;
 
 function TGraphLogin.Check(const aName: RawUtf8; const aPassword: SpiUtf8;
-  const aAddress: RawUtf8; out aUser: RawUtf8): TGraphLoginResult;
+  const aAddress: RawUtf8; out aUser: RawUtf8;
+  aMark: PRawUtf8): TGraphLoginResult;
 var
   name, hash: RawUtf8;
   now: Int64;
@@ -276,6 +343,8 @@ begin
      good then
   begin
     aUser := name;
+    if aMark <> nil then
+      aMark^ := GraphPasswordMark(hash);
     result := glAccepted;
   end;
 end;

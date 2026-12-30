@@ -20,6 +20,10 @@ unit harness.serv.oauth;
     one of the server and has not disconnected this agent: IGraphClients is
     asked at each request.
 
+    Whoever knew a password may have connected an agent with it: another
+    password disconnects the agents of its user, also when it was changed while
+    the server was stopped. Another role does not: it counts at each call.
+
   *****************************************************************************
 }
 
@@ -96,8 +100,8 @@ type
     Proof: RawUtf8;
     /// the digest of the cookie of its browser
     Browser: RawUtf8;
-    /// '' until it signed in
-    User: RawUtf8;
+    /// '' until it signed in - Mark is then the one of its password
+    User, Mark: RawUtf8;
     Expires: Int64;
   end;
   TConsentTicketDynArray = array of TConsentTicket;
@@ -153,7 +157,11 @@ type
     function AddressOf(Ctxt: THttpServerRequestAbstract): RawUtf8;
     /// true if this agent has still a grant of this user
     function Alive(const aOwner, aClient: RawUtf8): boolean;
-    procedure ForgetWhoLeft;
+    /// disconnect the agents of who is not one of aUsers, or has another
+    // password than when it connected them
+    procedure ForgetWhoLeft(const aUsers: TGraphUserDynArray);
+    /// end all the tokens an agent has for a user
+    function EndTokens(const aUser, aClient: RawUtf8): boolean;
   public
     /// aService, whose Database keeps the agents, should outlive this
     // - aUsers are who may sign in: see CheckGraphUsers
@@ -169,8 +177,9 @@ type
     function Request(Ctxt: THttpServerRequestAbstract): cardinal;
     /// the source of the tools: each call is made for the user of its token
     function Source: IGraphSource;
-    /// who may sign in from now on: an agent of a user who left is
-    // disconnected - raise EGraphRemote, and nothing is then changed
+    /// who may sign in from now on: an agent of a user who left, or whose
+    // password changed, is disconnected
+    // - raise EGraphRemote, and nothing is then changed
     procedure SetUsers(const aUsers: TGraphUserDynArray);
     /// forget what is over: to be called from time to time
     procedure Idle;
@@ -421,7 +430,7 @@ begin
   checker.OnVerified := Verified;
   FillZero(fSettings.Key);
   fSettings.Key := '';
-  ForgetWhoLeft;
+  ForgetWhoLeft(aUsers);
 end;
 
 destructor TGraphOAuth.Destroy;
@@ -490,24 +499,44 @@ begin
   fChoosing.Lock;
   try
     fLogin.SetUsers(aUsers);
-    ForgetWhoLeft;
+    ForgetWhoLeft(aUsers);
   finally
     fChoosing.UnLock;
   end;
 end;
 
-procedure TGraphOAuth.ForgetWhoLeft;
+procedure TGraphOAuth.ForgetWhoLeft(const aUsers: TGraphUserDynArray);
 var
   rows: TOrmGraphClientObjArray;
-  role: TGraphRole;
-  i: PtrInt;
+  good: TRawUtf8DynArray;
+  i, u: PtrInt;
+
+  function Same(const aMark: RawUtf8; const aUser: TGraphUser): boolean;
+  begin
+    // a check is slow: once for all the agents which have the same mark
+    result := FindRawUtf8(good, aMark) >= 0;
+    if result or
+       not GraphPasswordMarkIs(aMark, aUser) then
+      exit;
+    AddRawUtf8(good, aMark);
+    result := true;
+  end;
+
 begin
-  // somebody else may be given this name later
+  good := nil;
   rows := fRows.List('');
   try
     for i := 0 to high(rows) do
-      if not fLogin.RoleOf(rows[i].Owner, role) then
+    begin
+      u := high(aUsers);
+      while (u >= 0) and
+            not IdemPropNameU(aUsers[u].Name, rows[i].Owner) do
+        dec(u);
+      // somebody else may be given the name of who left later
+      if (u < 0) or
+         not Same(rows[i].Mark, aUsers[u]) then
         Disconnect(rows[i].Owner, rows[i].Client);
+    end;
   finally
     ObjArrayClear(rows);
   end;
@@ -577,12 +606,19 @@ begin
 end;
 
 function TGraphOAuth.Disconnect(const aUser, aClient: RawUtf8): boolean;
+begin
+  // first what every request is checked against, then its tokens
+  result := fRows.Remove(aUser, aClient);
+  if EndTokens(aUser, aClient) then
+    result := true;
+end;
+
+function TGraphOAuth.EndTokens(const aUser, aClient: RawUtf8): boolean;
 var
   grants: TOAuth2GrantDynArray;
   i: PtrInt;
 begin
-  // first what every request is checked against, then its tokens
-  result := fRows.Remove(aUser, aClient);
+  result := false;
   grants := fServer.SubjectGrants(aUser);
   for i := 0 to high(grants) do
     if grants[i].ClientId = aClient then
@@ -780,7 +816,7 @@ var
   pending: TOAuth2PendingAuthorization;
   page: TConsentPage;
   password: SpiUtf8;
-  user, problem, cookie, html: RawUtf8;
+  user, mark, problem, cookie, html: RawUtf8;
   status: integer;
 begin
   if not TakeTicket(aRequest, ticket, pending, aResponse) then
@@ -790,9 +826,12 @@ begin
   password := OAuth2FormValue(aRequest.Body, FIELD_PASSWORD);
   try
     case fLogin.Check(TrimU(OAuth2FormValue(aRequest.Body, FIELD_USER)),
-           password, aRequest.RemoteIP, user) of
+           password, aRequest.RemoteIP, user, @mark) of
       glAccepted:
-        ticket.User := user;
+        begin
+          ticket.User := user;
+          ticket.Mark := mark;
+        end;
       glTooMany:
         begin
           status := HTTP_TOOMANYREQUESTS;
@@ -831,15 +870,15 @@ var
   graphs, chosen: TRawUtf8DynArray;
   scopes: TGraphMcpScopes;
   reach, problem, url, cookie: RawUtf8;
-  role: TGraphRole;
+  known: boolean;
   now: TUnixMSTime;
   i: PtrInt;
 begin
   if not TakeTicket(aRequest, ticket, pending, aResponse) then
     exit;
-  // its user may have left meanwhile
+  // its user may have left meanwhile, or have another password
   if (ticket.User = '') or
-     not fLogin.RoleOf(ticket.User, role) then
+     (fLogin.MarkOf(ticket.User) <> ticket.Mark) then
   begin
     Tell(TXT_AGAIN_TITLE, TXT_NOBODY, HTTP_FORBIDDEN, aResponse);
     exit;
@@ -888,7 +927,7 @@ begin
   fChoosing.Lock;
   try
     // when it came last is kept
-    fRows.Find(ticket.User, pending.ClientId, row);
+    known := fRows.Find(ticket.User, pending.ClientId, row);
     // two choices never have the same time: see TGraphOAuthSource
     now := UnixMSTimeUtc;
     if now <= row.GrantedAt then
@@ -902,13 +941,19 @@ begin
     row.EveryGraph := reach = REACH_ALL;
     row.Graphs := GraphsText(graphs);
     row.GrantedAt := now;
-    if fLogin.RoleOf(ticket.User, role) then
+    row.Mark := ticket.Mark;
+    if fLogin.MarkOf(ticket.User) = ticket.Mark then
       url := fServer.ApproveAuthorization(ticket.Request, ticket.User,
         row.Scopes);
     // a request which is over changes nothing for the tokens of before - and
     // nobody has the code of this one until this is written
     if url <> '' then
+    begin
+      // a code of before may have been exchanged since it was disconnected
+      if not known then
+        EndTokens(ticket.User, pending.ClientId);
       fRows.Save(row);
+    end;
   finally
     fChoosing.UnLock;
     row.Free;

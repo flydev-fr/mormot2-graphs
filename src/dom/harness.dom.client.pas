@@ -10,7 +10,8 @@ unit harness.dom.client;
 
     An agent is known here by the identifier it has for the authorization
     server: the address of its metadata document, or the one it was given when
-    it registered. The tokens are not here, and no secret is.
+    it registered. The tokens are not here, and no secret is: Mark recognises
+    the password of the user, and neither gives it nor lets anyone log in.
 
   *****************************************************************************
 }
@@ -32,7 +33,8 @@ type
   // was given: without this row, none of them is accepted
   TOrmGraphClient = class(TOrm)
   protected
-    fKey, fOwner, fClient, fName, fHost, fRedirect, fScopes, fGraphs: RawUtf8;
+    fKey, fOwner, fClient, fName, fHost, fRedirect, fScopes, fGraphs,
+      fMark: RawUtf8;
     fEveryGraph: boolean;
     fGrantedAt, fUsedAt: TUnixMSTime;
   published
@@ -64,6 +66,9 @@ type
     /// the names of the only graphs it has, as a JSON array of texts
     property Graphs: RawUtf8
       read fGraphs write fGraphs;
+    /// what recognises the password its user had: see GraphPasswordMark
+    property Mark: RawUtf8 index 190
+      read fMark write fMark;
     property GrantedAt: TUnixMSTime
       read fGrantedAt write fGrantedAt;
     /// 0 if it never came
