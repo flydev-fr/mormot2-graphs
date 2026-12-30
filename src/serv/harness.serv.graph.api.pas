@@ -236,6 +236,34 @@ type
     /// give what came back: the code is exchanged for a refresh token, which
     // is stored in the credential - returns the name of this credential
     function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
+    /// the address which a user gives to an agent to connect it, e.g.
+    // 'https://graphs.example.org/mcp'
+    // - '' where no agent signs in: the methods below then have nothing
+    function AgentAddress: RawUtf8;
+    /// the agents which the caller connected, or those of everyone for an
+    // administrator, as an array of objects with "user", "client", "name",
+    // "host", "redirect", "scopes", "everyGraph", "graphs", "grantedAt" and
+    // "usedAt"
+    // - "client" is what the methods below need
+    // - "name" is what the agent says of itself, "host" the server which
+    // published it - '' if it registered by itself - and "redirect" where the
+    // browser of its user was sent back to
+    // - "graphs" are the only ones it has, unless "everyGraph" is true
+    // - "usedAt" is 0 if it never came
+    function Agents: variant;
+    /// an agent which was connected has no access any more, at once
+    // - it asks its user again if it comes back
+    // - aUser is '' for the caller - only an administrator may give another
+    // user - and aClient is the "client" of Agents
+    // - returns false if there is no such agent
+    function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+    /// choose again which graphs an agent has, for all it may do
+    // - every graph of its user, also the ones made later, or only aGraphs
+    // - aUser and aClient are as for DisconnectAgent
+    // - returns false if there is no such agent - raise EGraph for a graph
+    // which the caller does not see, or with none
+    function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray): boolean;
   end;
 
 

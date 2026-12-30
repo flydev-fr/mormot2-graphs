@@ -43,10 +43,24 @@ type
   /// who knows what the triggers of a graph say of themselves
   TOnTriggerStates = function(const aGraph: RawUtf8): variant of object;
 
+  /// who knows the agents which the users of a server connected
+  // - see the methods of IGraphService, which call these ones
+  // - aUser is never '' but for List: everyone
+  TGraphAgents = class
+  public
+    function Address: RawUtf8; virtual; abstract;
+    function List(const aUser: RawUtf8): variant; virtual; abstract;
+    function Disconnect(const aUser, aClient: RawUtf8): boolean;
+      virtual; abstract;
+    function Limit(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray): boolean; virtual; abstract;
+  end;
+
   /// IGraphService in the current process
   TGraphService = class(TGraphRunHost, IGraphService)
   protected
     fOnTriggerStates: TOnTriggerStates;
+    fConnected: TGraphAgents;
     fWriter: TGraphWriter;
   public
     /// aDatabase and aRegistry are not owned
@@ -87,9 +101,18 @@ type
     function ApprovalReasons(const aName: RawUtf8): TRawUtf8DynArray;
     function PruneVersions(aKeep: integer): integer;
     function TriggerStates(const aGraph: RawUtf8): variant;
+    function AgentAddress: RawUtf8;
+    function Agents: variant;
+    function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+    function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray): boolean;
     /// set by who fires the triggers, and unset before it is freed
     property OnTriggerStates: TOnTriggerStates
       read fOnTriggerStates write fOnTriggerStates;
+    /// set by who lets the agents sign in, and unset before it is freed
+    // - nil by default: there is no such agent
+    property Connected: TGraphAgents
+      read fConnected write fConnected;
   end;
 
 
@@ -138,6 +161,36 @@ end;
 function TGraphService.Catalog: variant;
 begin
   result := ToVariant(fRegistry.Catalog);
+end;
+
+function TGraphService.AgentAddress: RawUtf8;
+begin
+  if fConnected = nil then
+    result := ''
+  else
+    result := fConnected.Address;
+end;
+
+function TGraphService.Agents: variant;
+begin
+  VarClear(result);
+  if fConnected = nil then
+    TDocVariantData(result).InitFast(dvArray)
+  else
+    result := fConnected.List('');
+end;
+
+function TGraphService.DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+begin
+  result := (fConnected <> nil) and
+            fConnected.Disconnect(aUser, aClient);
+end;
+
+function TGraphService.LimitAgent(const aUser, aClient: RawUtf8;
+  aEveryGraph: boolean; const aGraphs: TRawUtf8DynArray): boolean;
+begin
+  result := (fConnected <> nil) and
+            fConnected.Limit(aUser, aClient, aEveryGraph, aGraphs);
 end;
 
 function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;

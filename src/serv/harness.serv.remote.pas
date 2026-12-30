@@ -62,7 +62,6 @@ type
     fGate: IGraphService;
     fGateObj: TGraphGate;
     fStored: TRawUtf8DynArray;
-    procedure Check(const aUsers: TGraphUserDynArray);
     procedure Store(const aUsers: TGraphUserDynArray);
     function OnError(Ctxt: TRestServerUriContext; E: Exception): boolean;
   public
@@ -86,6 +85,10 @@ type
     // - every user has to log in again: TGraphClient does it by itself
     procedure SetUsers(const aUsers: TGraphUserDynArray);
   end;
+
+/// raise EGraphRemote without a user, for a name given twice, for a password
+// of less than 12 characters, or for a Hash which is not one
+procedure CheckGraphUsers(const aUsers: TGraphUserDynArray);
 
 /// what a server keeps of the password of a user, for TGraphUser.Hash
 // - it does not give the password back, nor a way in: it only checks who
@@ -125,6 +128,32 @@ begin
   end;
 end;
 
+procedure CheckGraphUsers(const aUsers: TGraphUserDynArray);
+var
+  i, j: PtrInt;
+begin
+  if aUsers = nil then
+    EGraphRemote.RaiseU('A user and a password of at least 12 ' +
+      'characters are required');
+  for i := 0 to high(aUsers) do
+  begin
+    if (aUsers[i].Name = '') or
+       ((aUsers[i].Hash = '') and
+        (length(aUsers[i].Password) < 12)) then
+      EGraphRemote.RaiseU('A user and a password of at least 12 ' +
+        'characters are required');
+    if (aUsers[i].Hash <> '') and
+       ((aUsers[i].Hash[1] <> '#') or
+        (length(aUsers[i].Hash) < 40) or
+        (length(aUsers[i].Hash) > 190)) then
+      EGraphRemote.RaiseUtf8('What is kept of the password of [%] is ' +
+        'not what GraphPasswordHash gives', [aUsers[i].Name]);
+    for j := 0 to i - 1 do
+      if IdemPropNameU(aUsers[j].Name, aUsers[i].Name) then
+        EGraphRemote.RaiseUtf8('The user [%] is given twice', [aUsers[i].Name]);
+  end;
+end;
+
 
 { TGraphRest }
 
@@ -135,33 +164,6 @@ end;
 
 
 { TGraphServer }
-
-procedure TGraphServer.Check(const aUsers: TGraphUserDynArray);
-var
-  i, j: PtrInt;
-begin
-  if aUsers = nil then
-    EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
-      'characters are required', [self]);
-  for i := 0 to high(aUsers) do
-  begin
-    if (aUsers[i].Name = '') or
-       ((aUsers[i].Hash = '') and
-        (length(aUsers[i].Password) < 12)) then
-      EGraphRemote.RaiseUtf8('%: a user and a password of at least 12 ' +
-        'characters are required', [self]);
-    if (aUsers[i].Hash <> '') and
-       ((aUsers[i].Hash[1] <> '#') or
-        (length(aUsers[i].Hash) < 40) or
-        (length(aUsers[i].Hash) > 190)) then
-      EGraphRemote.RaiseUtf8('%: what is kept of the password of [%] is ' +
-        'not what GraphPasswordHash gives', [self, aUsers[i].Name]);
-    for j := 0 to i - 1 do
-      if IdemPropNameU(aUsers[j].Name, aUsers[i].Name) then
-        EGraphRemote.RaiseUtf8('%: the user [%] is given twice', [self,
-          aUsers[i].Name]);
-  end;
-end;
 
 procedure TGraphServer.Store(const aUsers: TGraphUserDynArray);
 var
@@ -211,7 +213,7 @@ var
   schemes: TRestServerAuthenticationDynArray;
   i: PtrInt;
 begin
-  Check(aUsers);
+  CheckGraphUsers(aUsers);
   Store(aUsers);
   fGateObj.SetUsers(aUsers);
   // the framework remembers for some seconds the last user who logged in,
@@ -258,7 +260,7 @@ var
   factory: TServiceFactoryServerAbstract;
 begin
   inherited Create;
-  Check(aUsers);
+  CheckGraphUsers(aUsers);
   fRest := TGraphRest.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
   fRest.Server.CreateMissingTables;

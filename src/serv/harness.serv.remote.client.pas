@@ -95,6 +95,11 @@ type
     function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
     function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
+    function AgentAddress: RawUtf8;
+    function Agents: variant;
+    function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+    function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray): boolean;
   end;
 
   /// the IGraphService of a server
@@ -631,6 +636,51 @@ begin
   result := false;
   try
     result := fRemote.RemoveSecret(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.AgentAddress: RawUtf8;
+begin
+  result := '';
+  try
+    result := fRemote.AgentAddress;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.Agents: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.Agents;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.DisconnectAgent(aUser, aClient);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.LimitAgent(const aUser, aClient: RawUtf8;
+  aEveryGraph: boolean; const aGraphs: TRawUtf8DynArray): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.LimitAgent(aUser, aClient, aEveryGraph, aGraphs);
   except
     on E: Exception do
       Fail(E);

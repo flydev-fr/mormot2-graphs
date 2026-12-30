@@ -9,6 +9,7 @@ unit harness.serv.remote.gate;
     - GraphRoleMethods: the methods of IGraphService each role may call - a
       method which no role names is for the administrators only
     - TGraphGate: IGraphService, answered for the user who calls
+    - TGraphAgentGate: the same for one agent which a user connected
     - TGraphLocalGate: the same for the agents of this computer
 
   *****************************************************************************
@@ -80,16 +81,31 @@ type
     fSafe: TLightLock;
     fRuns: TInt64DynArray;
     fRunGraphs: TRawUtf8DynArray;
-    function Writes(const aUser: RawUtf8): boolean;
+    // the only graphs of who calls, whatever its role: see TGraphAgentGate
+    fLimited: boolean;
+    fGiven: TRawUtf8DynArray;
+    /// false for a graph which who calls was not given
+    function Given(const aGraph: RawUtf8): boolean;
+    /// raise EGraph unless this user has at least this role
+    // - TGraphServer checks it before it calls: an agent does not come
+    // through it
+    procedure NeedRole(const aUser: RawUtf8; aAdmin: boolean;
+      aRole: TGraphRole; const aWhat: RawUtf8);
     /// raise EGraph if nobody calls
     procedure Who(out aUser: RawUtf8; out aAdmin: boolean); virtual;
     function Sees(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: RawUtf8): boolean;
     function SeesRun(const aUser: RawUtf8; aAdmin: boolean;
       aRun: Int64): boolean;
+    function RunsOfGiven(const aUser: RawUtf8; aAdmin: boolean;
+      aLimit: integer): variant;
     function Need(const aGraph: RawUtf8): RawUtf8;
     procedure NeedRun(aRun: Int64);
-    procedure NeedCalled(const aUser: RawUtf8; const aGraph: variant);
+    /// the user whose agents are asked for: only an administrator may give
+    // another one than who calls
+    function OwnerOf(const aUser: RawUtf8): RawUtf8;
+    procedure NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
+      const aGraph: variant);
   public
     constructor Create(aService: TGraphService;
       const aUsers: TGraphUserDynArray); reintroduce;
@@ -148,6 +164,25 @@ type
     function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
     function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
+    function AgentAddress: RawUtf8;
+    function Agents: variant;
+    function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+    function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray): boolean;
+  end;
+
+  /// the service for one agent of a user, for the time of a call
+  // - it may do what its user may, and nothing more
+  // - with aEveryGraph false, only aGraphs are there, whatever its user sees:
+  // even an administrator then has no other graph nor run through it, and
+  // no graph can be made
+  TGraphAgentGate = class(TGraphGate)
+  protected
+    procedure Who(out aUser: RawUtf8; out aAdmin: boolean); override;
+  public
+    constructor Create(aService: TGraphService; const aUser: RawUtf8;
+      aRole: TGraphRole; aEveryGraph: boolean;
+      const aGraphs: TRawUtf8DynArray); reintroduce;
   end;
 
   /// the service for the agents of this computer, where nobody logs in
@@ -161,7 +196,12 @@ type
     constructor Create(aService: TGraphService); reintroduce;
   end;
 
-/// 'viewer', 'operator', 'editor' or 'admin'
+const
+  /// how each role is written
+  GRAPH_ROLE_TXT: array[TGraphRole] of RawUtf8 = (
+    'viewer', 'operator', 'editor', 'admin');
+
+/// one of GRAPH_ROLE_TXT, whatever its case
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 
 /// the methods of IGraphService which a role may call - nil for grAdmin,
@@ -176,7 +216,8 @@ const
   // for grAdmin only
   ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
-    'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons',
+    'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons,' +
+    'AgentAddress,Agents,DisconnectAgent,LimitAgent',
     'Start,Decide,Stop,StartByAgent,StopByAgent',
     'Save,Remove,Activate,Share,LetAgentsRun,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
@@ -184,18 +225,13 @@ const
     'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
+var
+  i: PtrInt;
 begin
-  result := true;
-  if IdemPropNameU(aText, 'viewer') then
-    aRole := grViewer
-  else if IdemPropNameU(aText, 'operator') then
-    aRole := grOperator
-  else if IdemPropNameU(aText, 'editor') then
-    aRole := grEditor
-  else if IdemPropNameU(aText, 'admin') then
-    aRole := grAdmin
-  else
-    result := false;
+  i := FindPropName(GRAPH_ROLE_TXT, aText);
+  result := i >= 0;
+  if result then
+    aRole := TGraphRole(i);
 end;
 
 function GraphRoleMethods(aRole: TGraphRole): TRawUtf8DynArray;
@@ -276,6 +312,12 @@ begin
     EGraph.RaiseU('This call comes from no user of this server');
 end;
 
+function TGraphGate.Given(const aGraph: RawUtf8): boolean;
+begin
+  result := not fLimited or
+            (FindPropName(fGiven, aGraph) >= 0);
+end;
+
 function TGraphGate.Sees(const aUser: RawUtf8; aAdmin: boolean;
   const aGraph: RawUtf8): boolean;
 var
@@ -283,10 +325,28 @@ var
   shared: boolean;
 begin
   // a name which is not taken hides nothing
-  result := aAdmin or
-            not fGraphs.GraphOwner(aGraph, owner, shared) or
-            shared or
-            IdemPropNameU(owner, aUser);
+  result := Given(aGraph) and
+            (aAdmin or
+             not fGraphs.GraphOwner(aGraph, owner, shared) or
+             shared or
+             IdemPropNameU(owner, aUser));
+end;
+
+procedure TGraphGate.NeedRole(const aUser: RawUtf8; aAdmin: boolean;
+  aRole: TGraphRole; const aWhat: RawUtf8);
+var
+  i: PtrInt;
+  allowed: boolean;
+begin
+  if aAdmin then
+    exit;
+  fSafe.Lock;
+  i := FindPropName(fNames, aUser);
+  allowed := (i >= 0) and
+             (fRoles[i] >= aRole);
+  fSafe.UnLock;
+  if not allowed then
+    EGraph.RaiseUtf8('The role of this user does not allow it to %', [aWhat]);
 end;
 
 function TGraphGate.Need(const aGraph: RawUtf8): RawUtf8;
@@ -306,7 +366,8 @@ var
   graph: RawUtf8;
   i: PtrInt;
 begin
-  result := aAdmin;
+  result := aAdmin and
+            not fLimited;
   if result then
     exit;
   // the graph of a run does not change
@@ -358,17 +419,21 @@ begin
   result := fService.Validate(aGraph);
 end;
 
-procedure TGraphGate.NeedCalled(const aUser: RawUtf8; const aGraph: variant);
+procedure TGraphGate.NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
+  const aGraph: variant);
 var
   nodes, node: PDocVariantData;
   called: RawUtf8;
   i: PtrInt;
 begin
+  if aAdmin and
+     not fLimited then
+    exit;
   // a graph can not execute what its writer may not see, even as what it
   // starts when it fails
   called := TrimU(_Safe(aGraph)^.O['settings']^.U[GRAPH_ON_FAILURE]);
   if (called <> '') and
-     not Sees(aUser, {admin=}false, called) then
+     not Sees(aUser, aAdmin, called) then
     EGraph.RaiseUtf8('% names an unknown graph [%]', [GRAPH_ON_FAILURE,
       called]);
   nodes := _Safe(aGraph)^.A['nodes'];
@@ -380,10 +445,10 @@ begin
     called := TrimU(node^.O['params']^.U['graph']);
     if PosEx('{{', called) > 0 then
       EGraph.RaiseUtf8('[%] should name the graph it calls: on this ' +
-        'server, only an administrator may compute this name',
+        'server, only an administrator in its editor may compute this name',
         [node^.U['id']]);
     if (called <> '') and
-       not Sees(aUser, {admin=}false, called) then
+       not Sees(aUser, aAdmin, called) then
       EGraph.RaiseUtf8('[%] calls an unknown graph [%]', [node^.U['id'],
         called]);
   end;
@@ -401,14 +466,17 @@ var
   admin: boolean;
 begin
   Who(user, admin);
+  NeedRole(user, admin, grEditor, 'write a graph');
+  // whether it is there or not
+  if not Given(aName) then
+    EGraph.RaiseUtf8('Unknown graph [%]: only the graphs which the user chose ' +
+      'for this agent may be written', [aName]);
   if not Sees(user, admin, aName) then
     EGraph.RaiseUtf8(GRAPH_TAKEN, [aName]);
+  NeedCalled(user, admin, aGraph);
   // what an administrator writes first is for everyone, until it says no
   if not admin then
-  begin
-    NeedCalled(user, aGraph);
     owner := user;
-  end;
   result := fService.Writer.Save(aName, aGraph,
     GraphBy(user, aOrigin, aBase, owner));
 end;
@@ -465,10 +533,11 @@ begin
   for i := 0 to _Safe(all)^.Count - 1 do
   begin
     one := _Safe(_Safe(all)^.Values[i]);
-    if not admin and
-       (one^.U['owner'] <> '') and
-       not one^.B['shared'] and
-       not IdemPropNameU(one^.U['owner'], user) then
+    if not Given(one^.U['name']) or
+       (not admin and
+        (one^.U['owner'] <> '') and
+        not one^.B['shared'] and
+        not IdemPropNameU(one^.U['owner'], user)) then
       continue;
     // who may say whether the other users see it
     one^.AddValue('canShare', admin or
@@ -563,9 +632,9 @@ var
 begin
   Need(aName);
   Who(user, admin);
+  NeedRole(user, admin, grEditor, 'write a graph');
   // what an administrator wrote is not written again by who may not write it
-  if not admin then
-    NeedCalled(user, fService.LoadVersion(aName, aVersion));
+  NeedCalled(user, admin, fService.LoadVersion(aName, aVersion));
   result := fService.Writer.Restore(aName, aVersion, GraphBy(user, aOrigin,
     aBase));
 end;
@@ -618,17 +687,6 @@ begin
   result := fService.StartUpTo(aName, aInput, aRun, aNode);
 end;
 
-function TGraphGate.Writes(const aUser: RawUtf8): boolean;
-var
-  i: PtrInt;
-begin
-  fSafe.Lock;
-  i := FindPropName(fNames, aUser);
-  result := (i >= 0) and
-            (fRoles[i] >= grEditor);
-  fSafe.UnLock;
-end;
-
 function TGraphGate.StartByAgent(const aName: RawUtf8; const aInput: variant;
   aDraft: boolean; const aOrigin: RawUtf8): Int64;
 var
@@ -637,11 +695,11 @@ var
 begin
   Need(aName);
   Who(user, admin);
-  // as StartDraft, which is not for an operator
-  if aDraft and
-     not admin and
-     not Writes(user) then
-    EGraph.RaiseU('The role of this user does not allow it to start a draft');
+  // as Start, and as StartDraft which is not for an operator
+  if aDraft then
+    NeedRole(user, admin, grEditor, 'start a draft')
+  else
+    NeedRole(user, admin, grOperator, 'start a graph');
   result := fService.StartFor(aName, aInput, aDraft, GraphBy(user, aOrigin));
 end;
 
@@ -665,6 +723,7 @@ var
 begin
   NeedRun(aRun);
   Who(user, admin);
+  NeedRole(user, admin, grOperator, 'stop a run');
   fService.StopFor(aRun, GraphBy(user, aOrigin));
 end;
 
@@ -686,6 +745,29 @@ begin
     SetVariantNull(result);
 end;
 
+function TGraphGate.RunsOfGiven(const aUser: RawUtf8; aAdmin: boolean;
+  aLimit: integer): variant;
+var
+  one: variant;
+  all: PDocVariantData;
+  i: PtrInt;
+begin
+  // the last ones of each graph have the last ones of all of them
+  VarClear(result);
+  all := @result;
+  all^.InitFast(dvArray);
+  for i := 0 to high(fGiven) do
+    if Sees(aUser, aAdmin, fGiven[i]) then
+    begin
+      one := fService.Runs(fGiven[i], aLimit);
+      all^.AddFrom(one);
+    end;
+  all^.SortArrayByField('id', nil, {reverse=}true);
+  if (aLimit > 0) and
+     (all^.Count > aLimit) then
+    all^.SetCount(aLimit);
+end;
+
 function TGraphGate.Runs(const aName: RawUtf8; aLimit: integer): variant;
 var
   user: RawUtf8;
@@ -693,7 +775,10 @@ var
 begin
   Who(user, admin);
   if (aName = '') and
-     not admin then
+     fLimited then
+    result := RunsOfGiven(user, admin, aLimit)
+  else if (aName = '') and
+          not admin then
     // the runs of all the graphs: only those of the graphs this user sees
     result := fService.RunsFor(user, aLimit)
   else if Sees(user, admin, aName) then
@@ -793,6 +878,83 @@ end;
 function TGraphGate.RemoveSecret(const aName: RawUtf8): boolean;
 begin
   result := fService.RemoveSecret(aName);
+end;
+
+function TGraphGate.AgentAddress: RawUtf8;
+begin
+  result := fService.AgentAddress;
+end;
+
+function TGraphGate.Agents: variant;
+var
+  user: RawUtf8;
+  admin: boolean;
+begin
+  Who(user, admin);
+  VarClear(result);
+  if fService.Connected = nil then
+    TDocVariantData(result).InitFast(dvArray)
+  else if admin then
+    result := fService.Connected.List('')
+  else
+    result := fService.Connected.List(user);
+end;
+
+function TGraphGate.OwnerOf(const aUser: RawUtf8): RawUtf8;
+var
+  admin: boolean;
+begin
+  Who(result, admin);
+  if (aUser = '') or
+     IdemPropNameU(aUser, result) then
+    exit;
+  if not admin then
+    EGraph.RaiseU('Only an administrator changes the agents of another user');
+  result := aUser;
+end;
+
+function TGraphGate.DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
+begin
+  result := fService.DisconnectAgent(OwnerOf(aUser), aClient);
+end;
+
+function TGraphGate.LimitAgent(const aUser, aClient: RawUtf8;
+  aEveryGraph: boolean; const aGraphs: TRawUtf8DynArray): boolean;
+var
+  i: PtrInt;
+begin
+  if not aEveryGraph then
+  begin
+    if aGraphs = nil then
+      EGraph.RaiseU('Choose at least one graph, or disconnect this agent');
+    for i := 0 to high(aGraphs) do
+      Need(aGraphs[i]);
+  end;
+  result := fService.LimitAgent(OwnerOf(aUser), aClient, aEveryGraph, aGraphs);
+end;
+
+
+{ TGraphAgentGate }
+
+constructor TGraphAgentGate.Create(aService: TGraphService;
+  const aUser: RawUtf8; aRole: TGraphRole; aEveryGraph: boolean;
+  const aGraphs: TRawUtf8DynArray);
+var
+  users: TGraphUserDynArray;
+begin
+  users := nil;
+  SetLength(users, 1);
+  users[0].Name := aUser;
+  users[0].Role := aRole;
+  inherited Create(aService, users);
+  fLimited := not aEveryGraph;
+  fGiven := aGraphs;
+end;
+
+procedure TGraphAgentGate.Who(out aUser: RawUtf8; out aAdmin: boolean);
+begin
+  aUser := fNames[0];
+  aAdmin := fRoles[0] = grAdmin;
 end;
 
 
