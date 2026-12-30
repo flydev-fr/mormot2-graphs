@@ -20,7 +20,8 @@ uses
   mormot.lib.openssl11,
   mormot.crypt.openssl,
   {$endif OSPOSIX}
-  harness.dom.graph;
+  harness.dom.graph.value,
+  harness.dom.graph.ports;
 
 type
   /// exception raised when a server gave no answer

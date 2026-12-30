@@ -44,7 +44,8 @@ uses
   mormot.rest.http.client,
   mormot.rest.http.server,
   mormot.soa.core,
-  harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.store,
   harness.serv.graph;
 
 const

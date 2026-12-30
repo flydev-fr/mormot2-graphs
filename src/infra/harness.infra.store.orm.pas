@@ -23,7 +23,7 @@ uses
   harness.dom.store,
   harness.dom.agent,
   harness.dom.flow,
-  harness.dom.graph;
+  harness.dom.graph.store;
 
 type
   /// ITreeRepository over any IRestOrm storage

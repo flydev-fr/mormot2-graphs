@@ -36,7 +36,9 @@ uses
   mormot.ai.agent,
   harness.dom.agent,
   harness.dom.bench,
-  harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.kinds,
   harness.app.tools,
   harness.app.flow,
   harness.app.stage;

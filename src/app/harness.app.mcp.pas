@@ -35,7 +35,9 @@ uses
   mormot.core.variants,
   mormot.ai.llm.types,
   mormot.ai.agent,
-  harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.kinds,
   harness.app.nodes;
 
 const

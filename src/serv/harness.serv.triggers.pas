@@ -36,6 +36,9 @@ uses
   mormot.net.http,
   mormot.net.server,
   harness.dom.graph,
+  harness.dom.graph.ports,
+  harness.dom.graph.kinds,
+  harness.dom.graph.store,
   harness.app.nodes,
   harness.serv.graph;
 

@@ -17,7 +17,7 @@ uses
   mormot.core.text,
   mormot.core.log,
   mormot.db.raw.sqlite3.static,
-  harness.dom.graph,
+  harness.dom.graph.ports,
   harness.app.graph,
   harness.app.secrets,
   harness.serv.remote,

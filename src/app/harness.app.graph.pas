@@ -34,6 +34,9 @@ uses
   harness.dom.agent,
   harness.dom.flow,
   harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.kinds,
   harness.app.flow;
 
 type

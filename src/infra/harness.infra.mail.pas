@@ -13,7 +13,7 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.net.client,
-  harness.dom.graph;
+  harness.dom.graph.ports;
 
 const
   /// the environment variables read by SmtpFromEnvironment()

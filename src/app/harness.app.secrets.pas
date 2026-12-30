@@ -30,7 +30,9 @@ uses
   mormot.core.variants,
   mormot.core.json,
   mormot.crypt.core,
-  harness.dom.graph;
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.store;
 
 const
   /// how many times the master key is hashed into the key of the secrets

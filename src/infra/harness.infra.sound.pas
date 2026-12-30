@@ -15,7 +15,8 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
-  harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.kinds,
   harness.app.nodes;
 
 const
