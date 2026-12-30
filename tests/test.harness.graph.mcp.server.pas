@@ -27,12 +27,13 @@ uses
   harness.app.graph.mask,
   harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.tools,
+  harness.serv.graph.mcp.transport,
   harness.serv.graph.mcp,
   test.harness.graph.utils;
 
 type
-  /// what an agent may ask of the graphs
-  TTestGraphMcpServer = class(TGraphTest)
+  /// what the tests of the tools of the agents share
+  TGraphMcpTest = class(TGraphTest)
   protected
     fImpl: TGraphService;
     fService: IGraphService;
@@ -40,12 +41,22 @@ type
     /// the text of the last answer, and whether it is a failure
     fText: RawUtf8;
     fFailed: boolean;
+    /// how the agent names itself
+    fClient: RawUtf8;
+    /// the kinds of nodes which a test needs more, before the service
+    procedure AddKinds; virtual;
     procedure OpenServer(aScopes: TGraphMcpScopes = [gsRead];
       aVerifier: IMcpTokenVerifier = nil);
     procedure CloseServer;
     /// call a tool as a client does, without a network
     function Call(const aTool: RawUtf8; const aArgs: RawUtf8 = '{}'): variant;
     function Refused(const aTool, aArgs, aWhy: RawUtf8): boolean;
+    /// listen on a port which is free, from this one
+    function Listening(aFrom: integer): boolean;
+  end;
+
+  /// what an agent may read of the graphs
+  TTestGraphMcpServer = class(TGraphMcpTest)
   published
     procedure Mask;
     procedure Tools;
@@ -92,12 +103,18 @@ begin
 end;
 
 
-{ TTestGraphMcpServer }
+{ TGraphMcpTest }
 
-procedure TTestGraphMcpServer.OpenServer(aScopes: TGraphMcpScopes;
+procedure TGraphMcpTest.AddKinds;
+begin
+end;
+
+procedure TGraphMcpTest.OpenServer(aScopes: TGraphMcpScopes;
   aVerifier: IMcpTokenVerifier);
 begin
   Open;
+  AddKinds;
+  fClient := 'test';
   fImpl := TGraphService.Create(fDb, fRegistry);
   fService := fImpl;
   fServer := TGraphMcpServer.Create(TGraphSource.Create(fService), aScopes);
@@ -107,7 +124,7 @@ begin
   fServer.Server.Start;
 end;
 
-procedure TTestGraphMcpServer.CloseServer;
+procedure TGraphMcpTest.CloseServer;
 begin
   FreeAndNil(fServer);
   fImpl := nil;
@@ -115,28 +132,55 @@ begin
   Close;
 end;
 
-function TTestGraphMcpServer.Call(const aTool, aArgs: RawUtf8): variant;
+function TGraphMcpTest.Call(const aTool, aArgs: RawUtf8): variant;
 var
   reply, answer: variant;
+  talk: TGraphMcpTalk;
+  nobody: TMcpAuthContext;
+  scope: RawUtf8;
 begin
-  reply := _JsonFast(fServer.Server.ExecuteRequest(FormatUtf8(
+  talk := TGraphMcpTalk.Create(fServer.Server);
+  try
+    reply := _JsonFast(talk.Answer(FormatUtf8(
     '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%",' +
     '"arguments":%,"_meta":{' +
     '"io.modelcontextprotocol/protocolVersion":"2026-07-28",' +
-    '"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},' +
-    '"io.modelcontextprotocol/clientCapabilities":{}}}}', [aTool, aArgs])));
+    '"io.modelcontextprotocol/clientInfo":{"name":"%","version":"1"},' +
+      '"io.modelcontextprotocol/clientCapabilities":{}}}}', [aTool, aArgs,
+      fClient]), nobody, scope));
+  finally
+    talk.Free;
+  end;
   answer := _Safe(reply)^.GetValueOrNull('result');
   fText := McpText(answer);
   fFailed := _Safe(answer)^.B['isError'];
   result := _JsonFast(fText);
 end;
 
-function TTestGraphMcpServer.Refused(const aTool, aArgs, aWhy: RawUtf8): boolean;
+function TGraphMcpTest.Refused(const aTool, aArgs, aWhy: RawUtf8): boolean;
 begin
   Call(aTool, aArgs);
   result := fFailed and
             (PosEx(aWhy, fText) > 0);
 end;
+
+function TGraphMcpTest.Listening(aFrom: integer): boolean;
+var
+  i: integer;
+begin
+  result := false;
+  for i := 0 to 19 do
+    try
+      fServer.StartHttp(aFrom + i);
+      result := true;
+      exit;
+    except
+      // this port is taken
+    end;
+end;
+
+
+{ TTestGraphMcpServer }
 
 procedure TTestGraphMcpServer.Mask;
 
@@ -423,22 +467,6 @@ var
     end;
   end;
 
-  function Listening: boolean;
-  var
-    tcp, n: integer;
-  begin
-    result := false;
-    tcp := 21900 + integer(GetTickCount64 mod 500);
-    for n := 0 to 19 do
-      try
-        fServer.StartHttp(tcp + n);
-        result := true;
-        exit;
-      except
-        // this port is taken
-      end;
-  end;
-
 begin
   real := THttpPort.Create(5000);
   real.Reach := hrLocal;
@@ -463,11 +491,10 @@ begin
         on E: EGraphMcp do
           Check(fServer.Url = '');
       end;
-    Check(Listening, 'a port for the server');
-    client := TMcpClient.Create(port, fServer.Url, '');
+    Check(Listening(21900 + integer(GetTickCount64 mod 500)), 'a port');
+    client := TMcpClient.Create(port, fServer.Url, '', MCP_MODERN);
     try
       client.Open;
-      Check(client.Modern);
       answer := client.Tools;
       CheckEqual(_Safe(answer)^.Count, fServer.ToolCount);
       Check(PosEx('"validate_graph"', VariantSaveJson(answer)) > 0);
@@ -499,7 +526,7 @@ begin
       on EGraphMcp do
         ;
     end;
-    Check(Listening, 'a port for the server');
+    Check(Listening(21900 + integer(GetTickCount64 mod 500)), 'a port');
     CheckEqual(Known('reader'), '');
     Check(Known('') <> '', 'no token');
     Check(Known('wrong') <> '', 'unknown token');

@@ -31,8 +31,6 @@ uses
   mormot.db.raw.sqlite3,
   mormot.core.variants,
   mormot.ai.mcp,
-  mormot.ai.mcp.server,
-  mormot.ai.mcp.stdio,
   harness.dom.store,
   harness.dom.agent,
   harness.dom.flow,
@@ -52,7 +50,8 @@ uses
   harness.serv.graph.api,
   harness.serv.remote,
   harness.serv.graph.mcp.tool,
-  harness.serv.graph.mcp.tools;
+  harness.serv.graph.mcp.tools,
+  harness.serv.graph.mcp.transport;
 
 type
   /// exception raised when the server of the agents can not start
@@ -62,7 +61,7 @@ type
   TGraphMcpServer = class
   protected
     fServer: TMcpServer;
-    fHttp: TMcpStreamableHttpTransport;
+    fHttp: TGraphMcpHttp;
     fScopes: TGraphMcpScopes;
     fToolCount: integer;
   public
@@ -123,7 +122,6 @@ begin
       [GRAPH_LOCAL, aListen]);
 end;
 
-
 { TGraphMcpServer }
 
 constructor TGraphMcpServer.Create(const aSource: IGraphSource;
@@ -165,7 +163,7 @@ begin
   if fHttp <> nil then
     EGraphMcp.RaiseUtf8('% is already started', [self]);
   fServer.Start;
-  fHttp := TMcpStreamableHttpTransport.Create(fServer);
+  fHttp := TGraphMcpHttp.Create(fServer);
   try
     fHttp.Port := aPort;
     fHttp.BindAddress := GRAPH_LOCAL;
@@ -177,21 +175,12 @@ begin
 end;
 
 procedure TGraphMcpServer.RunStdio;
-var
-  transport: TMcpStdioTransport;
 begin
   if fServer.IsProtected then
     // nobody could give its token there
     EGraphMcp.RaiseUtf8('%: stdio has no token', [self]);
   fServer.Start;
-  transport := TMcpStdioTransport.Create(fServer);
-  try
-    transport.Start;
-    while transport.IsActive do
-      SleepHiRes(50);
-  finally
-    transport.Free;
-  end;
+  RunMcpStdio(fServer);
 end;
 
 function TGraphMcpServer.Url: RawUtf8;
@@ -199,7 +188,7 @@ begin
   if fHttp = nil then
     result := ''
   else
-    FormatUtf8('http://%:%%', [GRAPH_LOCAL, fHttp.Port, fHttp.Endpoint],
+    FormatUtf8('http://%:%%', [GRAPH_LOCAL, fHttp.Port, MCP_ENDPOINT],
       result);
 end;
 
