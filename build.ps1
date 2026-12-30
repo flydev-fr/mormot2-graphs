@@ -2,8 +2,9 @@
 # - targets: fpc (Win64), linux (x86_64 via WSL), dcc64 and dcc32 (Delphi)
 # - requires FPC 3.2.3 or later: $env:fpc3 should be its root folder on Windows,
 #   and its fpc command should be in the path of the default WSL distribution
-# - set $env:mormot2 (the mORMot2 "src" folder) and $env:mormot2ai (the
-#   mormot2-ai "src" folder), or define them in an untracked build.local.ps1
+# - set $env:mormot2 (the mORMot2 "src" folder), $env:mormot2ai (the
+#   mormot2-ai "src" folder) and $env:mormot2ext (the root folder of
+#   mormot2-extensions), or define them in an untracked build.local.ps1
 param(
   [ValidateSet('fpc', 'linux', 'dcc64', 'dcc32')] [string] $Compiler = 'fpc',
   [string] $Project = 'tests/harness.tests.dpr',
@@ -11,13 +12,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (Test-Path "$root/build.local.ps1") { . "$root/build.local.ps1" }
-if (-not $env:mormot2 -or -not $env:mormot2ai) { throw 'mormot2 and mormot2ai environment variables are required' }
+if (-not $env:mormot2 -or -not $env:mormot2ai -or -not $env:mormot2ext) {
+  throw 'mormot2, mormot2ai and mormot2ext environment variables are required'
+}
 $m = $env:mormot2
 $static = Join-Path (Split-Path $m -Parent) 'static'
 $ai = @($env:mormot2ai)
 # the inference engine of mormot2-ai has its own folder
 if (Test-Path "$env:mormot2ai/infer") { $ai += "$env:mormot2ai/infer" }
-$units = @("$root/src/dom", "$root/src/infra", "$root/src/app", "$root/src/serv", "$root/tests") + $ai +
+$oauth = "$env:mormot2ext/mormot-oauth2/src"
+if (-not (Test-Path $oauth)) { throw "mormot2ext has no $oauth" }
+$units = @("$root/src/dom", "$root/src/infra", "$root/src/app", "$root/src/serv", "$root/tests") + $ai + $oauth +
   ('core', 'lib', 'net', 'crypt', 'app', 'db', 'orm', 'rest', 'soa' | ForEach-Object { "$m/$_" })
 $u = $units -join ';'
 $fpcopt = '-MDelphi', '-Sci', '-Ci', '-O2', '-g', '-gl', '-vew'

@@ -35,7 +35,7 @@ and never uses the unit it was cut from.
 
 ## Build and tests
 
-`build.local.ps1` (untracked) sets `$env:mormot2ai` and `$env:fpc3`; `$env:mormot2` is the `src` of mORMot 2.
+`build.local.ps1` (untracked) sets `$env:mormot2ai`, `$env:mormot2ext` (the root folder of mormot2-extensions) and `$env:fpc3`; `$env:mormot2` is the `src` of mORMot 2.
 
 ```powershell
 .\build.ps1 -Compiler fpc -NoRun *>&1 | Select-String 'Error|Fatal|rror:'      # Windows tests

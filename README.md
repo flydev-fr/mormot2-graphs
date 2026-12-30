@@ -51,8 +51,11 @@ disk only to execute a command, or by `--export`.
 
 ## Build
 
-FPC 3.2.3 or later (Win64, Linux x86_64) or Delphi (Win64). Set `mormot2`, `mormot2ai` and
-`fpc3` in the environment or in `build.local.ps1`: see `build.ps1`.
+FPC 3.2.3 or later (Win64, Linux x86_64) or Delphi (Win64). Set `mormot2`, `mormot2ai`,
+`mormot2ext` and `fpc3` in the environment or in `build.local.ps1`: see `build.ps1`.
+`mormot2ext` is the root folder of
+[mormot2-extensions](https://github.com/flydev-fr/mormot2-extensions), whose `mormot-oauth2` is
+used for the sign-in of the agents.
 
     ./build.ps1 -Compiler fpc                                          # or linux, dcc64
     ./build.ps1 -Compiler fpc -Project src/serv/harness2.dpr -NoRun
