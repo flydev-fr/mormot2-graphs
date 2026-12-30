@@ -442,6 +442,20 @@ end;
 procedure TTestGraphVersions.BothOrNone;
 var
   json: RawUtf8;
+  i: PtrInt;
+
+  procedure NotRemoved(aVersions: integer);
+  begin
+    try
+      fSvc.Remove('g');
+      Check(false, 'not removed');
+    except
+      on EHarnessStore do
+        ;
+    end;
+    CheckEqual(length(fSvc.Names), 1);
+    CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, aVersions);
+  end;
 
   procedure Fails(const aName: RawUtf8);
   begin
@@ -500,9 +514,20 @@ begin
     CheckEqual(Listed('g'), 4);
     Check(not _Safe(_Safe(fSvc.List)^.Values[0])^.B['active']);
     Check(not fDb.Graphs.LoadTriggerState('g/t', json));
+    // a graph is not removed without its versions, nor they without it
+    Check(fDb.Orm.Execute('create trigger NoRemoval before delete on Graph ' +
+      'begin select raise(abort,''no removal''); end'));
+    NotRemoved(4);
+    for i := 5 to 1100 do
+      fSvc.Save('g', Said(UInt32ToUtf8(i)));
+    NotRemoved(1100);
+    Check(fDb.Orm.Execute('drop trigger NoRemoval'));
+    Check(fSvc.Remove('g'));
+    CheckEqual(_Safe(fSvc.Versions('g', 0))^.Count, 0);
+    fSvc.Save('g', Said('again'));
     // versions left by a program which knew none and removed their graph
     Check(fDb.Orm.Execute('delete from Graph where Name=''g'''));
-    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 5);
+    CheckEqual(fSvc.SaveVersion('g', Said('three'), 0, ''), 2);
     CheckEqual(TextOf(fSvc.Load('g')), 'three');
   finally
     CloseService;

@@ -16,6 +16,7 @@ uses
   mormot.core.variants,
   mormot.core.buffers,
   mormot.crypt.core,
+  mormot.db.core,
   mormot.orm.core,
   mormot.rest.sqlite3,
   mormot.db.raw.sqlite3,
@@ -448,14 +449,31 @@ end;
 function TGraphRepositoryOrm.DeleteGraph(const aName: RawUtf8): boolean;
 var
   id: TID;
+  versions: TInt64DynArray;
+  batch: TRestBatch;
+  i: PtrInt;
 begin
   id := GetInt64(pointer(fOrm.OneFieldValue(TOrmGraph, 'RowID', 'Name=?',
     [], [aName])));
-  // its versions first: if this process ends now, none is left of a graph
-  // which is not there
-  result := (id <> 0) and
-            fOrm.Delete(TOrmGraphVersion, 'Graph=?', [aName]) and
-            fOrm.Delete(TOrmGraph, id);
+  result := id <> 0;
+  if not result then
+    exit;
+  versions := nil;
+  fOrm.OneFieldValues(TOrmGraphVersion, 'RowID',
+    FormatUtf8('Graph=?', [], [aName]), versions);
+  // a graph with its versions, or none of them: as many rows as there are in
+  // one transaction
+  batch := TRestBatch.Create(fOrm, nil, maxInt,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    for i := 0 to high(versions) do
+      batch.Delete(TOrmGraphVersion, versions[i]);
+    batch.Delete(TOrmGraph, id);
+    if fOrm.BatchSend(batch) <> HTTP_SUCCESS then
+      EHarnessStore.RaiseUtf8('%: [%] could not be removed', [self, aName]);
+  finally
+    batch.Free;
+  end;
 end;
 
 function TGraphRepositoryOrm.RunGraphs: TRawUtf8DynArray;
