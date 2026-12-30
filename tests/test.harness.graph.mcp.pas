@@ -271,7 +271,7 @@ begin
         'url', 'https://mcp.example.org/mcp', 'credential', 'other']));
       Check(false, 'kept for another server');
     except
-      on E: EGraph do
+      on E: Exception do
         Check(PosEx('may not be sent', StringToUtf8(E.Message)) > 0);
     end;
     CheckEqual(length(http.Calls), before, 'nothing was sent');
@@ -356,9 +356,15 @@ var
   procedure Fails(const aParams, aWhy: RawUtf8);
   begin
     g.Nodes[1].Params := _JsonFast(aParams);
-    r := graphs.Execute(g, f, input);
-    Check(r[1].State = gnFailed, aWhy);
-    Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+    try
+      r := graphs.Execute(g, f, input);
+      Check(r[1].State = gnFailed, aWhy);
+      Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+    except
+      // what the parameters tell is refused before the run
+      on E: Exception do
+        Check(PosEx(aWhy, StringToUtf8(E.Message)) > 0, E.Message);
+    end;
   end;
 
 begin

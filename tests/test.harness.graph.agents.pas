@@ -118,11 +118,16 @@ begin
     r := graphs.Execute(g, f, input);
     CheckEqual(script.Count, 4, 'resumed');
     Check(r[2].Resumed);
-    // an agent without model fails
+    // an agent without model is not executed
     g.Nodes[2].Params := _JsonFast('{"prompt":"x"}');
-    r := graphs.Execute(g, f, input);
-    Check(r[2].State = gnFailed);
-    Check(PosEx('has no model', r[2].Error) > 0);
+    try
+      graphs.Execute(g, f, input);
+      Check(false, 'refused');
+    except
+      on E: Exception do
+        Check(PosEx('[editor] has no model', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(script.Count, 4, 'nobody was asked');
   finally
     f.Free;
     g.Free;
@@ -331,9 +336,15 @@ var
   begin
     before := fake.Runs;
     g.Nodes[1].Params := _JsonFast(aParams);
-    r := graphs.Execute(g, f, input);
-    Check(r[1].State = gnFailed, aWhy);
-    Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+    try
+      r := graphs.Execute(g, f, input);
+      Check(r[1].State = gnFailed, aWhy);
+      Check(PosEx(aWhy, r[1].Error) > 0, r[1].Error);
+    except
+      // what the parameters tell is refused before the run
+      on E: Exception do
+        Check(PosEx(aWhy, StringToUtf8(E.Message)) > 0, E.Message);
+    end;
     CheckEqual(fake.Runs, before, 'the program was not started');
   end;
 
@@ -511,7 +522,17 @@ var
   begin
     g.Nodes[1].Params := _JsonFast(aParams);
     svc.Save('a', g.ToVariant);
-    id := svc.Start('a', input, 0);
+    try
+      id := svc.Start('a', input, 0);
+    except
+      // what the parameters tell is refused before the run
+      on E: Exception do
+      begin
+        last := StringToUtf8(E.Message);
+        result := 'failed';
+        exit;
+      end;
+    end;
     Check(impl.WaitFor(id, 15000));
     res := svc.Run(id);
     last := VariantSaveJson(res);
@@ -749,7 +770,17 @@ var
   begin
     g.Nodes[1].Params := _JsonFast(aParams);
     svc.Save('a', g.ToVariant);
-    id := svc.Start('a', input, 0);
+    try
+      id := svc.Start('a', input, 0);
+    except
+      // what the parameters tell is refused before the run
+      on E: Exception do
+      begin
+        last := StringToUtf8(E.Message);
+        result := 'failed';
+        exit;
+      end;
+    end;
     Check(impl.WaitFor(id, 15000));
     res := svc.Run(id);
     last := VariantSaveJson(res);
@@ -810,7 +841,7 @@ begin
     Check(models.Gpu);
     // what makes no sense is refused before any model is loaded
     CheckEqual(Run('{"prompt":"x","provider":"this computer"}'), 'failed');
-    Check(PosEx('has no model', last) > 0, last);
+    Check(PosEx('does not say which model of this computer', last) > 0, last);
     CheckEqual(Run('{"prompt":"x","provider":"this computer",' +
       '"localModel":"small.gguf","providerUrl":"http://a.test"}'), 'failed');
     Check(PosEx('no address', last) > 0, last);

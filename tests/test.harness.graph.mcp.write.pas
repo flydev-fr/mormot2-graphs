@@ -451,7 +451,32 @@ begin
     Check(NotSaved('g', One('agent', '{"prompt":"a","program":"codex"}'), 0,
       '[n] sets "program", ' + WHY), fText);
     Check(NotSaved('g', One('agent', '{"prompt":"a","program":"the provider",' +
-      '"account":"C:\\me"}'), 0, '[n] sets "account"'), fText);
+      '"account":"C:\\me","model":"m"}'), 0,
+      '[n] sets "account"'), fText);
+    // what could not run is told when it is written, not at the first run
+    Check(NotSaved('g', One('agent', '{"prompt":"a"}'), 0,
+      '[n] has no model: a provider has no default one'), fText);
+    Check(NotSaved('g', One('agent', '{"prompt":"a","model":"m",' +
+      '"mcpUrl":"https://tools.example.org/mcp"}'), 0,
+      '[n] names a server: say which of its tools the agent may call'), fText);
+    Check(NotSaved('g', One('agent', '{"prompt":"a","model":"m",' +
+      '"mcpTools":"sum"}'), 0, '[n] names tools, and no server'), fText);
+    Check(NotSaved('g', One('agent', '{"prompt":"","model":"m"}'), 0,
+      '[n] has an empty prompt'), fText);
+    Check(NotSaved('g', One('agent', '{"prompt":"a","model":"m",' +
+      '"providerUrl":"https://api.example.org/v1"}'), 0,
+      'and does not say which'), fText);
+    Check(NotSaved('g', One('agent', '{"prompt":"a",' +
+      '"provider":"this computer"}'), 0,
+      'does not say which model of this computer'), fText);
+    Call('validate_graph', '{"graph":' + One('agent', '{"prompt":"a"}') + '}');
+    Check(PosEx('"valid":false', fText) > 0, fText);
+    Check(PosEx('[n] has no model', fText) > 0, fText);
+    Call('validate_graph', '{"graph":' +
+      One('agent', '{"prompt":"{{in}}","model":"{{in.model}}"}') + '}');
+    Check(PosEx('"valid":true', fText) > 0, 'what is computed is not judged');
+    Call('describe_kind', '{"kind":"agent"}');
+    Check(PosEx('A provider has no default model', fText) > 0, fText);
     // computed ones are not better
     Check(NotSaved('g', One('agent', '{"prompt":"a","program":"{{in.p}}"}'), 0,
       WHY), fText);
@@ -475,7 +500,7 @@ begin
     Check(PosEx('no user approved it since', RunIt('g')) > 0, fText);
     // the agent may remove it, but not have it again by an older version
     Patch('g', 2, '{"op":"set_params","id":"n","params":{"program":null,' +
-      '"account":null}}');
+      '"account":null,"model":"m"}}');
     Check(not fFailed, fText);
     Check(Refused('restore_version', '{"name":"g","version":1,"base":3}', WHY),
       fText);
@@ -565,7 +590,7 @@ begin
       '[n] is of the kind [file.write]');
     Unapproved('mcp.call', '{"url":"https://a.org/mcp","tool":"x"}',
       '[n] is of the kind [mcp.call]');
-    Unapproved('agent', '{"prompt":"a"}', '[n] is of the kind [agent]');
+    Unapproved('agent', '{"prompt":"a","model":"m"}', '[n] is of the kind [agent]');
     Save('key', One('http.request', WITH_SECRET), 0);
     Check(PosEx('[n] uses the secret [TOKEN_X]', RunIt('key')) > 0, fText);
     // a graph which calls one which is not

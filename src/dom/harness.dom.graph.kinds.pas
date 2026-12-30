@@ -157,6 +157,16 @@ type
     function Stamp(const aParams: variant): RawUtf8;
   end;
 
+  /// a kind of node which knows what is wrong in its parameters before a run
+  // - ValidateGraph asks it, so a graph which could not run is not stored
+  INodeCheck = interface
+    ['{5D1F0C3A-8B27-4E96-A1D4-3C6E9F2B7A58}']
+    /// what is wrong, each as the end of a sentence which begins with the
+    // node - nil when nothing is
+    // - a parameter may still have {{..}} in it: only say what is sure
+    function Problems(const aParams: variant): TRawUtf8DynArray;
+  end;
+
   /// base class of the kinds of nodes
   TNodeKind = class(TInterfacedObject, INodeKind)
   protected
@@ -165,6 +175,8 @@ type
     procedure AddInput(const aName, aCaption: RawUtf8;
       const aDataType: RawUtf8 = 'json'; aMany: boolean = false);
     procedure Required(const aFields: array of RawUtf8);
+    /// a parameter as a node has it, or the default of its field, trimmed
+    function ParamOf(const aParams: variant; const aName: RawUtf8): RawUtf8;
     procedure Gives(const aNames: array of RawUtf8);
     procedure Help(const aLines: array of RawUtf8);
     /// these fields are of use only when aCondition is true
@@ -393,6 +405,22 @@ begin
     for f := 0 to high(fInfo.Fields) do
       if fInfo.Fields[f].Name = aFields[i] then
         fInfo.Fields[f].Required := true;
+end;
+
+function TNodeKind.ParamOf(const aParams: variant;
+  const aName: RawUtf8): RawUtf8;
+var
+  value: variant;
+  f: PtrInt;
+begin
+  result := '';
+  if DocGet(aParams, aName, value) then
+    result := ValueText(value)
+  else
+    for f := 0 to high(fInfo.Fields) do
+      if fInfo.Fields[f].Name = aName then
+        result := fInfo.Fields[f].Default;
+  TrimSelf(result);
 end;
 
 procedure TNodeKind.AddInput(const aName, aCaption, aDataType: RawUtf8;

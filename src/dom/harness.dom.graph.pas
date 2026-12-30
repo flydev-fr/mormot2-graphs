@@ -330,6 +330,7 @@ var
   order: TIntegerDynArray;
   paths: TRawUtf8DynArray;
   kind: INodeKind;
+  check: INodeCheck;
   name, head: RawUtf8;
   i, j, k, s, t, o, f: PtrInt;
   p: PUtf8Char;
@@ -501,6 +502,14 @@ begin
           Error('Node [%] needs a value for [%]', [aGraph.Nodes[i].Id,
             infos[i].Fields[f].Caption]);
       end;
+    kind := aRegistry.Find(aGraph.Nodes[i].Kind);
+    if (kind <> nil) and
+       (kind.QueryInterface(INodeCheck, check) = 0) then
+    begin
+      paths := check.Problems(aGraph.Nodes[i].Params);
+      for k := 0 to high(paths) do
+        Error('Node [%] %', [aGraph.Nodes[i].Id, paths[k]]);
+    end;
   end;
 end;
 

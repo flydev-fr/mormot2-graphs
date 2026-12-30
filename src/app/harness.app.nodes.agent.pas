@@ -55,7 +55,7 @@ type
   // - its output is {"answer":"...","tree":"...","session":123}
   // - its "files" input is the hash of some stored files, or the output of
   // another agent
-  TAgentNode = class(TNodeKind, IFieldChoices)
+  TAgentNode = class(TNodeKind, IFieldChoices, INodeCheck)
   protected
     fStage: TAgentStage;
     fOnTools: TOnAgentTools;
@@ -67,6 +67,9 @@ type
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
+    // INodeCheck methods
+    /// what Execute would refuse, as far as the parameters tell it
+    function Problems(const aParams: variant): TRawUtf8DynArray;
     // IFieldChoices methods
     /// the tools of the server, for the "mcpTools" field
     function Choices(const aField: RawUtf8; const aParams: variant;
@@ -113,6 +116,10 @@ begin
     'Prompt is what it is asked; {{in}} puts what the node receives in it. System prompt says how it should behave. Max turns and Max cost stop it.',
     '',
     'Where the model runs: "the provider" calls an API with the Provider, its address and the name of the stored secret which has its key; a program of this computer; or a model file of this computer.',
+    '',
+    'Model is the name its provider gives it. A provider has no default model: the graph is refused without one. Which providers have a key here, and which models they have, is only known by the user: ask for the name of the model, never invent one. A program (claude, codex, agy) uses its own model when none is named.',
+    '',
+    'With the address of a MCP server, "Tools it may call" is needed too: the names of its tools, separated by commas. The agent only gets these.',
     '',
     'With "May write files" it has the write_file tool, and its files are kept with the run. Tools of a MCP server can be added by its address.']);
   Gives(['answer', 'tree', 'session']);
@@ -165,6 +172,66 @@ begin
   result := fOnChoices('tool', _ObjFast([
     'url', _Safe(aParams)^.U['mcpUrl'],
     'credential', _Safe(aParams)^.U['mcpCredential']]), aCredentials);
+end;
+
+function TAgentNode.Problems(const aParams: variant): TRawUtf8DynArray;
+var
+  prog, provider: RawUtf8;
+  own, local: boolean;
+
+  function Has(const aName: RawUtf8): boolean;
+  begin
+    result := ParamOf(aParams, aName) <> '';
+  end;
+
+begin
+  result := nil;
+  prog := ParamOf(aParams, 'program');
+  if prog = 'the provider' then
+    prog := '';
+  provider := ParamOf(aParams, 'provider');
+  local := provider = 'this computer';
+  own := (provider = 'openai compatible') or
+         (provider = 'anthropic');
+  if (prog = '') and
+     Has('account') then
+    AddRawUtf8(result, 'names the account of a program, and no program');
+  if prog <> '' then
+  begin
+    if local or own then
+      AddRawUtf8(result, 'runs through a program: it has no provider');
+  end
+  else if local then
+  begin
+    if not Has('localModel') then
+      AddRawUtf8(result, 'does not say which model of this computer');
+  end
+  else if not Has('model') then
+    AddRawUtf8(result, 'has no model: a provider has no default one, so ' +
+      'name it, or ask the user which one');
+  if not Has('prompt') then
+    AddRawUtf8(result, 'has an empty prompt');
+  if Has('mcpTools') and
+     not Has('mcpUrl') then
+    AddRawUtf8(result, 'names tools, and no server');
+  if Has('mcpUrl') and
+     not Has('mcpTools') then
+    AddRawUtf8(result, 'names a server: say which of its tools the agent ' +
+      'may call, in mcpTools, separated by commas');
+  if local and
+     (Has('providerUrl') or
+      Has('providerKey')) then
+    AddRawUtf8(result, 'has a model of this computer, which has no address ' +
+      'and no key');
+  if own and
+     Has('localModel') then
+    AddRawUtf8(result, 'names a model of this computer, and another provider');
+  if not local and
+     not own and
+     (Has('providerUrl') or
+      Has('providerKey')) then
+    AddRawUtf8(result, 'gives the address or the key of a provider, and ' +
+      'does not say which');
 end;
 
 procedure TAgentNode.Execute(aRun: TNodeRun);
