@@ -81,6 +81,8 @@ type
     function NewGuard: IGraphGuard; override;
   public
     Guard: TClockGuard;
+    /// an editor could already connect while the agents were not known yet
+    TooEarly: boolean;
     property Vault: TStoredSecrets
       read fVault;
     property Database: THarnessDatabase
@@ -218,7 +220,18 @@ end;
 
 function TOAuthDaemon.NewDocuments(
   aConfig: TGraphDaemonConfig): IOAuth2ClientResolver;
+var
+  early: TCrtSocket;
 begin
+  // called before the agents are given to the service
+  early := nil;
+  try
+    early := TCrtSocket.Open('127.0.0.1', ToUtf8(aConfig.Port), nlTcp, 300);
+    TooEarly := true;
+  except
+    TooEarly := false;
+  end;
+  early.Free;
   result := TOAuth2ClientDocuments.Create(aConfig.McpClientHosts,
     TFakeDocuments.Create);
 end;

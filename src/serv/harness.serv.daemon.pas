@@ -617,11 +617,12 @@ begin
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);
   fGuard := NewGuard;
   try
+    // before the editors, who would be told that no agent is connected
+    if SignsIn(aConfig) then
+      StartOAuth(aConfig, aRoot, users);
     if aConfig.Port <> 0 then
       fServer := TGraphServer.CreateFor(fImpl, users, aConfig.Port,
         aConfig.Listen, fGuard, aConfig.ProxyHeader);
-    if SignsIn(aConfig) then
-      StartOAuth(aConfig, aRoot, users);
   finally
     for i := 0 to high(users) do
       FillZero(users[i].Password);

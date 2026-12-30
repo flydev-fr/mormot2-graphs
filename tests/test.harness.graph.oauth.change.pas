@@ -42,6 +42,7 @@ type
     procedure SetGrantedAt(aAt: TUnixMSTime);
     function GrantedAt: TUnixMSTime;
   published
+    procedure Starts;
     procedure ChooseAgain;
     procedure Forgotten;
     procedure Marks;
@@ -99,6 +100,17 @@ begin
   inc(fTicks);
   if fTicks = 1 then
     SetGrantedAt(UnixMSTimeUtc);
+end;
+
+procedure TTestGraphOAuthChange.Starts;
+begin
+  Open;
+  try
+    // or it would be told that no agent is connected
+    Check(not fDaemon.TooEarly);
+  finally
+    Close;
+  end;
 end;
 
 procedure TTestGraphOAuthChange.Forgotten;
