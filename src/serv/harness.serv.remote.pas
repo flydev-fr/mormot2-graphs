@@ -47,10 +47,17 @@ const
   GRAPH_ALL = '0.0.0.0';
 
 type
+  /// the REST server of the graphs
+  TGraphRest = class(TRestServerFullMemory)
+  public
+    /// every user has to log in again
+    procedure CloseSessions;
+  end;
+
   /// publishes an IGraphService
   TGraphServer = class
   protected
-    fRest: TRestServerFullMemory;
+    fRest: TGraphRest;
     fHttp: TRestHttpServer;
     fGate: IGraphService;
     fGateObj: TGraphGate;
@@ -96,9 +103,7 @@ const
     'GraphViewer', 'GraphOperator', 'GraphEditor', 'GraphAdmin');
 
 type
-  // SessionDeleteAll is for the classes which inherit
-  TRestServerSessions = class(TRestServer);
-  // and so is the user it remembers
+  // the user it remembers is for the classes which inherit
   TRestServerLastUser = class(TRestServerAuthentication);
 
 function GraphPasswordHash(const aUser: RawUtf8;
@@ -118,6 +123,14 @@ begin
   finally
     user.Free;
   end;
+end;
+
+
+{ TGraphRest }
+
+procedure TGraphRest.CloseSessions;
+begin
+  SessionDeleteAll;
 end;
 
 
@@ -213,7 +226,7 @@ begin
       fLastUserSafe.UnLock;
     end;
   // a user who left, or whose role changed, has no session of before
-  TRestServerSessions(fRest).SessionDeleteAll;
+  fRest.CloseSessions;
 end;
 
 constructor TGraphServer.Create(aService: TGraphService; const aUser: RawUtf8;
@@ -246,7 +259,7 @@ var
 begin
   inherited Create;
   Check(aUsers);
-  fRest := TRestServerFullMemory.CreateWithOwnModel([TAuthGroup, TAuthUser],
+  fRest := TGraphRest.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
   fRest.Server.CreateMissingTables;
   // the users every such server has are known by everyone
