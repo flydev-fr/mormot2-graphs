@@ -14,7 +14,7 @@ loop is a port of [Harness²](https://github.com/google-research/harness2).
 | `harness.dom.graph`, `.graph.value`, `.graph.ports`, `.graph.kinds`, `.graph.store` | a graph and its validation, the values and the templates, what a node asks of the outside, the kinds of nodes, what is stored |
 | `harness.app.graph`, `.subgraph` | graphs of nodes drawn by a user, over the workflows |
 | `harness.app.nodes`, `.nodes.trigger`, `.nodes.logic`, `.nodes.http`, `.nodes.mail`, `.nodes.files`, `.nodes.agent` | the registration of the kinds of nodes, and one unit per family |
-| `harness.serv.graph`, `.graph.api`, `.graph.job` | the service of the graphs, its interface, and the thread of a run |
+| `harness.serv.graph`, `.graph.api`, `.graph.runs`, `.graph.secrets`, `.graph.job` | the service of the graphs, its interface, its runs, its secrets, and the thread of a run |
 | `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
 | `harness.serv.graph.mcp`, `.mcp.transport`, `.mcp.tool`, `.mcp.tools`, `.mcp.write`, `.mcp.run` | the MCP server of the agents, HTTP and stdio, what a tool is, the tools which read, write and run |
 | `harness.app.graph.guard`, `.graph.mask`, `.graph.patch` | what a graph written by an agent may execute, what is hidden to it, the operations which change a graph |
