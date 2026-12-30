@@ -46,6 +46,8 @@ uses
   harness.infra.native,
   harness.serv.graph,
   harness.serv.graph.api,
+  harness.serv.graph.mcp.tools,
+  harness.serv.graph.mcp,
   harness.serv.triggers,
   harness.serv.remote,
   harness.serv.remote.gate;
@@ -59,8 +61,8 @@ type
   protected
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
-    fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
-    fPort, fWebhookPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
+    fWebhookListen, fMcpListen, fReach, fSecretsKeyEnv: RawUtf8;
+    fPort, fWebhookPort, fMcpPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
     fAllowed: TRawUtf8DynArray;
@@ -118,6 +120,16 @@ type
     /// the port of the webhooks - 0 by default: no webhook
     property WebhookPort: integer
       read fWebhookPort write fWebhookPort;
+    /// the address of the MCP server of the agents: "127.0.0.1" only
+    // - it has no login yet, so the daemon refuses to start with another one
+    property McpListen: RawUtf8
+      read fMcpListen write fMcpListen;
+    /// the port where the agents of this computer read and check the graphs,
+    // on http://127.0.0.1:port/mcp - 0 by default: none
+    // - any program of this computer then reads every graph and every run,
+    // whoever they belong to: never let a proxy give this port to others
+    property McpPort: integer
+      read fMcpPort write fMcpPort;
     /// how many runs are executed at once - 4 by default
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -159,6 +171,7 @@ type
     fService: IGraphService;
     fTriggers: TGraphTriggers;
     fServer: TGraphServer;
+    fMcp: TGraphMcpServer;
     fKeepRuns, fKeepVersions: integer;
     fLastPrune: Int64;
     fRecovered: integer;
@@ -189,6 +202,9 @@ type
       read fRegistry;
     property Triggers: TGraphTriggers
       read fTriggers;
+    /// the server of the agents - nil without a McpPort
+    property Mcp: TGraphMcpServer
+      read fMcp;
   end;
 
 /// read a configuration file - raise EGraphDaemon if it is not one
@@ -239,6 +255,7 @@ begin
   fDatabase := 'graphs.db';
   fListen := GRAPH_LOCAL;
   fWebhookListen := WEBHOOK_LOCAL;
+  fMcpListen := GRAPH_LOCAL;
   fReach := 'public';
   fMaxRuns := 4;
 end;
@@ -334,6 +351,8 @@ begin
   end;
   // what may fail is checked before anything is started
   password := '';
+  if aConfig.McpPort <> 0 then
+    CheckMcpListen(aConfig.McpListen);
   users := UsersOf(aConfig);
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
@@ -439,11 +458,17 @@ begin
       for i := 0 to high(users) do
         FillZero(users[i].Password);
     end;
+  if aConfig.McpPort <> 0 then
+  begin
+    fMcp := TGraphMcpServer.Create(TGraphSource.Create(fService), [gsRead]);
+    fMcp.StartHttp(aConfig.McpPort, aConfig.McpListen);
+  end;
 end;
 
 destructor TGraphDaemon.Destroy;
 begin
   // nothing new comes in, then the runs end
+  fMcp.Free;
   fServer.Free;
   if fImpl <> nil then
     fImpl.OnTriggerStates := nil;

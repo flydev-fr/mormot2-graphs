@@ -20,8 +20,10 @@ uses
   harness.dom.graph.store,
   harness.app.mcp,
   harness.infra.store.orm,
+  harness.serv.daemon,
   harness.serv.graph,
   harness.serv.graph.api,
+  harness.serv.remote.client,
   harness.serv.graph.mcp.mask,
   harness.serv.graph.mcp.tools,
   harness.serv.graph.mcp,
@@ -50,6 +52,7 @@ type
     procedure Scopes;
     procedure Http;
     procedure DatabaseFile;
+    procedure Daemon;
   end;
 
 
@@ -567,6 +570,89 @@ begin
   DeleteFile(name);
   DeleteFile(name + '-wal');
   DeleteFile(name + '-shm');
+end;
+
+procedure TTestGraphMcpServer.Daemon;
+var
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  secrets: ISecretStore;
+  real: THttpPort;
+  port: IHttpPort;
+  client: TMcpClient;
+  editor: TGraphClient;
+  i: integer;
+begin
+  secrets := TFakeSecrets.Create;
+  real := THttpPort.Create(5000);
+  real.Reach := hrLocal;
+  port := real;
+  d := nil;
+  config := TGraphDaemonConfig.Create;
+  try
+    config.Database := '';
+    CheckEqual(config.McpPort, 0);
+    CheckEqual(config.McpListen, '127.0.0.1');
+    // off unless it is asked
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
+    Check(d.Mcp = nil);
+    FreeAndNil(d);
+    config.McpPort := 22400;
+    config.McpListen := '0.0.0.0';
+    try
+      TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets).Free;
+      Check(false, 'not the loopback address');
+    except
+      on E: EGraphMcp do
+        Check(PosEx('no login', StringToUtf8(E.Message)) > 0);
+    end;
+    config.McpListen := '127.0.0.1';
+    config.Port := 18932;
+    config.User := 'me';
+    config.PasswordEnv := 'EDITOR_PW';
+    for i := 0 to 19 do
+      try
+        config.McpPort := 22400 + i;
+        d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
+        break;
+      except
+        // this port is taken
+      end;
+    if CheckFailed(d <> nil) then
+      exit;
+    d.Service.Save('one', _JsonFast(
+      '{"nodes":[{"id":"t","kind":"trigger.manual"}],"links":[]}'));
+    client := TMcpClient.Create(port, d.Mcp.Url, '', MCP_MODERN);
+    try
+      client.Open;
+      Check(PosEx('"name":"one"', McpText(client.Call('list_graphs',
+        _ObjFast([])))) > 0);
+      client.Close;
+    finally
+      client.Free;
+    end;
+    // the same tools over the service of a server
+    editor := TGraphClient.Create('127.0.0.1', config.Port, 'me',
+      'a long enough password');
+    try
+      fServer := TGraphMcpServer.Create(TGraphSource.Create(editor.Service));
+      try
+        fServer.Server.Start;
+        Call('get_graph', '{"name":"one"}');
+        Check(PosEx('"trigger.manual"', fText) > 0, fText);
+        Call('validate_graph', '{"graph":{"nodes":[{"id":"a","kind":"nope"}]}}');
+        Check(PosEx('[nope]', fText) > 0, fText);
+        Check(Refused('get_graph', '{"name":"none"}', 'no graph [none]'), fText);
+      finally
+        FreeAndNil(fServer);
+      end;
+    finally
+      editor.Free;
+    end;
+  finally
+    d.Free;
+    config.Free;
+  end;
 end;
 
 end.
