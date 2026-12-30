@@ -1,0 +1,572 @@
+/// regression tests of the MCP server of the graphs, for agents
+unit test.harness.graph.mcp.server;
+
+interface
+
+{$I mormot.defines.inc}
+
+uses
+  sysutils,
+  mormot.core.base,
+  mormot.core.os,
+  mormot.core.unicode,
+  mormot.core.text,
+  mormot.core.variants,
+  mormot.ai.mcp,
+  harness.infra.http,
+  harness.dom.graph,
+  harness.dom.graph.value,
+  harness.dom.graph.ports,
+  harness.dom.graph.store,
+  harness.app.mcp,
+  harness.infra.store.orm,
+  harness.serv.graph,
+  harness.serv.graph.api,
+  harness.serv.graph.mcp.mask,
+  harness.serv.graph.mcp.tools,
+  harness.serv.graph.mcp,
+  test.harness.graph.utils;
+
+type
+  /// what an agent may ask of the graphs
+  TTestGraphMcpServer = class(TGraphTest)
+  protected
+    fImpl: TGraphService;
+    fService: IGraphService;
+    fServer: TGraphMcpServer;
+    /// the text of the last answer, and whether it is a failure
+    fText: RawUtf8;
+    fFailed: boolean;
+    procedure OpenServer(aScopes: TGraphMcpScopes = [gsRead];
+      aVerifier: IMcpTokenVerifier = nil);
+    procedure CloseServer;
+    /// call a tool as a client does, without a network
+    function Call(const aTool: RawUtf8; const aArgs: RawUtf8 = '{}'): variant;
+    function Refused(const aTool, aArgs, aWhy: RawUtf8): boolean;
+  published
+    procedure Mask;
+    procedure Tools;
+    procedure Runs;
+    procedure Scopes;
+    procedure Http;
+    procedure DatabaseFile;
+  end;
+
+
+implementation
+
+const
+  /// secrets which a user or a server could have left in a graph or a run
+  KEY_OPENAI = 'sk-proj-0a1B2c3D4e5F6g7H8i9J';
+  KEY_GITHUB = 'ghp_0123456789abcdefghijABCDEFGHIJ012345';
+
+type
+  /// knows two tokens
+  TFakeVerifier = class(TInterfacedObject, IMcpTokenVerifier)
+  public
+    function VerifyToken(const aToken, aResource: RawUtf8;
+      out aAuthCtx: TMcpAuthContext): TMcpTokenResult;
+  end;
+
+function TFakeVerifier.VerifyToken(const aToken, aResource: RawUtf8;
+  out aAuthCtx: TMcpAuthContext): TMcpTokenResult;
+begin
+  result := mtrInvalid;
+  if aToken = 'reader' then
+    AddRawUtf8(aAuthCtx.Scopes, 'graph:read')
+  else if aToken = 'other' then
+  begin
+    // neither a part of the name nor another right is enough
+    AddRawUtf8(aAuthCtx.Scopes, 'graph');
+    AddRawUtf8(aAuthCtx.Scopes, 'graph:write');
+  end
+  else
+    exit;
+  aAuthCtx.IsAuthenticated := true;
+  aAuthCtx.UserID := aToken;
+  result := mtrValid;
+end;
+
+
+{ TTestGraphMcpServer }
+
+procedure TTestGraphMcpServer.OpenServer(aScopes: TGraphMcpScopes;
+  aVerifier: IMcpTokenVerifier);
+begin
+  Open;
+  fImpl := TGraphService.Create(fDb, fRegistry);
+  fService := fImpl;
+  fServer := TGraphMcpServer.Create(TGraphSource.Create(fService), aScopes);
+  if aVerifier <> nil then
+    fServer.Protect(aVerifier, 'http://127.0.0.1/mcp',
+      ['https://login.example.org']);
+  fServer.Server.Start;
+end;
+
+procedure TTestGraphMcpServer.CloseServer;
+begin
+  FreeAndNil(fServer);
+  fImpl := nil;
+  fService := nil;
+  Close;
+end;
+
+function TTestGraphMcpServer.Call(const aTool, aArgs: RawUtf8): variant;
+var
+  reply, answer: variant;
+begin
+  reply := _JsonFast(fServer.Server.ExecuteRequest(FormatUtf8(
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%",' +
+    '"arguments":%,"_meta":{' +
+    '"io.modelcontextprotocol/protocolVersion":"2026-07-28",' +
+    '"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},' +
+    '"io.modelcontextprotocol/clientCapabilities":{}}}}', [aTool, aArgs])));
+  answer := _Safe(reply)^.GetValueOrNull('result');
+  fText := McpText(answer);
+  fFailed := _Safe(answer)^.B['isError'];
+  result := _JsonFast(fText);
+end;
+
+function TTestGraphMcpServer.Refused(const aTool, aArgs, aWhy: RawUtf8): boolean;
+begin
+  Call(aTool, aArgs);
+  result := fFailed and
+            (PosEx(aWhy, fText) > 0);
+end;
+
+procedure TTestGraphMcpServer.Mask;
+
+  procedure Same(const aText: RawUtf8);
+  begin
+    CheckEqual(MaskText(aText), aText);
+  end;
+
+begin
+  Check(IsSecretMember('Set-Cookie'));
+  Check(IsSecretMember('access_token'));
+  Check(IsSecretMember('X-Api-Key'));
+  Check(IsSecretMember('clientSecret'));
+  Check(not IsSecretMember('maxTokens'));
+  Check(not IsSecretMember('key'));
+  // where a secret is known by its name
+  CheckEqual(MaskText('Authorization: Bearer abc'), 'Authorization: ***');
+  CheckEqual(MaskText('Accept: a/b'#13#10'Set-Cookie: id=1; Path=/'#13#10'X-B: 2'),
+    'Accept: a/b'#13#10'Set-Cookie: ***'#13#10'X-B: 2');
+  CheckEqual(MaskText('https://a.org/x?api_key=12&q=34'),
+    'https://a.org/x?api_key=***&q=34');
+  CheckEqual(MaskText('https://a.org/x?q=1&sig=ab%2F'),
+    'https://a.org/x?q=1&sig=***');
+  CheckEqual(MaskText('https://me:pw@a.org/x'), 'https://***@a.org/x');
+  CheckEqual(MaskText('{"password":"a\"b","n":1}'), '{"password":"***","n":1}');
+  CheckEqual(MaskText('{\"token\":\"abc\",\"n\":1}'),
+    '{\"token\":\"***\",\"n\":1}');
+  CheckEqual(MaskText('{"pwd":1234,"n":1}'), '{"pwd":***,"n":1}');
+  // where it is known by its form
+  CheckEqual(MaskText('use ' + KEY_OPENAI + ', please'), 'use ***, please');
+  CheckEqual(MaskText('Bearer 0123456789abcdef'), 'Bearer ***');
+  CheckEqual(MaskText('a -----BEGIN RSA PRIVATE KEY-----'#10'xyz'#10 +
+    '-----END RSA PRIVATE KEY-----'#10'b'), 'a ***'#10'b');
+  CheckEqual(MaskText('-----BEGIN PRIVATE KEY-----'#10'cut'), '***');
+  // what is not one
+  Same('');
+  Same('Authorization: Bearer {{in.token}}');
+  Same('https://a.org/x?key={{in.k}}');
+  Same('Token: how to ask for one');
+  Same('the bearer of this letter');
+  Same('https://a.org:8080/x?q=me@b.org');
+  Same('a sk-word-with-many-dashes-in-it');
+  Same('-----BEGIN CERTIFICATE-----'#10'abc');
+  Same('password');
+  Same('password=');
+end;
+
+procedure TTestGraphMcpServer.Tools;
+var
+  g: TGraphDef;
+  res: variant;
+  i: PtrInt;
+begin
+  OpenServer;
+  g := TGraphDef.Create;
+  try
+    CheckEqual(fServer.ToolCount, length(GRAPH_TOOLS));
+    // the kinds
+    res := Call('list_kinds');
+    Check(not fFailed, fText);
+    CheckEqual(_Safe(res)^.A['kinds']^.Count, _Safe(fService.Catalog)^.Count);
+    Check(PosEx('"kind":"http.request"', fText) > 0, fText);
+    res := Call('describe_kind', '{"kind":"http.request"}');
+    Check(not fFailed, fText);
+    Check(PosEx('"name":"url"', fText) > 0, fText);
+    Check(PosEx('"required":true', fText) > 0, fText);
+    Check(PosEx('"when":', fText) > 0, fText);
+    Check(PosEx('"choices":[', fText) > 0, fText);
+    Check(PosEx('"gives":[', fText) > 0, fText);
+    Check(PosEx('"kind":"secret"', fText) > 0, fText);
+    // the arguments
+    Check(Refused('describe_kind', '{"kind":"nope"}', 'no kind [nope]'), fText);
+    Check(Refused('describe_kind', '{}', 'needs the argument [kind]'), fText);
+    Check(Refused('describe_kind', '{"kind":"compose","x":1}',
+      'no argument [x]'), fText);
+    // the graphs
+    Call('list_graphs');
+    CheckEqual(fText, '{"graphs":[]}');
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('h', 'http.request', '{"url":"https://a.org/x?api_key=typed-1",' +
+      '"auth":"bearer","secret":"TOKEN_X",' +
+      '"headers":"Accept: a/b\nX-Api-Key: typed-2"}');
+    g.AddNode('k', 'http.request', '{"url":"https://a.org",' +
+      '"auth":"bearer","secret":"' + KEY_GITHUB + '"}');
+    g.AddLink('t', 'out', 'h', 'in');
+    g.AddLink('t', 'out', 'k', 'in');
+    _Safe(g.Nodes[1].Settings)^.AddValue('pin', _ObjFast(['password', 'typed-3']));
+    fService.Save('site', g.ToVariant);
+    res := Call('list_graphs');
+    CheckEqual(_Safe(res)^.A['graphs']^.Count, 1);
+    with _Safe(_Safe(res)^.A['graphs']^.Values[0])^ do
+    begin
+      CheckEqual(U['name'], 'site');
+      Check(PosEx('T', U['updatedAt']) = 11, U['updatedAt']);
+    end;
+    res := Call('get_graph', '{"name":"site"}');
+    Check(not fFailed, fText);
+    Check(PosEx('typed-', fText) = 0, fText);
+    Check(PosEx(KEY_GITHUB, fText) = 0, fText);
+    Check(PosEx('"secret":"TOKEN_X"', fText) > 0, 'the name of a secret');
+    Check(PosEx('Accept: a/b\nX-Api-Key: ***', fText) > 0, fText);
+    CheckEqual(_Safe(res)^.A['masked']^.Count, 4, fText);
+    // the stored graph is not changed
+    Check(PosEx('typed-1', VariantSaveJson(fService.Load('site'))) > 0);
+    Check(Refused('get_graph', '{"name":"none"}', 'no graph [none]'), fText);
+    // the draft is what is given
+    fService.Activate('site', true);
+    g.Nodes[2].Title := 'being written';
+    g.Nodes[2].Params := _ObjFast(['url', 'https://a.org']);
+    fService.Save('site', g.ToVariant);
+    res := Call('get_graph', '{"name":"site"}');
+    Check(PosEx('being written', fText) > 0, fText);
+    // what is wrong
+    Call('validate_graph', '{"graph":' + VariantSaveJson(g.ToVariant) + '}');
+    CheckEqual(fText, '{"valid":true,"problems":[]}');
+    Call('validate_graph', '{"graph":{"nodes":[{"id":"a","kind":"nope"},' +
+      '{"id":"b","kind":"http.request"}],"links":[{"from":"a","fromPort":"out",' +
+      '"to":"z","toPort":"in"}]}}');
+    Check(not fFailed, 'problems are an answer');
+    Check(PosEx('"valid":false', fText) > 0, fText);
+    Check(PosEx('[nope]', fText) > 0, fText);
+    Check(PosEx('unknown node [z]', fText) > 0, fText);
+    Call('validate_graph', '{"graph":{"nodes":[{"id":"b",' +
+      '"kind":"http.request","params":{"x":1}}]}}');
+    Check(PosEx('Node [b] needs a value', fText) > 0, fText);
+    Check(PosEx('unknown parameter [x]', fText) > 0, fText);
+    // as a text, as nothing, as another answer
+    Call('validate_graph', '{"graph":"{\"nodes\":[{\"id\":\"t\",' +
+      '\"kind\":\"trigger.manual\"}]}"}');
+    CheckEqual(fText, '{"valid":true,"problems":[]}');
+    Call('validate_graph', '{"graph":"nothing"}');
+    Check(PosEx('"valid":false', fText) > 0, fText);
+    Call('validate_graph', '{"graph":{"name":"site","graph":{}}}');
+    Check(PosEx('"valid":false', fText) > 0, fText);
+    // nothing was stored
+    CheckEqual(length(fService.Names), 1);
+    // each tool says what it does and what it takes
+    for i := 0 to high(GRAPH_TOOLS) do
+      with GRAPH_TOOLS[i].Create(fServer.Server, nil) do
+        try
+          Check(length(GetDescription) > 40, GetName);
+          CheckEqual(_Safe(GetInputSchema)^.U['type'], 'object', GetName);
+          Check(Scope = gsRead, 'only reads');
+        finally
+          Free;
+        end;
+  finally
+    g.Free;
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpServer.Runs;
+var
+  g: TGraphDef;
+  id: Int64;
+  res: variant;
+  long: RawUtf8;
+begin
+  OpenServer;
+  fImpl.Secrets := TFakeSecrets.Create;
+  g := TGraphDef.Create;
+  try
+    // a server gives back the secret it received, and one of its own
+    long := RawUtf8OfChar('x', 3 * RUN_VALUE_MAX);
+    fHttp.Body := '{"echo":"s3cr3t","access_token":"given-1","note":"' +
+      KEY_OPENAI + '","long":"' + long + '"}';
+    fHttp.Head := 'Set-Cookie: id=given-2';
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('h', 'http.request',
+      '{"url":"https://a.org","auth":"bearer","secret":"TOKEN_X"}');
+    g.AddNode('e', 'test.echo', '{"text":"done"}');
+    g.AddLink('t', 'out', 'h', 'in');
+    g.AddLink('h', 'out', 'e', 'in');
+    fService.Save('site', g.ToVariant);
+    id := fService.Start('site', _ObjFast(['password', 'given-3', 'n', 7]), 0);
+    Check(fImpl.WaitFor(id, 15000));
+    res := Call('list_runs', '{"graph":"site"}');
+    CheckEqual(_Safe(res)^.A['runs']^.Count, 1, fText);
+    with _Safe(_Safe(res)^.A['runs']^.Values[0])^ do
+    begin
+      CheckEqual(I['run'], id);
+      CheckEqual(U['state'], 'completed', fText);
+      Check(PosEx('Z', U['endedAt']) > 0, fText);
+    end;
+    Check(PosEx('given-', fText) = 0, 'no input here');
+    res := Call('get_run', FormatUtf8('{"run":%}', [id]));
+    Check(not fFailed, fText);
+    CheckEqual(_Safe(res)^.A['nodes']^.Count, 3);
+    Check(PosEx('given-', fText) = 0, fText);
+    Check(PosEx('s3cr3t', fText) = 0, fText);
+    Check(PosEx(KEY_OPENAI, fText) = 0, fText);
+    Check(PosEx('"n":7', fText) > 0, fText);
+    Check(PosEx('"cut":true', fText) > 0, 'a long value is cut');
+    Check(PosEx('"definition"', fText) = 0);
+    Check(_Safe(res)^.A['masked']^.Count > 2, fText);
+    // one node, whole
+    res := Call('get_run', FormatUtf8('{"run":%,"node":"h"}', [id]));
+    CheckEqual(_Safe(res)^.A['nodes']^.Count, 1);
+    Check(PosEx('"cut":true', fText) = 0);
+    Check(PosEx(long, fText) > 0);
+    Check(PosEx('given-', fText) = 0, 'body');
+    Check(PosEx('s3cr3t', fText) = 0, 'body');
+    Check(PosEx(KEY_OPENAI, fText) = 0, 'body');
+    Call('get_run', FormatUtf8('{"run":%,"definition":true}', [id]));
+    Check(PosEx('"definition":{', fText) > 0, fText);
+    Check(PosEx('"secret":"TOKEN_X"', fText) > 0, fText);
+    // what does not exist
+    Check(Refused('get_run', FormatUtf8('{"run":%,"node":"zz"}', [id]),
+      'no node [zz]'), fText);
+    Check(Refused('get_run', '{"run":999}', 'no run 999'), fText);
+    Check(Refused('get_run', '{"run":"x"}', 'number of a run'), fText);
+    Check(Refused('list_runs', '{}', 'argument [graph]'), fText);
+    Check(Refused('list_runs', '{"graph":"none"}', 'no graph [none]'), fText);
+    Check(Refused('list_runs', '{"graph":"site","limit":0}', '[limit]'), fText);
+    // nothing was started by all this
+    CheckEqual(_Safe(fService.Runs('', 10))^.Count, 1);
+  finally
+    g.Free;
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpServer.Scopes;
+begin
+  CheckEqual(RawUtf8ArrayToCsv(GraphScopes([gsRead, gsActivate])),
+    'graph:read,graph:activate');
+  // the tools of a right which was not given do not exist
+  OpenServer([gsWrite, gsRun, gsActivate]);
+  try
+    CheckEqual(fServer.ToolCount, 0);
+    Call('list_graphs');
+    CheckEqual(fText, '', 'no such tool');
+  finally
+    CloseServer;
+  end;
+  // a call without a known caller has no right on a server which knows them
+  OpenServer([gsRead], TFakeVerifier.Create);
+  try
+    Call('list_graphs');
+    CheckEqual(fText, '', 'no token');
+  finally
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpServer.Http;
+var
+  real: THttpPort;
+  port: IHttpPort;
+  client: TMcpClient;
+  i: integer;
+  answer: variant;
+
+  /// '' if this caller has the graphs
+  function Known(const aToken: RawUtf8): RawUtf8;
+  var
+    one: TMcpClient;
+    line: SpiUtf8;
+  begin
+    result := '';
+    line := '';
+    if aToken <> '' then
+      line := 'Authorization: Bearer ' + aToken;
+    one := TMcpClient.Create(port, fServer.Url, line, MCP_MODERN);
+    try
+      try
+        one.Open;
+        if McpText(one.Call('list_graphs', _ObjFast([]))) <> '{"graphs":[]}' then
+          result := 'another answer';
+      except
+        on E: Exception do
+          result := StringToUtf8(E.Message);
+      end;
+    finally
+      one.Free;
+    end;
+  end;
+
+  function Listening: boolean;
+  var
+    tcp, n: integer;
+  begin
+    result := false;
+    tcp := 21900 + integer(GetTickCount64 mod 500);
+    for n := 0 to 19 do
+      try
+        fServer.StartHttp(tcp + n);
+        result := true;
+        exit;
+      except
+        // this port is taken
+      end;
+  end;
+
+begin
+  real := THttpPort.Create(5000);
+  real.Reach := hrLocal;
+  port := real;
+  OpenServer;
+  try
+    // any other interface is refused, and nothing listens then
+    for i := 0 to 3 do
+      try
+        case i of
+          0:
+            fServer.StartHttp(21899, '0.0.0.0');
+          1:
+            fServer.StartHttp(21899, '192.168.1.10');
+          2:
+            fServer.StartHttp(21899, '::');
+          3:
+            fServer.StartHttp(0);
+        end;
+        Check(false, 'refused');
+      except
+        on E: EGraphMcp do
+          Check(fServer.Url = '');
+      end;
+    Check(Listening, 'a port for the server');
+    client := TMcpClient.Create(port, fServer.Url, '');
+    try
+      client.Open;
+      Check(client.Modern);
+      answer := client.Tools;
+      CheckEqual(_Safe(answer)^.Count, length(GRAPH_TOOLS));
+      Check(PosEx('"validate_graph"', VariantSaveJson(answer)) > 0);
+      answer := client.Call('validate_graph', _JsonFast(
+        '{"graph":{"nodes":[{"id":"a","kind":"nope"}]}}'));
+      CheckEqual(McpText(answer), '{"valid":false,"problems":[' +
+        '"Node [a] has an unknown kind [nope]"]}');
+      client.Close;
+    finally
+      client.Free;
+    end;
+  finally
+    CloseServer;
+  end;
+  // the place of a login: a token, and the right it carries
+  OpenServer([gsRead], TFakeVerifier.Create);
+  try
+    try
+      fServer.StartHttp(21899, '0.0.0.0');
+      Check(false, 'not even with a login');
+    except
+      on EGraphMcp do
+        ;
+    end;
+    try
+      fServer.RunStdio;
+      Check(false, 'no token there');
+    except
+      on EGraphMcp do
+        ;
+    end;
+    Check(Listening, 'a port for the server');
+    CheckEqual(Known('reader'), '');
+    Check(Known('') <> '', 'no token');
+    Check(Known('wrong') <> '', 'unknown token');
+    Check(Known('other') <> '', 'another right');
+  finally
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpServer.DatabaseFile;
+var
+  name: TFileName;
+  db: THarnessDatabase;
+  run: TOrmGraphRun;
+  before: RawByteString;
+begin
+  name := Executable.ProgramFilePath + 'graphmcp.test.db';
+  DeleteFile(name);
+  FileFromString('not a database at all', name);
+  try
+    TGraphFile.Create(name).Free;
+    Check(false, 'not a database');
+  except
+    on EGraphMcp do
+      ;
+  end;
+  DeleteFile(name);
+  try
+    TGraphFile.Create(name).Free;
+    Check(false, 'no file');
+  except
+    on EGraphMcp do
+      ;
+  end;
+  Check(not FileExists(name), 'none is made');
+  db := THarnessDatabase.Create(name);
+  try
+    db.Graphs.SaveGraph('one', '{"nodes":[{"id":"t","kind":"trigger.manual"}],' +
+      '"links":[]}');
+    // its application stopped during this run
+    run := TOrmGraphRun.Create;
+    try
+      run.Graph := 'one';
+      run.State := grRunning;
+      db.Graphs.SaveRun(run);
+    finally
+      run.Free;
+    end;
+  finally
+    db.Free;
+  end;
+  before := StringFromFile(name);
+  fServer := TGraphMcpServer.Create(TGraphFile.Create(name));
+  try
+    fServer.Server.Start;
+    Call('get_graph', '{"name":"one"}');
+    Check(PosEx('"trigger.manual"', fText) > 0, fText);
+    Call('list_kinds');
+    Check(PosEx('"file.write"', fText) > 0, 'every kind');
+    Check(PosEx('"email.send"', fText) > 0, 'every kind');
+    Check(PosEx('"graph.run"', fText) > 0, 'every kind');
+    Check(PosEx('"agent"', fText) > 0, 'every kind');
+    Call('list_runs', '{"graph":"one"}');
+    Check(PosEx('"state":"running"', fText) > 0, fText);
+    Check(StringFromFile(name) = before, 'only read');
+  finally
+    FreeAndNil(fServer);
+  end;
+  // what its application left is still there for it
+  db := THarnessDatabase.Create(name);
+  try
+    CheckEqual(length(db.Graphs.RunningRuns), 1);
+  finally
+    db.Free;
+  end;
+  DeleteFile(name);
+  DeleteFile(name + '-wal');
+  DeleteFile(name + '-shm');
+end;
+
+end.
