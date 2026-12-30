@@ -98,6 +98,9 @@ begin
     Check(login.RoleOf('EDITH', role) and (role = grEditor));
     Check(not login.RoleOf('nobody', role));
     Check(not login.RoleOf('', role));
+    // what follows counts within one minute of the clock: begin it early
+    while GetTickCount64 mod 60000 > 40000 do
+      SleepHiRes(500);
     // one address is slowed down, whoever it says it is
     for i := 1 to LOGIN_PER_ADDRESS do
       Check(login.Check('user' + ToUtf8(i), '', '2.2.2.2', name) = glRefused);
