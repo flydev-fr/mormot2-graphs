@@ -105,6 +105,12 @@ type
     procedure Open(out aService: IGraphService; out aKeep: IInterface);
   end;
 
+/// the rights an agent is given, as the configuration of its server says it
+// - e.g. 'graph:read,graph:write' - '' is graph:read
+// - raise EGraphMcp for an unknown one, or for graph:activate: only a user
+// lets the triggers of a graph start it
+function McpScopesFromText(const aText: RawUtf8): TGraphMcpScopes;
+
 /// raise EGraphMcp unless aListen is the loopback address: '', '127.0.0.1' or
 // 'localhost'
 procedure CheckMcpListen(const aListen: RawUtf8);
@@ -121,6 +127,33 @@ begin
       'is no login, so whoever reaches this port reads every graph',
       [GRAPH_LOCAL, aListen]);
 end;
+
+function McpScopesFromText(const aText: RawUtf8): TGraphMcpScopes;
+var
+  names: TRawUtf8DynArray;
+  i, s: PtrInt;
+begin
+  result := [];
+  names := nil;
+  CsvToRawUtf8DynArray(pointer(aText), names, ',', {trim=}true);
+  for i := 0 to high(names) do
+  begin
+    if names[i] = '' then
+      continue;
+    s := FindRawUtf8(GRAPH_SCOPE_TXT, names[i]);
+    if s < 0 then
+      EGraphMcp.RaiseUtf8('[%] is not a right of the agents: use %, % or %',
+        [names[i], GRAPH_SCOPE_TXT[gsRead], GRAPH_SCOPE_TXT[gsWrite],
+         GRAPH_SCOPE_TXT[gsRun]]);
+    if TGraphMcpScope(s) = gsActivate then
+      EGraphMcp.RaiseUtf8('[%] is given to no agent: only a user publishes a ' +
+        'graph, or lets its triggers start it', [names[i]]);
+    include(result, TGraphMcpScope(s));
+  end;
+  if result = [] then
+    result := [gsRead];
+end;
+
 
 { TGraphMcpServer }
 

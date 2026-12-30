@@ -102,8 +102,8 @@ begin
         ConsoleWrite('Webhooks: %:%', [config.WebhookListen,
           config.WebhookPort]);
       if daemon.Mcp <> nil then
-        ConsoleWrite('Agents of this computer: % (% tools, no login)',
-          [daemon.Mcp.Url, daemon.Mcp.ToolCount]);
+        ConsoleWrite('Agents of this computer: % (% tools, no login, %)',
+          [daemon.Mcp.Url, daemon.Mcp.ToolCount, config.McpScopes]);
       {$ifdef OSWINDOWS}
       ConsoleWrite('Enter to stop');
       while not ConsoleKeyPressed(13) do

@@ -62,7 +62,7 @@ type
   protected
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
-    fWebhookListen, fMcpListen, fReach, fSecretsKeyEnv: RawUtf8;
+    fWebhookListen, fMcpListen, fMcpScopes, fReach, fSecretsKeyEnv: RawUtf8;
     fPort, fWebhookPort, fMcpPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
@@ -131,6 +131,13 @@ type
     // whoever they belong to: never let a proxy give this port to others
     property McpPort: integer
       read fMcpPort write fMcpPort;
+    /// what these agents may do: "graph:read" by default, and "graph:write",
+    // "graph:run", separated by commas
+    // - what they write is a version which a user approves before it does more
+    // than compute, and which only a user publishes or activates: there is no
+    // way to give them "graph:activate"
+    property McpScopes: RawUtf8
+      read fMcpScopes write fMcpScopes;
     /// how many runs are executed at once - 4 by default
     property MaxRuns: integer
       read fMaxRuns write fMaxRuns;
@@ -257,6 +264,7 @@ begin
   fListen := GRAPH_LOCAL;
   fWebhookListen := WEBHOOK_LOCAL;
   fMcpListen := GRAPH_LOCAL;
+  fMcpScopes := GRAPH_SCOPE_TXT[gsRead];
   fReach := 'public';
   fMaxRuns := 4;
 end;
@@ -353,7 +361,10 @@ begin
   // what may fail is checked before anything is started
   password := '';
   if aConfig.McpPort <> 0 then
+  begin
     CheckMcpListen(aConfig.McpListen);
+    McpScopesFromText(aConfig.McpScopes);
+  end;
   users := UsersOf(aConfig);
   master := '';
   if (aConfig.SecretsKeyEnv <> '') and
@@ -461,7 +472,8 @@ begin
     end;
   if aConfig.McpPort <> 0 then
   begin
-    fMcp := TGraphMcpServer.Create(TGraphSource.Create(fService), [gsRead]);
+    fMcp := TGraphMcpServer.Create(TGraphSource.Create(fService),
+      McpScopesFromText(aConfig.McpScopes));
     fMcp.StartHttp(aConfig.McpPort, aConfig.McpListen);
   end;
 end;
