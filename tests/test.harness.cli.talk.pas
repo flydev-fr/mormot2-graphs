@@ -33,7 +33,7 @@ type
   public
     Missing: boolean;
     /// what each command answers, by what it begins with
-    CheckOutput, FeaturesOutput, TurnOutput, TurnErrors: RawUtf8;
+    CheckOutput, FeaturesOutput, HelpOutput, TurnOutput, TurnErrors: RawUtf8;
     TurnExit: integer;
     TurnState: TProcessState;
     Command, Input, Variables: RawUtf8;
@@ -142,6 +142,8 @@ begin
     result.Output := CheckOutput
   else if PosEx(' features ', aCommand) > 0 then
     result.Output := FeaturesOutput
+  else if EndWithExact(aCommand, ' --help') then
+    result.Output := HelpOutput
   else
   begin
     inc(Turns);
@@ -263,8 +265,11 @@ begin
   Check(PosEx(' --disable shell_tool --disable unified_exec ', cmd) > 0);
   Check(PosEx('.url=' + URL, cmd) > 0);
   Check(PosEx('.bearer_token_env_var=' + CLI_TALK_TOKEN, cmd) > 0);
+  Check(PosEx(' -c skills.include_instructions=false ', cmd) > 0);
   Check(EndWithExact(cmd, ' -'));
-  cmd := CliTalkCommand(o, '0197-ab', URL, ['shell_tool']);
+  cmd := CliTalkCommand(o, '', URL, ['shell_tool'], true);
+  Check(StartWithExact(cmd, 'codex exec --no-subagents --json '));
+  cmd := CliTalkCommand(o, '0197-ab', URL, ['shell_tool'], true);
   Check(StartWithExact(cmd, 'codex exec resume 0197-ab --json '));
   Check(PosEx(' -c sandbox_mode=read-only ', cmd) > 0);
 end;
@@ -320,6 +325,10 @@ begin
       '"status":"completed"}}');
     Check(PosEx('call command_execution<', fEvents) = 1, fEvents);
     Check(PosEx('result command_execution<x>', fEvents) > 0, fEvents);
+    fEvents := '';
+    r.OnLine('{"type":"item.completed","item":{"id":"item_10",' +
+      '"type":"tool_call","tool":"exec"}}');
+    Check(PosEx('call codex.exec<', fEvents) = 1, fEvents);
   finally
     r.Free;
   end;
@@ -344,6 +353,7 @@ begin
     CheckEqual(t.Variables, CLI_TALK_TOKEN + '=the-token');
     Check(PosEx('--disable shell_tool', t.Command) > 0);
     Check(PosEx('resume', t.Command) = 0);
+    Check(PosEx('--no-subagents', t.Command) = 0, 'an older version');
     CheckEqual(t.Session, '0197-ab');
     r := t.Turn('again', URL, 'the-token', OnEvent);
     Check(r.State = ctReady);
@@ -353,6 +363,20 @@ begin
     r := t.Turn('again', URL, 'the-token', OnEvent);
     Check(r.State = ctCancelled);
     CheckEqual(t.Session, '0197-ab');
+  finally
+    t.Free;
+  end;
+  t := TPlayedTalk.Create(CliTalkOptions(ckCodex, ['get_graph']));
+  try
+    t.CheckOutput := 'Logged in using ChatGPT';
+    t.FeaturesOutput := FEATURES;
+    t.HelpOutput := '      --no-subagents'#10;
+    t.TurnOutput := CODEX_TURN;
+    r := t.Turn('hello', URL, 'the-token', OnEvent);
+    Check(r.State = ctReady, r.Error);
+    Check(PosEx(' --no-subagents ', t.Command) > 0, t.Command);
+    r := t.Turn('again', URL, 'the-token', OnEvent);
+    Check(PosEx('--no-subagents', t.Command) = 0, t.Command);
   finally
     t.Free;
   end;

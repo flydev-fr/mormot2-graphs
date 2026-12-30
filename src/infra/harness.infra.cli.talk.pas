@@ -136,6 +136,7 @@ type
     fFolder: TFileName;
     fSession: RawUtf8;
     fFeatures: TRawUtf8DynArray;
+    fKnowsAlone: boolean;
     /// overriden by the tests, which play a program
     function Run(const aCommand: RawUtf8; const aInput: RawByteString;
       const aVariables: TRawUtf8DynArray; aTimeoutMs: cardinal;
@@ -187,10 +188,12 @@ function CliTalkName(aKind: TCliKind): RawUtf8;
 
 /// the command line of a turn, to be executed by the system shell
 // - aSession is '' for the first one, and aFeatures what CodexFeatures gave
+// - aKnowsAlone if this version of codex has --no-subagents
 // - the token is not there: only the name of its variable
 // - raise ECliProposer on unsupported or unsafe options
 function CliTalkCommand(const aOptions: TCliTalkOptions; const aSession,
-  aUrl: RawUtf8; const aFeatures: TRawUtf8DynArray): RawUtf8;
+  aUrl: RawUtf8; const aFeatures: TRawUtf8DynArray;
+  aKnowsAlone: boolean = false): RawUtf8;
 
 /// the content of CLI_TALK_FILE, which has the name of the variable of the
 // token but never the token
@@ -242,7 +245,8 @@ begin
 end;
 
 function CliTalkCommand(const aOptions: TCliTalkOptions; const aSession,
-  aUrl: RawUtf8; const aFeatures: TRawUtf8DynArray): RawUtf8;
+  aUrl: RawUtf8; const aFeatures: TRawUtf8DynArray;
+  aKnowsAlone: boolean): RawUtf8;
 var
   i: PtrInt;
 begin
@@ -281,11 +285,15 @@ begin
   begin
     result := 'codex exec ';
     if aSession <> '' then
-      Append(result, ['resume ', aSession, ' ']);
+      Append(result, ['resume ', aSession, ' '])
+    else if aKnowsAlone then
+      // refused with resume: the session remembers it
+      Append(result, '--no-subagents ');
     // resume has no option for the sandbox: it is told with -c in both
     Append(result, '--json --ignore-user-config --ignore-rules ' +
       '--skip-git-repo-check -c sandbox_mode=read-only ' +
-      '-c approval_policy=never -c web_search=disabled');
+      '-c approval_policy=never -c web_search=disabled ' +
+      '-c skills.include_instructions=false');
     for i := 0 to high(aFeatures) do
       Append(result, ' --disable ', aFeatures[i]);
     // what asks a user would be refused, since nobody is there: only the
@@ -556,7 +564,12 @@ begin
           (kind <> '') then
   begin
     // a tool of its own which could not be turned off: the user sees it
-    CallStarts(id, kind, VariantSaveJson(variant(aItem^)));
+    // - codex.exec is a script which calls the tools of the server: these
+    // calls are told too, each as its own item
+    name := kind;
+    if kind = 'tool_call' then
+      name := Join(['codex.', aItem^.U['tool']]);
+    CallStarts(id, name, VariantSaveJson(variant(aItem^)));
     if aCompleted then
       CallEnds(id, aItem^.U['aggregated_output'],
         aItem^.U['status'] = 'failed');
@@ -775,6 +788,11 @@ begin
             // it could then run commands: it is not started
             turn.State := ctFailed;
             turn.Error := 'its own tools could not be turned off';
+          end
+          else
+          begin
+            r := Run('codex exec --help', '', vars, CHECK_MS, aCancel, nil);
+            fKnowsAlone := PosEx('--no-subagents', r.Output) > 0;
           end;
         end;
       end;
@@ -831,8 +849,8 @@ begin
         AddRawUtf8(vars, Join([CLI_TALK_TOKEN, '=', aToken]));
         if o.ConfigDir <> '' then
           AddRawUtf8(vars, CliVariable(o));
-        r := Run(CliTalkCommand(fOptions, fSession, aUrl, fFeatures), aMessage,
-          vars, fOptions.TimeoutMs, aCancel, reader.OnText);
+        r := Run(CliTalkCommand(fOptions, fSession, aUrl, fFeatures,
+          fKnowsAlone), aMessage, vars, fOptions.TimeoutMs, aCancel, reader.OnText);
         reader.OnText(#10); // the last line may have no end
         result := reader.Turn;
         case r.State of
