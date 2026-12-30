@@ -36,6 +36,10 @@ uses
   harness.dom.graph.store,
   harness.dom.graph.version;
 
+const
+  /// a user writes a graph which another one keeps for itself
+  GRAPH_TAKEN = 'The name [%] is taken: choose another one';
+
 type
   /// who changes a graph, and which version of it was read before
   TGraphBy = record
@@ -46,6 +50,10 @@ type
     /// the version which was read, or GRAPH_ANY_VERSION
     // - 0 for a graph which is not stored yet
     Base: integer;
+    /// who owns a graph which is not stored yet, and sees no graph which
+    // another user keeps for itself
+    // - '' for who sees them all, and writes graphs which belong to nobody
+    Owner: RawUtf8;
   end;
 
   /// changes the stored graphs
@@ -106,7 +114,7 @@ type
 
 /// who changes a graph, for the methods of TGraphWriter
 function GraphBy(const aAuthor: RawUtf8; const aOrigin: RawUtf8 = '';
-  aBase: integer = GRAPH_ANY_VERSION): TGraphBy;
+  aBase: integer = GRAPH_ANY_VERSION; const aOwner: RawUtf8 = ''): TGraphBy;
 
 /// raise EGraph if a graph is not at the version which its writer read
 // - aVersion is 0 for a graph which was never written, or is not stored:
@@ -117,7 +125,8 @@ procedure CheckGraphBase(const aName: RawUtf8; aStored: boolean;
 
 implementation
 
-function GraphBy(const aAuthor, aOrigin: RawUtf8; aBase: integer): TGraphBy;
+function GraphBy(const aAuthor, aOrigin: RawUtf8; aBase: integer;
+  const aOwner: RawUtf8): TGraphBy;
 begin
   result.Author := aAuthor;
   result.Origin := TrimU(aOrigin);
@@ -125,6 +134,7 @@ begin
     result.Origin := GRAPH_EDITOR;
   Utf8TruncateToLength(result.Origin, GRAPH_ORIGIN_MAX);
   result.Base := aBase;
+  result.Owner := aOwner;
 end;
 
 procedure CheckGraphBase(const aName: RawUtf8; aStored: boolean;
@@ -254,7 +264,15 @@ var
 begin
   graph := TOrmGraph.Create;
   try
-    fVersions.Current(aName, graph);
+    if not fVersions.Current(aName, graph) then
+      // stored with the graph: nobody else ever sees it before
+      graph.Owner := aBy.Owner
+    else if (aBy.Owner <> '') and
+            (graph.Owner <> '') and
+            not graph.Shared and
+            not IdemPropNameU(graph.Owner, aBy.Owner) then
+      // it may have been stored since the caller looked at this name
+      EGraph.RaiseUtf8(GRAPH_TAKEN, [aName]);
     CheckBase(aName, graph, aBy.Base);
     // what a user writes is approved - an agent takes nothing back from what
     // is there by writing it again

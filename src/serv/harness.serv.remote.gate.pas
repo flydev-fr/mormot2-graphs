@@ -373,19 +373,19 @@ function TGraphGate.SaveVersion(const aName: RawUtf8; const aGraph: variant;
   aBase: integer; const aOrigin: RawUtf8): integer;
 var
   user, owner: RawUtf8;
-  admin, shared, known: boolean;
+  admin: boolean;
 begin
   Who(user, admin);
-  known := fGraphs.GraphOwner(aName, owner, shared);
   if not Sees(user, admin, aName) then
-    EGraph.RaiseUtf8('The name [%] is taken: choose another one', [aName]);
-  if not admin then
-    NeedCalled(user, aGraph);
-  result := fService.Writer.Save(aName, aGraph, GraphBy(user, aOrigin, aBase));
+    EGraph.RaiseUtf8(GRAPH_TAKEN, [aName]);
   // what an administrator writes first is for everyone, until it says no
-  if not known and
-     not admin then
-    fGraphs.SetGraphOwner(aName, user, {shared=}false);
+  if not admin then
+  begin
+    NeedCalled(user, aGraph);
+    owner := user;
+  end;
+  result := fService.Writer.Save(aName, aGraph,
+    GraphBy(user, aOrigin, aBase, owner));
 end;
 
 function TGraphGate.Load(const aName: RawUtf8): variant;

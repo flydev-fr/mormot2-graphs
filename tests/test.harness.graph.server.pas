@@ -18,6 +18,8 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.ports,
+  harness.dom.graph.version,
+  harness.app.graph.version,
   harness.app.subgraph,
   harness.app.secrets,
   harness.serv.remote,
@@ -483,8 +485,14 @@ begin
       Check(Listed(i, 'common')^.B['shared']);
       Check(Listed(i, 'common')^.B['canShare'] = (i = ADAM));
     end;
-    // what an editor writes is its own
+    // what an editor writes is its own, from the only write which stores it
+    Check(fDb.Orm.Execute('create trigger OnlyOne before update on Graph ' +
+      'begin select raise(abort,''another write''); end'));
+    Check(fDb.Orm.Execute('create trigger Owned before insert on Graph when ' +
+      'new.Owner<>''edith'' begin select raise(abort,''of nobody''); end'));
     svc[EDITH].Save('hers', def);
+    Check(fDb.Orm.Execute('drop trigger Owned'));
+    Check(fDb.Orm.Execute('drop trigger OnlyOne'));
     Check(Listed(EDITH, 'hers') <> nil);
     CheckEqual(Listed(EDITH, 'hers')^.U['owner'], 'edith');
     Check(not Listed(EDITH, 'hers')^.B['shared']);
@@ -503,6 +511,16 @@ begin
     Check(Refused(ERIC, 0, 'hers', 'Unknown graph'), 'start');
     Check(Refused(OMAR, 0, 'hers', 'Unknown graph'), 'start as an operator');
     Check(Refused(ERIC, 1, 'hers', 'is taken'), 'save');
+    // even if it was stored after the server looked at this name
+    try
+      impl.Writer.Save('hers', def, GraphBy('eric', '', GRAPH_ANY_VERSION,
+        'eric'));
+      Check(false, 'taken meanwhile');
+    except
+      on E: EGraph do
+        Check(PosEx('is taken', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(Listed(EDITH, 'hers')^.U['owner'], 'edith');
     Check(Refused(ERIC, 2, 'hers', 'Unknown graph'), 'activate');
     Check(Refused(ERIC, 3, 'hers', 'Unknown graph'), 'share');
     Check(Refused(ERIC, 7, 'hers', 'Unknown graph'), 'start a draft');
