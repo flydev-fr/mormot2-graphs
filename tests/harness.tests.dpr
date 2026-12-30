@@ -23,7 +23,16 @@ uses
   test.harness.native,
   test.harness.cli,
   test.harness.monitor,
-  test.harness.graph;
+  test.harness.graph,
+  test.harness.graph.nodes,
+  test.harness.graph.agents,
+  test.harness.graph.mcp,
+  test.harness.graph.service,
+  test.harness.graph.runs,
+  test.harness.graph.triggers,
+  test.harness.graph.secrets,
+  test.harness.graph.server,
+  test.harness.graph.daemon;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -52,7 +61,9 @@ end;
 
 procedure THarnessTests.Orchestration;
 begin
-  AddCase([TTestFlow, TTestGraph]);
+  AddCase([TTestFlow, TTestGraph, TTestGraphNodes, TTestGraphAgents,
+    TTestGraphMcp, TTestGraphService, TTestGraphRuns, TTestGraphTriggers,
+    TTestGraphSecrets, TTestGraphServer, TTestGraphDaemon]);
 end;
 
 procedure THarnessTests.Improvement;
