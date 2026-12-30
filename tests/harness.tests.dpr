@@ -37,7 +37,8 @@ uses
   test.harness.graph.server,
   test.harness.graph.daemon,
   test.harness.graph.mcp.server,
-  test.harness.graph.mcp.write;
+  test.harness.graph.mcp.write,
+  test.harness.graph.mcp.toolbox;
 
 type
   THarnessTests = class(TSynTestsLogged)
@@ -70,7 +71,7 @@ begin
     TTestGraphMcp, TTestGraphService, TTestGraphVersions, TTestGraphApproval,
     TTestGraphRuns, TTestGraphTriggers, TTestGraphSecrets, TTestGraphServer,
     TTestGraphDaemon, TTestGraphMcpServer,
-    TTestGraphMcpWrite]);
+    TTestGraphMcpWrite, TTestGraphMcpToolbox]);
 end;
 
 procedure THarnessTests.Improvement;
