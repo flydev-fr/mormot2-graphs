@@ -360,6 +360,7 @@ var
   s: PtrInt;
   prefix: RawUtf8;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(dvArray);
   prefix := aGraph + '/';
   fPollLock.Lock;

@@ -816,6 +816,7 @@ var
   doc: PDocVariantData;
   i, j, n: PtrInt;
 begin
+  VarClear(result);
   TDocVariantData(result).InitFast(dvArray);
   if fMaster = '' then
     exit;

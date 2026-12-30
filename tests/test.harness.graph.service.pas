@@ -47,12 +47,47 @@ type
     procedure PruneSessions;
     procedure Trimming;
     procedure Hardening;
+    procedure VoidResults;
   end;
 
 
 implementation
 
 { TTestGraphService }
+
+procedure TTestGraphService.VoidResults;
+var
+  svc: IGraphService;
+  held: RawUtf8;
+  v: variant;
+
+  // how many values have this text
+  function Holders: integer;
+  begin
+    result := PStrCnt(PAnsiChar(pointer(held)) - _STRCNT)^;
+  end;
+
+begin
+  Open;
+  svc := TGraphService.Create(fDb, fRegistry);
+  try
+    held := FormatUtf8('a value of before %', [Random32]);
+    // what the variable of the caller had is released, not lost
+    v := _ObjFast(['held', held]);
+    CheckEqual(Holders, 2);
+    v := svc.TriggerStates('none');
+    CheckEqual(_Safe(v)^.Count, 0);
+    Check(_Safe(v)^.IsArray);
+    CheckEqual(Holders, 1);
+    v := _ObjFast(['held', held]);
+    v := svc.Credentials;
+    CheckEqual(_Safe(v)^.Count, 0);
+    CheckEqual(Holders, 1);
+  finally
+    svc := nil;
+    Close;
+  end;
+end;
 
 procedure TTestGraphService.Storage;
 var

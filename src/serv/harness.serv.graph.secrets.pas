@@ -16,6 +16,7 @@ interface
 {$I mormot.defines.inc}
 uses
   sysutils,
+  variants,
   mormot.core.base,
   mormot.core.os,
   mormot.core.variants,
@@ -139,6 +140,7 @@ end;
 
 function TGraphSecretHost.Credentials: variant;
 begin
+  VarClear(result);
   if fVault <> nil then
     result := fVault.Credentials
   else

@@ -125,6 +125,8 @@ function TGraphService.TriggerStates(const aGraph: RawUtf8): variant;
 var
   ask: TOnTriggerStates;
 begin
+  // it may still have the value of a previous call
+  VarClear(result);
   ask := fOnTriggerStates;
   if Assigned(ask) then
     result := ask(aGraph)
