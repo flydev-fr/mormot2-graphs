@@ -5,8 +5,8 @@ unit harness.infra.cli.talk;
 {
   *****************************************************************************
 
-    TCliTalk starts claude (Claude Code) or codex for each message of a user,
-    with their own login, and goes on with the same session.
+    TCliTalk starts claude (Claude Code), codex or agy (Antigravity) for each
+    message of a user, with their own login, and goes on with the same session.
 
     The program is only given the tools of one server of the Model Context
     Protocol, on this computer: its own tools are turned off as far as it
@@ -15,6 +15,13 @@ unit harness.infra.cli.talk;
     nor its credentials are read or written here: the server is told on its
     command line or in the void folder, and the token of the server is only in
     the environment of this one process.
+
+    agy has no option for that: it is given a void home folder, where none of
+    the servers, rules or settings of the user are, and it remains signed in
+    since its login is kept by the system. Its server is told by a file of the
+    void folder which has the token, for the time of the turn only, and what
+    it may do is told by the settings of the session (see CliTalkAgySettings):
+    its searches of the web are the one thing which could not be turned off.
 
   *****************************************************************************
 }
@@ -45,6 +52,11 @@ const
   CLI_TALK_FILE = 'graphs-mcp.json';
   /// the environment variable which has the token of the server
   CLI_TALK_TOKEN = 'GRAPHS_ASSISTANT_TOKEN';
+  /// the file of the void folder which has the settings of a session of agy
+  CLI_TALK_SETTINGS = 'graphs-settings.json';
+  /// the folder and the file of the void folder which tell the server to agy
+  CLI_TALK_AGY_FOLDER = '.agents';
+  CLI_TALK_AGY_FILE = 'mcp_config.json';
 
 type
   /// how a turn ended, or whether one may begin
@@ -83,6 +95,8 @@ type
     fTurn: TCliTurn;
     fSession, fServer: RawUtf8;
     fSpoke, fEnded: boolean;
+    fStep: Int64;
+    fStepText: RawUtf8;
     procedure Notify(aKind: TAgentEventKind; const aText: RawUtf8;
       const aTool: RawUtf8 = ''; const aId: RawUtf8 = '';
       aFailed: boolean = false);
@@ -91,6 +105,8 @@ type
     procedure ReadClaude(var aLine: TDocVariantData);
     procedure ReadCodex(var aLine: TDocVariantData);
     procedure ReadCodexItem(aItem: PDocVariantData; aCompleted: boolean);
+    procedure ReadAgy(var aLine: TDocVariantData);
+    procedure ReadAgyStep(aStep: PDocVariantData);
   public
     constructor Create(aKind: TCliKind; const aOnEvent: TOnAgentEvent);
     /// some more output, cut anywhere
@@ -116,11 +132,12 @@ type
 
   /// how to start the program of a conversation
   TCliTalkOptions = record
-    /// ckClaude or ckCodex
+    /// which program
     Kind: TCliKind;
     /// '' for the default model of the program
     Model: RawUtf8;
     /// optional configuration folder, i.e. which account is used
+    // - agy has none
     ConfigDir: TFileName;
     /// the tools of the server which may be called
     Tools: TRawUtf8DynArray;
@@ -213,6 +230,15 @@ function CliTalkCommand(const aOptions: TCliTalkOptions; const aSession,
 // token but never the token
 function CliTalkServerFile(const aUrl: RawUtf8): RawUtf8;
 
+/// the content of CLI_TALK_AGY_FILE: the server, its token and its tools
+// - agy replaces no variable there, so this file is deleted after the turn
+function CliTalkAgyServerFile(const aUrl: RawUtf8; const aToken: SpiUtf8;
+  const aTools: TRawUtf8DynArray): RawUtf8;
+
+/// the content of CLI_TALK_SETTINGS: only the tools of the server are allowed
+// - reading or writing a file, a command and a page are refused
+function CliTalkAgySettings: RawUtf8;
+
 /// the CODEX_FEATURES_OFF which are in the output of 'codex features list'
 // - this program refuses to start with one it does not know
 function CodexFeatures(const aOutput: RawUtf8): TRawUtf8DynArray;
@@ -224,8 +250,17 @@ const
   TALK_NAME: array[TCliKind] of RawUtf8 = (
     'Claude Code', 'Codex', 'Antigravity');
   TALK_PROGRAM: array[TCliKind] of RawUtf8 = ('claude', 'codex', 'agy');
-  TALK_CHECK: array[ckClaude .. ckCodex] of RawUtf8 = (
-    'claude auth status', 'codex login status');
+  TALK_CHECK: array[TCliKind] of RawUtf8 = (
+    'claude auth status', 'codex login status', 'agy login --status');
+  TALK_LOGIN: array[TCliKind] of RawUtf8 = (
+    'run "claude" in a terminal, then /login',
+    'run "codex login" in a terminal',
+    'run "agy login" in a terminal');
+  /// told to agy with the first message: it keeps what the tools take in
+  // files, which it may not read
+  AGY_NOTE: RawUtf8 = '(No file can be read here, the notes on the tools ' +
+    'included: do not try. Call a tool of the server directly; when an ' +
+    'argument is wrong, its error says what is expected.)'#10#10;
   CHECK_MS = 30000;
   /// the longest reason which is shown
   REASON_MAX = 400;
@@ -264,9 +299,6 @@ function CliTalkCommand(const aOptions: TCliTalkOptions; const aSession,
 var
   i: PtrInt;
 begin
-  if not (aOptions.Kind in [ckClaude, ckCodex]) then
-    ECliProposer.RaiseUtf8('% can not be given the tools of a server',
-      [CliTalkName(aOptions.Kind)]);
   if aOptions.Tools = nil then
     ECliProposer.RaiseU('Say which tools of the server may be called');
   for i := 0 to high(aOptions.Tools) do
@@ -278,7 +310,16 @@ begin
   CheckWord('address', aUrl, ['.', ':', '/']);
   for i := 0 to high(aFeatures) do
     CheckWord('feature', aFeatures[i], []);
-  if aOptions.Kind = ckClaude then
+  if aOptions.Kind = ckAgy then
+  begin
+    // --no-server: no process which stays; the message is its input
+    result := 'agy --no-server --disable-slash-commands --settings ' +
+      CLI_TALK_SETTINGS + ' --input-format stream-json ' +
+      '--output-format stream-json';
+    if aSession <> '' then
+      Append(result, ' --conversation ', aSession);
+  end
+  else if aOptions.Kind = ckClaude then
   begin
     // --tools "": none of its own; --restricted: no personal settings
     result := 'claude -p --output-format stream-json --verbose ' +
@@ -331,8 +372,37 @@ begin
   end;
   if aOptions.Model <> '' then
     Append(result, ' --model ', aOptions.Model);
-  if aOptions.Kind = ckCodex then
-    Append(result, ' -');
+  case aOptions.Kind of
+    ckCodex:
+      Append(result, ' -');
+    ckAgy:
+      Append(result, ' --print ""');
+  end;
+end;
+
+function CliTalkAgyServerFile(const aUrl: RawUtf8; const aToken: SpiUtf8;
+  const aTools: TRawUtf8DynArray): RawUtf8;
+var
+  tools: variant;
+  i: PtrInt;
+begin
+  tools := _Arr([]);
+  for i := 0 to high(aTools) do
+    _Safe(tools)^.AddItem(aTools[i]);
+  result := JsonEncode(['mcpServers', '{', CLI_TALK_SERVER, '{',
+    'serverUrl', aUrl, 'headers', '{',
+    'Authorization', Join(['Bearer ', aToken]), '}',
+    'enabledTools', tools, '}', '}']);
+end;
+
+function CliTalkAgySettings: RawUtf8;
+begin
+  // a denial wins over what is allowed, and a file may be read from anywhere
+  // if it is not denied
+  result := JsonEncode(['permissions', '{',
+    'allow', '[', 'mcp(' + CLI_TALK_SERVER + '/*)', ']',
+    'deny', '[', 'read_file(*)', 'write_file(*)', 'command(*)',
+      'execute_url(*)', 'read_url(*)', ']', '}']);
 end;
 
 function CliTalkServerFile(const aUrl: RawUtf8): RawUtf8;
@@ -447,10 +517,14 @@ begin
   {%H-}line.Init; // a local variable is not initialized by Delphi
   if not line.InitJson(TrimU(aLine), JSON_FAST_FLOAT) then
     exit;
-  if fKind = ckClaude then
-    ReadClaude(line)
-  else
-    ReadCodex(line);
+  case fKind of
+    ckClaude:
+      ReadClaude(line);
+    ckCodex:
+      ReadCodex(line);
+    ckAgy:
+      ReadAgy(line);
+  end;
 end;
 
 /// the text of what a tool gave: a string, or blocks of text
@@ -630,6 +704,92 @@ begin
     fTurn.Error := aLine.U['message'];
 end;
 
+procedure TCliTalkReader.ReadAgyStep(aStep: PDocVariantData);
+var
+  kind, state, id, name, text: RawUtf8;
+  info, params: PDocVariantData;
+  index: Int64;
+begin
+  kind := aStep^.U['step_type'];
+  state := aStep^.U['state'];
+  index := aStep^.I['step_index'];
+  if kind = 'agent_response' then
+  begin
+    if index <> fStep then
+    begin
+      fStep := index;
+      fStepText := '';
+    end;
+    text := aStep^.U['text_delta'];
+    if text <> '' then
+    begin
+      Append(fStepText, text);
+      Notify(aeText, text);
+    end;
+    if state = 'DONE' then
+    begin
+      if TrimU(fStepText) <> '' then
+        Notify(aeAnswer, fStepText);
+      fStepText := '';
+    end;
+  end
+  else if kind = 'tool' then
+  begin
+    info := aStep^.O['tool_info'];
+    params := info^.O['parameters'];
+    name := aStep^.U['tool_name'];
+    // it first looks for what it wrote of the tools of the server, in vain
+    if (name = 'read_file') and
+       (PosEx('antigravity-cli', params^.U['Path']) > 0) then
+      exit;
+    Int64ToUtf8(index, id);
+    if name = 'call_mcp_tool' then
+    begin
+      name := params^.U['ToolName'];
+      if params^.U['ServerName'] <> CLI_TALK_SERVER then
+        name := Join([params^.U['ServerName'], '.', name]);
+      CallStarts(id, name, VariantSaveJson(params^.GetValueOrNull('Arguments')));
+    end
+    else
+      // a tool of its own: the user sees it, refused or not
+      CallStarts(id, Join(['agy.', name]), VariantSaveJson(variant(params^)));
+    if state = 'DONE' then
+      CallEnds(id, info^.U['output'], false)
+    else if state = 'ERROR' then
+      CallEnds(id, info^.O['error']^.U['message'], true);
+  end;
+end;
+
+procedure TCliTalkReader.ReadAgy(var aLine: TDocVariantData);
+var
+  kind: RawUtf8;
+  item, usage: PDocVariantData;
+begin
+  kind := aLine.U['event'];
+  if kind = 'init' then
+    fSession := aLine.U['conversation_id']
+  else if kind = 'step_update' then
+    ReadAgyStep(aLine.O['step_update'])
+  else if kind = 'result' then
+  begin
+    fEnded := true;
+    item := aLine.O['result'];
+    if item^.U['conversation_id'] <> '' then
+      fSession := item^.U['conversation_id'];
+    usage := item^.O['usage'];
+    fTurn.PromptTokens := usage^.I['input_tokens'] +
+      usage^.I['cache_read_tokens'];
+    fTurn.CompletionTokens := usage^.I['output_tokens'] +
+      usage^.I['thinking_tokens'];
+    if item^.U['status'] <> 'SUCCESS' then
+    begin
+      fTurn.Error := item^.U['error'];
+      if fTurn.Error = '' then
+        fTurn.Error := item^.U['status'];
+    end;
+  end;
+end;
+
 
 { TCliTalk }
 
@@ -697,7 +857,8 @@ var
 begin
   runner := TProcessRunner.Create;
   try
-    runner.UserProfile := true; // it has its own login
+    // it has its own login - which agy keeps without its home folder
+    runner.UserProfile := fOptions.Kind <> ckAgy;
     runner.SplitErrors := true;
     runner.MaxOutput := 16 shl 20;
     runner.Variables := aVariables;
@@ -739,12 +900,8 @@ begin
       FormatUtf8('% is not installed on this computer, or its folder is not ' +
         'in the PATH', [name], aTurn.Error);
     ctSignedOut:
-      if fOptions.Kind = ckCodex then
-        FormatUtf8('% is not signed in: run "codex login" in a terminal',
-          [name], aTurn.Error)
-      else
-        FormatUtf8('% is not signed in: run "claude" in a terminal, then ' +
-          '/login', [name], aTurn.Error);
+      FormatUtf8('% is not signed in: %', [name, TALK_LOGIN[fOptions.Kind]],
+        aTurn.Error);
     ctCancelled:
       aTurn.Error := 'Stopped';
     ctTimeout:
@@ -807,7 +964,14 @@ var
 begin
   if not Asked(TALK_CHECK[fOptions.Kind], WHAT, aVariables, aCancel, aTurn, r) then
     exit;
-  if fOptions.Kind = ckClaude then
+  if fOptions.Kind = ckAgy then
+  begin
+    // it only tells it by how it ends
+    known := true;
+    if r.ExitCode = 1 then
+      aTurn.State := ctSignedOut;
+  end
+  else if fOptions.Kind = ckClaude then
   begin
     // it ends with 1 when it says that there is no login
     {%H-}said.Init;
@@ -911,9 +1075,11 @@ var
   r: TProcessResult;
   o: TCliOptions;
   vars: TRawUtf8DynArray;
-  why: RawUtf8;
+  why, said: RawUtf8;
+  work, secret: TFileName;
   i: PtrInt;
 begin
+  secret := '';
   Finalize(result);
   FillCharFast(result, SizeOf(result), 0);
   if (fOptions.Kind = ckCodex) and
@@ -938,16 +1104,29 @@ begin
       begin
         if fFolder = '' then
           fFolder := NewTemporaryFolder;
+        work := EnsureDirectoryExists(fFolder + 'work');
         if fOptions.Kind = ckClaude then
-          FileFromString(CliTalkServerFile(aUrl),
-            EnsureDirectoryExists(fFolder + 'work') + CLI_TALK_FILE);
+          FileFromString(CliTalkServerFile(aUrl), work + CLI_TALK_FILE)
+        else if fOptions.Kind = ckAgy then
+        begin
+          FileFromString(CliTalkAgySettings, work + CLI_TALK_SETTINGS);
+          secret := EnsureDirectoryExists(work + CLI_TALK_AGY_FOLDER) +
+            CLI_TALK_AGY_FILE;
+          FileFromString(CliTalkAgyServerFile(aUrl, aToken, fOptions.Tools),
+            secret);
+        end;
         o := CliOptions(fOptions.Kind);
         o.ConfigDir := fOptions.ConfigDir;
         AddRawUtf8(vars, Join([CLI_TALK_TOKEN, '=', aToken]));
         if o.ConfigDir <> '' then
           AddRawUtf8(vars, CliVariable(o));
+        said := aMessage;
+        if (fOptions.Kind = ckAgy) and
+           (fSession = '') then
+          said := Join([AGY_NOTE, aMessage]);
         r := Run(CliTalkCommand(fOptions, fSession, aUrl, fFeatures,
-          fKnowsAlone), aMessage, vars, fOptions.TimeoutMs, aCancel, reader.OnText);
+          fKnowsAlone), CliInput(fOptions.Kind, said), vars,
+          fOptions.TimeoutMs, aCancel, reader.OnText);
         reader.OnText(#10); // the last line may have no end
         result := reader.Turn;
         case r.State of
@@ -978,6 +1157,8 @@ begin
     end;
     Explain(result, r.Errors);
   finally
+    if secret <> '' then
+      DeleteFile(secret);
     for i := 0 to high(vars) do
       FillZero(vars[i]);
     reader.Free;

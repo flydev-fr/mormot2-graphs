@@ -39,7 +39,10 @@ type
     /// cancelled while the features are asked, which still end well
     CancelFeatures: ICancelToken;
     Command, Input, Variables: RawUtf8;
+    /// the files of the void folder which agy reads, as they are in a turn
+    ServerFile, SettingsFile: RawUtf8;
     Turns: integer;
+    function ServerFileName: TFileName;
   end;
 
   /// a conversation with a real process, which is no agent
@@ -65,6 +68,7 @@ type
     procedure Commands;
     procedure Claude;
     procedure Codex;
+    procedure Agy;
     procedure Turns;
     procedure Unfinished;
     procedure SignedIn;
@@ -134,6 +138,12 @@ begin
   result := not Missing;
 end;
 
+function TPlayedTalk.ServerFileName: TFileName;
+begin
+  result := fFolder + 'work' + PathDelim + CLI_TALK_AGY_FOLDER + PathDelim +
+    CLI_TALK_AGY_FILE;
+end;
+
 function TPlayedTalk.Run(const aCommand: RawUtf8; const aInput: RawByteString;
   const aVariables: TRawUtf8DynArray; aTimeoutMs: cardinal;
   const aCancel: ICancelToken; const aOnText: TOnProcessText): TProcessResult;
@@ -142,7 +152,7 @@ var
 begin
   Finalize(result);
   FillCharFast(result, SizeOf(result), 0);
-  if PosEx(' status', aCommand) > 0 then
+  if PosEx('status', aCommand) > 0 then
   begin
     result.Output := CheckOutput;
     result.ExitCode := CheckExit;
@@ -167,6 +177,9 @@ begin
     Command := aCommand;
     Input := aInput;
     Variables := RawUtf8ArrayToCsv(aVariables, '|');
+    ServerFile := StringFromFile(ServerFileName);
+    SettingsFile := StringFromFile(fFolder + 'work' + PathDelim +
+      CLI_TALK_SETTINGS);
     result.Output := TurnOutput;
     result.Errors := TurnErrors;
     result.ExitCode := TurnExit;
@@ -256,8 +269,36 @@ begin
     o.Tools := TRawUtf8DynArrayFrom(['a"b']);
     Refused(o, '');
   end;
-  o := CliTalkOptions(ckAgy, ['get_graph']);
+  // agy is told its server and what it may do by two files
+  o := CliTalkOptions(ckAgy, ['get_graph', 'patch_graph']);
+  cmd := CliTalkCommand(o, '', URL, nil);
+  Check(StartWithExact(cmd, 'agy --no-server --disable-slash-commands '));
+  Check(PosEx(' --settings ' + CLI_TALK_SETTINGS + ' ', cmd) > 0);
+  Check(PosEx(' --input-format stream-json --output-format stream-json',
+    cmd) > 0);
+  Check(PosEx('--conversation', cmd) = 0);
+  Check(PosEx(URL, cmd) = 0, 'it is in the file');
+  Check(EndWithExact(cmd, ' --print ""'));
+  cmd := CliTalkCommand(o, 'f181-7e15', URL, nil);
+  Check(PosEx(' --conversation f181-7e15 ', cmd) > 0, cmd);
+  o.Model := 'big-1.5';
+  Check(EndWithExact(CliTalkCommand(o, '', URL, nil),
+    ' --model big-1.5 --print ""'));
+  o.Model := 'x & calc';
   Refused(o, '');
+  o.Model := '';
+  Refused(o, 'a b');
+  o.Tools := nil;
+  Refused(o, '');
+  cmd := CliTalkAgyServerFile(URL, 'the-token', ['get_graph', 'patch_graph']);
+  Check(PosEx('"serverUrl":"' + URL + '"', cmd) > 0, cmd);
+  Check(PosEx('"Authorization":"Bearer the-token"', cmd) > 0, cmd);
+  // the server may have more tools: only the ones of the caller are enabled
+  Check(PosEx('"enabledTools":["get_graph","patch_graph"]', cmd) > 0, cmd);
+  cmd := CliTalkAgySettings;
+  Check(PosEx('"allow":["mcp(graphs/*)"]', cmd) > 0, cmd);
+  Check(PosEx('"deny":["read_file(*)","write_file(*)","command(*)",' +
+    '"execute_url(*)","read_url(*)"]', cmd) > 0, cmd);
   // claude has no tool of its own
   o := CliTalkOptions(ckClaude, ['get_graph', 'patch_graph']);
   cmd := CliTalkCommand(o, '5f-1', URL, nil);
@@ -357,6 +398,130 @@ begin
     Check(PosEx('call codex.exec<', fEvents) = 1, fEvents);
   finally
     r.Free;
+  end;
+end;
+
+procedure TTestCliTalk.Agy;
+const
+  ID = '"conversation_id":"f181-7e15"';
+  STEP = '{"event":"step_update","step_update":{' + ID + ',"step_index":';
+  // as agy 1.6.4 wrote them
+  AGY_TURN: RawUtf8 =
+    '{"event":"init",' + ID + ',"init":{"cwd":"c:\\x","tools":' +
+      '["call_mcp_tool","run_command"],"permission_mode":"request-review"}}'#10 +
+    STEP + '0,"state":"DONE","step_type":"user_input"}}'#10 +
+    STEP + '3,"state":"ACTIVE","step_type":"tool","tool_name":"read_file",' +
+      '"tool_info":{"name":"read_file","parameters":{"Path":' +
+      '"c:\\h\\.gemini\\antigravity-cli\\mcp\\graphs\\get_graph.json"}}}}'#10 +
+    STEP + '3,"state":"ERROR","step_type":"tool","tool_name":"read_file",' +
+      '"tool_info":{"name":"read_file","parameters":{"Path":' +
+      '"c:\\h\\.gemini\\antigravity-cli\\mcp\\graphs\\get_graph.json"},' +
+      '"error":{"type":"TOOL_ERROR","message":"Permission denied"}}}}'#10 +
+    STEP + '5,"state":"ACTIVE","step_type":"tool","tool_name":' +
+      '"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":' +
+      '{"Arguments":{"name":"a"},"ServerName":"graphs","ToolName":' +
+      '"get_graph"}}}}'#10 +
+    STEP + '5,"state":"DONE","step_type":"tool","tool_name":' +
+      '"call_mcp_tool","duration_seconds":0.7,"tool_info":{"name":' +
+      '"call_mcp_tool","parameters":{"Arguments":{"name":"a"},"ServerName":' +
+      '"graphs","ToolName":"get_graph"},"output":"{\"name\":\"a\"}"}}}'#10 +
+    STEP + '7,"state":"ACTIVE","step_type":"tool","tool_name":' +
+      '"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":' +
+      '{"Arguments":{"name":"a"},"ServerName":"graphs","ToolName":' +
+      '"run_graph"}}}}'#10 +
+    STEP + '7,"state":"ERROR","step_type":"tool","tool_name":' +
+      '"call_mcp_tool","tool_info":{"name":"call_mcp_tool","parameters":' +
+      '{"Arguments":{"name":"a"},"ServerName":"graphs","ToolName":' +
+      '"run_graph"},"error":{"type":"TOOL_ERROR","message":"not enabled"}}}}'#10 +
+    STEP + '9,"state":"ACTIVE","step_type":"agent_response",' +
+      '"text_delta":"do"}}'#10 +
+    STEP + '9,"state":"ACTIVE","step_type":"agent_response",' +
+      '"text_delta":"ne"}}'#10 +
+    STEP + '9,"state":"DONE","step_type":"agent_response","text_delta":"",' +
+      '"usage":{"input_tokens":90,"output_tokens":5}}}'#10 +
+    '{"event":"result","result":{' + ID + ',"status":"SUCCESS","response":' +
+      '"done","num_turns":1,"usage":{"input_tokens":90,"output_tokens":5,' +
+      '"thinking_tokens":2,"cache_read_tokens":10,"total_tokens":107}}}';
+var
+  r: TCliTalkReader;
+  t: TPlayedTalk;
+  turn: TCliTurn;
+  o: TCliTalkOptions;
+  why: RawUtf8;
+begin
+  fEvents := '';
+  r := TCliTalkReader.Create(ckAgy, OnEvent);
+  try
+    r.OnText('warning: some notice'#13#10 + AGY_TURN + #10);
+    // what it reads of its own notes on the tools is not told
+    CheckEqual(fEvents,
+      'call get_graph<{"name":"a"}>'#10'result get_graph<{"name":"a"}>'#10 +
+      'call run_graph<{"name":"a"}>'#10'result run_graph<not enabled>!'#10 +
+      'text <do>'#10'text <ne>'#10'answer <done>'#10);
+    CheckEqual(r.Session, 'f181-7e15');
+    Check(r.Ended);
+    CheckEqual(r.Turn.PromptTokens, 100);
+    CheckEqual(r.Turn.CompletionTokens, 7);
+    CheckEqual(r.Turn.Error, '');
+    // what it does by itself is not hidden, nor the server of someone else
+    fEvents := '';
+    r.OnLine(STEP + '11,"state":"ERROR","step_type":"tool","tool_name":' +
+      '"run_command","tool_info":{"parameters":{"CommandLine":"dir"},' +
+      '"error":{"message":"Permission denied for command(dir)"}}}}');
+    CheckEqual(fEvents, 'call agy.run_command<{"CommandLine":"dir"}>'#10 +
+      'result agy.run_command<Permission denied for command(dir)>!'#10);
+    fEvents := '';
+    r.OnLine(STEP + '13,"state":"ACTIVE","step_type":"tool","tool_name":' +
+      '"call_mcp_tool","tool_info":{"parameters":{"Arguments":{},' +
+      '"ServerName":"other","ToolName":"search"}}}}');
+    CheckEqual(fEvents, 'call other.search<{}>'#10);
+    r.OnLine('{"event":"result","result":{"status":"ERROR","error":"no quota"}}');
+    CheckEqual(r.Turn.Error, 'no quota');
+  finally
+    r.Free;
+  end;
+  // a turn: the token is in a file for its time only, in a home of its own
+  t := TPlayedTalk.Create(CliTalkOptions(ckAgy, ['get_graph']));
+  try
+    t.TurnOutput := AGY_TURN;
+    fEvents := '';
+    turn := t.Turn('what is "a"?', URL, 'the-token', OnEvent);
+    Check(turn.State = ctReady, turn.Error);
+    // told once that it can not read what it wrote of the tools
+    Check(StartWithExact(t.Input,
+      '{"event":"user","message":{"content":"(No file can be read here'), t.Input);
+    Check(EndWithExact(t.Input, '\n\nwhat is \"a\"?"}}'#10), t.Input);
+    Check(PosEx('"Authorization":"Bearer the-token"', t.ServerFile) > 0);
+    Check(PosEx('"enabledTools":["get_graph"]', t.ServerFile) > 0);
+    CheckEqual(t.SettingsFile, CliTalkAgySettings);
+    Check(not FileExists(t.ServerFileName), 'the token does not stay');
+    Check(PosEx('the-token', t.Command) = 0);
+    CheckEqual(t.Session, 'f181-7e15');
+    turn := t.Turn('and then?', URL, 'the-token', OnEvent);
+    Check(PosEx(' --conversation f181-7e15 ', t.Command) > 0, t.Command);
+    CheckEqual(t.Input, '{"event":"user","message":{"content":"and then?"}}'#10);
+    // whether it has a login is only told by how it ends
+    t.CheckOutput := 'Signed in as ada@example.org';
+    Check(t.Check(why) = ctReady);
+    t.CheckExit := 1;
+    Check(t.Check(why) = ctSignedOut);
+    Check(PosEx('run "agy login" in a terminal', why) > 0, why);
+    Check(PosEx('ada', why) = 0, 'the account is not repeated');
+    t.CheckExit := 2;
+    Check(t.Check(why) = ctFailed);
+    Check(PosEx('exit code 2', why) > 0, why);
+  finally
+    t.Free;
+  end;
+  // it has no folder of an account
+  o := CliTalkOptions(ckAgy, ['get_graph']);
+  o.ConfigDir := Executable.ProgramFilePath;
+  try
+    TPlayedTalk.Create(o).Free;
+    Check(false, 'refused');
+  except
+    on E: Exception do
+      Check(PosEx('no configuration folder', StringToUtf8(E.Message)) > 0);
   end;
 end;
 

@@ -39,7 +39,7 @@ Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and
 | `harness.serv.graph.mcp`, `.mcp.transport`, `.mcp.tool`, `.mcp.tools`, `.mcp.write`, `.mcp.run` | the MCP server of the agents, HTTP and stdio, what a tool is, the tools which read, write and run |
 | `harness.serv.oauth`, `.oauth.login`, `.oauth.page`, `.oauth.text` | the agents of other computers: their tokens and rights, the sign-in of their users, the pages and what they say |
 | `harness.serv.graph.mcp.toolbox` | the same tools for an agent of this process, with no HTTP |
-| `harness.infra.cli.talk` | a conversation with Claude Code or Codex, which are only given the tools of one server |
+| `harness.infra.cli.talk` | a conversation with Claude Code, Codex or Antigravity, which are only given the tools of one server |
 | `harness.app.graph.guard`, `.graph.mask`, `.graph.patch` | what a graph written by an agent may execute, what is hidden to it, the operations which change a graph |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
@@ -95,9 +95,9 @@ the `Provider`. The `Worker` and the `Judge` always use the `Provider`.
   `claude` edits files but runs no command, unless `AllowRun` is set. `codex` runs its commands in
   its own sandbox. Other environment variables, e.g. API keys, are not transmitted.
 
-`TCliTalk` (`harness.infra.cli.talk`) is a conversation with `claude` or `codex` for a user interface: one process
+`TCliTalk` (`harness.infra.cli.talk`) is a conversation with `claude`, `codex` or `agy` for a user interface: one process
 per turn, in a void folder, which goes on with the session of the turn before. `OnEvent` gives the
-answers, the text as it comes (`claude` only) and each call of a tool. The program is given the
+answers, the text as it comes (`claude` and `agy`) and each call of a tool. The program is given the
 tools of one MCP server of this computer, for this process only: nothing is written in the
 configuration of the user, and the token is only in the environment of the process. `Check` says
 without calling a model whether the program is installed and signed in; a question which was cut, or
@@ -111,7 +111,16 @@ whose answer is not known, is told as such, and nothing is then started.
   the tools, 14 without it, one with it). In version 0.179.0, `apply_patch`, the reading of the resources of its servers and a clock remain, as well as
   `exec`: a script which calls the tools, shown as `codex.exec`. By its own description it has no file, network nor
   Node. The refusal of `apply_patch` by the sandbox was not tried. It also reads the `AGENTS.md` of the user in `CODEX_HOME`.
-- both keep the sessions in their usual folder, as they do in a terminal.
+- `agy` (tried with 1.6.4) has no option to leave its tools, its other servers or the rules of the user out. It is
+  started with a void home folder: none of them is there, and it remains signed in, since the system keeps its login.
+  Its server is told by `.agents/mcp_config.json` in the void folder, with `enabledTools` and the token itself: this
+  file is deleted after each turn. The settings of the session (`--settings`) allow the tools of this server and deny
+  `read_file`, `write_file`, `command`, `execute_url` and `read_url`: a refused call is told to the model, and shown as
+  `agy.<tool>`. A file is read from anywhere when it is not denied, and a denial has no exception: so `agy` can not
+  read what it wrote of the tools either, is told so with the first message, and learns the arguments from the errors
+  of the server. Its search of the web could not be turned off. Its conversations stay in the void folder, which is
+  deleted with the `TCliTalk`.
+- `claude` and `codex` keep the sessions in their usual folder, as they do in a terminal.
 
 ## From a user interface
 
