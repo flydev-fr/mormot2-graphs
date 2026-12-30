@@ -83,7 +83,8 @@ type
     function LoadGraph(const aName: RawUtf8; out aDefinition: RawUtf8): boolean;
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
-      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean;
+      aRunByAgents: PBoolean = nil): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     procedure SaveRun(aRun: TOrmGraphRun);
@@ -98,7 +99,6 @@ type
       out aShared: boolean): boolean;
     function SetGraphOwner(const aName, aOwner: RawUtf8;
       aShared: boolean): boolean;
-    function GraphRunByAgents(const aName: RawUtf8): boolean;
     function SetGraphRunByAgents(const aName: RawUtf8;
       aAllowed: boolean): boolean;
     function PruneRuns(const aGraph: RawUtf8; aKeep: integer): integer;
@@ -440,16 +440,21 @@ begin
 end;
 
 function TGraphRepositoryOrm.LoadExecuted(const aName: RawUtf8;
-  aDraft: boolean; out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+  aDraft: boolean; out aDefinition: RawUtf8; out aToApprove: boolean;
+  aRunByAgents: PBoolean): boolean;
 var
   rec: TOrmGraph;
 begin
   aToApprove := true;
+  if aRunByAgents <> nil then
+    aRunByAgents^ := false;
   rec := TOrmGraph.Create;
   try
     result := fOrm.Retrieve('Name=?', [], [aName], rec);
     if not result then
       exit;
+    if aRunByAgents <> nil then
+      aRunByAgents^ := rec.RunByAgents;
     if aDraft and
        (rec.Draft <> '') then
     begin
@@ -770,19 +775,6 @@ begin
     rec.Owner := aOwner;
     rec.Shared := aShared;
     result := fOrm.Update(rec, 'Owner,Shared');
-  finally
-    rec.Free;
-  end;
-end;
-
-function TGraphRepositoryOrm.GraphRunByAgents(const aName: RawUtf8): boolean;
-var
-  rec: TOrmGraph;
-begin
-  rec := TOrmGraph.Create;
-  try
-    result := fOrm.Retrieve('Name=?', [], [aName], rec, 'RunByAgents') and
-              rec.RunByAgents;
   finally
     rec.Free;
   end;

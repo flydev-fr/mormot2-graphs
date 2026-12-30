@@ -30,6 +30,7 @@ type
     procedure Humans;
     procedure Recovery;
     procedure StopRace;
+    procedure PermissionRace;
     procedure ChildEvents;
     procedure ApprovalInCalledGraph;
   end;
@@ -418,7 +419,8 @@ type
     OnRun, OnGraph: TThreadMethod;
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
-      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean;
+      aRunByAgents: PBoolean = nil): boolean;
   end;
 
   TRaceDatabase = class(THarnessDatabase)
@@ -454,11 +456,13 @@ begin
 end;
 
 function TRaceGraphs.LoadExecuted(const aName: RawUtf8; aDraft: boolean;
-  out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+  out aDefinition: RawUtf8; out aToApprove: boolean;
+  aRunByAgents: PBoolean): boolean;
 var
   once: TThreadMethod;
 begin
-  result := inherited LoadExecuted(aName, aDraft, aDefinition, aToApprove);
+  result := inherited LoadExecuted(aName, aDraft, aDefinition, aToApprove,
+    aRunByAgents);
   once := OnGraph;
   OnGraph := nil;
   if Assigned(once) then
@@ -564,6 +568,54 @@ begin
     end;
   finally
     fEcho.DelayMs := 0;
+    user.Free;
+    g.Free;
+    svc := nil;
+    db.Free;
+    Close;
+  end;
+end;
+
+procedure TTestGraphRuns.PermissionRace;
+var
+  db: TRaceDatabase;
+  impl: TGraphService;
+  svc: IGraphService;
+  user: TRaceUser;
+  g: TGraphDef;
+  input: variant;
+  before: integer;
+begin
+  Open;
+  g := TGraphDef.Create;
+  db := TRaceDatabase.Create;
+  user := TRaceUser.Create({suspended=}true);
+  try
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('says', 'test.echo', '{"text":"not for an agent"}');
+    g.AddLink('t', 'out', 'says', 'in');
+    impl := TGraphService.Create(db, fRegistry);
+    svc := impl;
+    svc.Save('g', g.ToVariant);
+    // a user replaces what no agent may run, and allows what replaces it
+    user.Service := svc;
+    db.Race.OnGraph := user.Replace;
+    before := fEcho.Count;
+    try
+      impl.WaitFor(svc.StartByAgent('g', input, {draft=}false, 'mcp:a'), 10000);
+      Check(false, 'the permission is not the one of what was read');
+    except
+      on E: EGraph do
+        Check(PosEx('no user allowed it', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(fEcho.Count, before, 'not executed');
+    Check(not Assigned(db.Race.OnGraph), 'it was replaced');
+    // what is there now may be executed
+    before := svc.StartByAgent('g', input, {draft=}false, 'mcp:a');
+    Check(impl.WaitFor(before, 10000));
+    CheckEqual(_Safe(svc.Run(before))^.U['state'], 'completed');
+  finally
+    user.Service := nil;
     user.Free;
     g.Free;
     svc := nil;

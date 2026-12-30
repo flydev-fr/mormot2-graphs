@@ -117,7 +117,7 @@ end;
   (`harness.app.graph.guard`): a new way to start a graph has to load the definition and its flag at once
   (`LoadExecuted`). `ApproveVersion` is for an editor, and no tool may ever call it.
 - An agent starts an approved graph only if a user said so: `LetAgentsRun`, which no tool may call either. `Launch`
-  checks it for any origin of an agent, also when `Recover` goes on with its run. `RunByAgents` is a column of the
+  checks it for any origin of an agent (read with the definition, in one `LoadExecuted`), also when `Recover` goes on with its run. `RunByAgents` is a column of the
   graph, never a part of its versions: the fields a writer stores (`WRITTEN`) must not have it.
 - A new method changes the contract of the service: an application and a server which do not both have it refuse
   each other. Build and deploy them together.

@@ -491,6 +491,7 @@ var
   rec: TOrmGraphRun;
   json, name: RawUtf8;
   errors: TRawUtf8DynArray;
+  allowed: boolean;
 begin
   if fClosing then
     EGraph.RaiseUtf8('% is closing', [self]);
@@ -508,12 +509,12 @@ begin
         EGraph.RaiseUtf8('Run % is a run of [%]', [aRun, rec.Graph]);
     end;
     if not fDatabase.Graphs.LoadExecuted(name, aDraft, json,
-         job.ToApprove) then
+         job.ToApprove, @allowed) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
     // what nobody approved is only executed if it is harmless: see below
     if (aOrigin <> '') and
        not job.ToApprove and
-       not fDatabase.Graphs.GraphRunByAgents(name) then
+       not allowed then
       EGraph.RaiseUtf8('[%] is not started by an agent: no user allowed it. ' +
         'No tool does this: ask the user to let the agents run this graph in ' +
         'the editor, or to start it there', [name]);

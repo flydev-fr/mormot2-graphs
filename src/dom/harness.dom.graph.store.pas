@@ -183,8 +183,11 @@ type
     /// what an execution of a graph executes, and whether an agent wrote it
     // and nobody approved it since: both read at once
     // - with aDraft, its draft if it has one - false if there is no such graph
+    // - aRunByAgents is whether a user lets the agents start it: read at once
+    // too, since this permission is for what is there with it
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
-      out aDefinition: RawUtf8; out aToApprove: boolean): boolean;
+      out aDefinition: RawUtf8; out aToApprove: boolean;
+      aRunByAgents: PBoolean = nil): boolean;
     /// remove a graph with its versions, but the number of the last one: it
     // is not given again to another graph of this name
     function DeleteGraph(const aName: RawUtf8): boolean;
@@ -196,9 +199,8 @@ type
       out aShared: boolean): boolean;
     function SetGraphOwner(const aName, aOwner: RawUtf8;
       aShared: boolean): boolean;
-    /// whether a user lets the agents start a graph - false if unknown
-    function GraphRunByAgents(const aName: RawUtf8): boolean;
-    /// returns false if there is no such graph
+    /// whether the agents may start a graph: see LoadExecuted
+    // - returns false if there is no such graph
     function SetGraphRunByAgents(const aName: RawUtf8;
       aAllowed: boolean): boolean;
     /// forget the runs of a graph but its aKeep last ones, with their journal
