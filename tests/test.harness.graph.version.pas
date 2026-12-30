@@ -29,6 +29,7 @@ uses
   harness.serv.remote,
   harness.serv.remote.gate,
   harness.serv.remote.client,
+  harness.serv.daemon,
   test.harness.graph.utils;
 
 type
@@ -59,6 +60,7 @@ type
     procedure ManyWriters;
     procedure OldDatabase;
     procedure ThroughTheServer;
+    procedure KeptByTheDaemon;
   end;
 
 
@@ -758,6 +760,33 @@ begin
     end;
     server.Free;
     CloseService;
+  end;
+end;
+
+procedure TTestGraphVersions.KeptByTheDaemon;
+var
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  i: PtrInt;
+begin
+  config := TGraphDaemonConfig.Create;
+  d := nil;
+  try
+    CheckEqual(config.KeepVersions, 0, 'all of them by default');
+    config.Database := '';
+    config.KeepVersions := 2;
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath,
+      TFakeSecrets.Create);
+    for i := 1 to 4 do
+      d.Service.Save('g', Said(UInt32ToUtf8(i)));
+    CheckEqual(_Safe(d.Service.Versions('g', 0))^.Count, 4);
+    d.Idle;
+    CheckEqual(_Safe(d.Service.Versions('g', 0))^.Count, 2);
+    CheckEqual(TextOf(d.Service.LoadVersion('g', 3)), '3');
+    CheckEqual(TextOf(d.Service.Load('g')), '4');
+  finally
+    d.Free;
+    config.Free;
   end;
 end;
 

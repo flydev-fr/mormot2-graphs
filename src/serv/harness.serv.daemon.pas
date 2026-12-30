@@ -60,7 +60,7 @@ type
     fDatabase, fFiles, fModels, fListen, fUser, fPasswordEnv,
     fPasswordHash, fLog: RawUtf8;
     fWebhookListen, fReach, fSecretsKeyEnv: RawUtf8;
-    fPort, fWebhookPort, fMaxRuns, fKeepRuns: integer;
+    fPort, fWebhookPort, fMaxRuns, fKeepRuns, fKeepVersions: integer;
     fMaxUsd: double;
     fUsers: variant;
     fAllowed: TRawUtf8DynArray;
@@ -124,6 +124,9 @@ type
     /// how many runs of each graph are kept - 0 by default: all of them
     property KeepRuns: integer
       read fKeepRuns write fKeepRuns;
+    /// how many versions of each graph are kept - 0 by default: all of them
+    property KeepVersions: integer
+      read fKeepVersions write fKeepVersions;
     /// the budget of a run which has none - 0 by default: no limit
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
@@ -156,7 +159,7 @@ type
     fService: IGraphService;
     fTriggers: TGraphTriggers;
     fServer: TGraphServer;
-    fKeepRuns: integer;
+    fKeepRuns, fKeepVersions: integer;
     fLastPrune: Int64;
     fRecovered: integer;
     function UsersOf(aConfig: TGraphDaemonConfig): TGraphUserDynArray;
@@ -166,7 +169,7 @@ type
     constructor Create(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
       const aSecrets: ISecretStore = nil); reintroduce;
     destructor Destroy; override;
-    /// to be called from time to time: forget the old runs
+    /// to be called from time to time: forget the old runs and versions
     procedure Idle;
     /// the users become those of this configuration, while the server runs:
     // returns how many - what else it says is not read
@@ -419,6 +422,7 @@ begin
   if fRunner <> nil then
     fRunner.OnEvent := fImpl.AgentEvent;
   fKeepRuns := aConfig.KeepRuns;
+  fKeepVersions := aConfig.KeepVersions;
   fTriggers := TGraphTriggers.Create(fService, fDatabase.Graphs, fSecrets);
   fTriggers.Kinds := fRegistry;
   fImpl.OnTriggerStates := fTriggers.States;
@@ -465,7 +469,8 @@ procedure TGraphDaemon.Idle;
 var
   now: Int64;
 begin
-  if fKeepRuns <= 0 then
+  if (fKeepRuns <= 0) and
+     (fKeepVersions <= 0) then
     exit;
   now := GetTickCount64;
   if (fLastPrune <> 0) and
@@ -473,7 +478,10 @@ begin
     exit;
   fLastPrune := now;
   try
-    fService.Prune(fKeepRuns);
+    if fKeepRuns > 0 then
+      fService.Prune(fKeepRuns);
+    if fKeepVersions > 0 then
+      fService.PruneVersions(fKeepVersions);
   except
     // tried again later
   end;
