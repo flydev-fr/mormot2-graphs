@@ -10,3 +10,4 @@ __recovery/
 *.local
 *.db
 *.db-*
+AGENTS.local.md

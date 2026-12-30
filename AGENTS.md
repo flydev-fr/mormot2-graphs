@@ -1,7 +1,7 @@
-# harness2-pascal — guide for an agent working here
+# mormot2-graphs — guide for an agent working here
 
 The engine of agents and of graphs of nodes, over mORMot 2 and mormot2-ai. Its user interface is
-`C:\dev\projets\adw-pascal` (`demo/harnessui.lpr`, which links this engine in its process), with its own guide
+`../adw-pascal` (`demo/harnessui.lpr`, which links this engine in its process), with its own guide
 `../adw-pascal/AGENTS.md`: read its "Working with the user" and "Hard rules", they hold here too.
 `README.md` is the reference of what exists; this file is how to work on it.
 
@@ -38,11 +38,10 @@ and never uses the unit it was cut from.
 `build.local.ps1` (untracked) sets `$env:mormot2ai` and `$env:fpc3`; `$env:mormot2` is the `src` of mORMot 2.
 
 ```powershell
-cd C:\dev\projets\harness2-pascal
 .\build.ps1 -Compiler fpc -NoRun *>&1 | Select-String 'Error|Fatal|rror:'      # Windows tests
 .\tools\suite.ps1 -Times 2                                                     # the whole suite, twice
 .\build.ps1 -Compiler linux -NoRun *>&1 | Select-String 'Error|Fatal|rror:'    # Linux tests, through WSL
-wsl -e timeout 300 /mnt/c/dev/projets/harness2-pascal/bin/linux/harness.tests | Select-String 'Total assertions failed for all'
+wsl -e timeout 500 <this folder under /mnt>/bin/linux/harness.tests | Select-String 'Total assertions failed for all'
 .\bin\fpc\harness.tests.exe --noenter --test TTestGraphRuns --verbose          # with a log of everything, beside the program
 .\build.ps1 -Compiler fpc -NoRun -Project src/serv/graphd.dpr                  # the daemon (also -Compiler linux)
 ```
@@ -174,8 +173,14 @@ end;
   a failure of the server is explained: read it before guessing.
 - Out of Windows, TLS comes from `mormot.lib.openssl11`, linked in `harness.infra.http`: without that unit no https
   address is reached, by any node.
-- The engine builds against `C:\dev\projets\mormot2-ai`, on its local branch `gemini-tool-extra` (a tool call of
-  Gemini needs its `extra_content` sent back). It is the user's library: whether that goes upstream is theirs.
+- The engine builds and passes its suite against the public `main` of mormot2-ai. A tool call of Gemini also needs
+  its `extra_content` sent back, which is one commit of mormot2-ai not yet upstream (branch `gemini-tool-extra`).
+
+## A server which runs
+
+What is specific to one installation (its address, its host, its accounts, how it is updated) is not kept here:
+an untracked `AGENTS.local.md` at the root holds it when there is one, and `CLAUDE.md` loads it. A change on a
+running server is outward-facing: say what will change before doing it.
 
 ## Not done, known
 
