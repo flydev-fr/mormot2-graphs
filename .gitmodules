@@ -1,0 +1,9 @@
+[submodule "lib/mORMot2"]
+	path = lib/mORMot2
+	url = https://github.com/synopse/mORMot2
+[submodule "lib/mormot2-ai"]
+	path = lib/mormot2-ai
+	url = https://github.com/landrix/mormot2-ai
+[submodule "lib/mormot2-extensions"]
+	path = lib/mormot2-extensions
+	url = https://github.com/flydev-fr/mormot2-extensions

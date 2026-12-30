@@ -2,9 +2,12 @@
 # - targets: fpc (Win64), linux (x86_64 via WSL), dcc64 and dcc32 (Delphi)
 # - requires FPC 3.2.3 or later: $env:fpc3 should be its root folder on Windows,
 #   and its fpc command should be in the path of the default WSL distribution
-# - set $env:mormot2 (the mORMot2 "src" folder), $env:mormot2ai (the
-#   mormot2-ai "src" folder) and $env:mormot2ext (the root folder of
-#   mormot2-extensions), or define them in an untracked build.local.ps1
+# - the libraries are the submodules of lib/, and the binaries mORMot 2 links
+#   come from tools/fetch-mormot-static.ps1
+# - to use a library which is somewhere else, set $env:mormot2 (the mORMot 2
+#   "src" folder), $env:mormot2ai (the mormot2-ai "src" folder) or
+#   $env:mormot2ext (the root folder of mormot2-extensions), e.g. in an
+#   untracked build.local.ps1
 param(
   [ValidateSet('fpc', 'linux', 'dcc64', 'dcc32')] [string] $Compiler = 'fpc',
   [string] $Project = 'tests/harness.tests.dpr',
@@ -12,16 +15,33 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (Test-Path "$root/build.local.ps1") { . "$root/build.local.ps1" }
-if (-not $env:mormot2 -or -not $env:mormot2ai -or -not $env:mormot2ext) {
-  throw 'mormot2, mormot2ai and mormot2ext environment variables are required'
+function Get-Library([string] $variable, [string] $folder, [string] $needed) {
+  $path = [Environment]::GetEnvironmentVariable($variable)
+  $own = "the environment variable $variable is $path, where"
+  if (-not $path) {
+    $path = "$root/lib/$folder"
+    $own = "the submodules are missing (git submodule update --init):"
+  }
+  if (-not (Test-Path "$path/$needed")) { throw "$own there is no $path/$needed" }
+  $path
 }
-$m = $env:mormot2
+$m = Get-Library 'mormot2' 'mORMot2/src' 'mormot.defines.inc'
 $static = Join-Path (Split-Path $m -Parent) 'static'
-$ai = @($env:mormot2ai)
+$binaries = switch ($Compiler) {
+  'fpc' { 'x86_64-win64/sqlite3.o', 'delphi/crc32c64.obj' }
+  'linux' { , 'x86_64-linux/sqlite3.o' }
+  'dcc64' { , 'delphi/sqlite3.o' }
+  'dcc32' { , 'delphi/sqlite3.obj' }
+}
+foreach ($binary in $binaries) {
+  if (-not (Test-Path "$static/$binary")) {
+    throw "mORMot 2 has no $static/$binary, which is not in its repository: run tools/fetch-mormot-static.ps1"
+  }
+}
+$ai = @(Get-Library 'mormot2ai' 'mormot2-ai/src' 'mormot.ai.mcp.pas')
 # the inference engine of mormot2-ai has its own folder
-if (Test-Path "$env:mormot2ai/infer") { $ai += "$env:mormot2ai/infer" }
-$oauth = "$env:mormot2ext/mormot-oauth2/src"
-if (-not (Test-Path $oauth)) { throw "mormot2ext has no $oauth" }
+if (Test-Path "$($ai[0])/infer") { $ai += "$($ai[0])/infer" }
+$oauth = "$(Get-Library 'mormot2ext' 'mormot2-extensions' 'mormot-oauth2/src/mormot.ext.oauth2.mcp.pas')/mormot-oauth2/src"
 $units = @("$root/src/dom", "$root/src/infra", "$root/src/app", "$root/src/serv", "$root/tests") + $ai + $oauth +
   ('core', 'lib', 'net', 'crypt', 'app', 'db', 'orm', 'rest', 'soa' | ForEach-Object { "$m/$_" })
 $u = $units -join ';'
