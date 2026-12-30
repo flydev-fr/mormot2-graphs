@@ -40,6 +40,7 @@ uses
   harness.app.subgraph,
   harness.app.secrets,
   harness.infra.http,
+  harness.dom.graph.version,
   harness.infra.mail,
   harness.infra.store.orm,
   harness.serv.host,
@@ -122,13 +123,17 @@ type
     property WebhookPort: integer
       read fWebhookPort write fWebhookPort;
     /// the address of the MCP server of the agents: "127.0.0.1" only
-    // - it has no login yet, so the daemon refuses to start with another one
+    // - it has no login nor TLS, so the daemon refuses to start with another
+    // one
     property McpListen: RawUtf8
       read fMcpListen write fMcpListen;
     /// the port where the agents of this computer read and check the graphs,
     // on http://127.0.0.1:port/mcp - 0 by default: none
-    // - any program of this computer then reads every graph and every run,
-    // whoever they belong to: never let a proxy give this port to others
+    // - any program of this computer then does with every graph and every run
+    // what McpScopes says, whoever they belong to: never let a proxy give this
+    // port to others
+    // - what is written and started there has the author 'local', which no
+    // user of the editors may then be named
     property McpPort: integer
       read fMcpPort write fMcpPort;
     /// what these agents may do: "graph:read" by default, and "graph:write",
@@ -318,6 +323,14 @@ begin
           'operator, editor or admin', [self, Name]);
     end;
   end;
+  // the agents would pass for this user, and stop its runs
+  if (aConfig.McpPort <> 0) or
+     (fMcp <> nil) then
+    for i := 0 to high(result) do
+      if IdemPropNameU(result[i].Name, GRAPH_LOCAL_USER) then
+        EGraphDaemon.RaiseUtf8('%: with a McpPort, no user may be named [%]: ' +
+          'it is the author of what the agents of this computer do', [self,
+          GRAPH_LOCAL_USER]);
 end;
 
 function TGraphDaemon.SetUsers(aConfig: TGraphDaemonConfig): integer;
@@ -472,8 +485,8 @@ begin
     end;
   if aConfig.McpPort <> 0 then
   begin
-    fMcp := TGraphMcpServer.Create(TGraphSource.Create(fService),
-      McpScopesFromText(aConfig.McpScopes));
+    fMcp := TGraphMcpServer.Create(TGraphSource.Create(
+      TGraphLocalGate.Create(fImpl)), McpScopesFromText(aConfig.McpScopes));
     fMcp.StartHttp(aConfig.McpPort, aConfig.McpListen);
   end;
 end;

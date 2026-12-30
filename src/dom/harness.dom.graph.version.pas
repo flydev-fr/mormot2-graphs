@@ -40,6 +40,8 @@ const
   GRAPH_EDITOR = 'editor';
   /// how the origin of a change made by an agent begins
   GRAPH_AGENT = 'mcp';
+  /// the author of what the agents of a computer do where nobody logs in
+  GRAPH_LOCAL_USER = 'local';
   /// the longest origin which is kept, in bytes: a longer one is cut
   GRAPH_ORIGIN_MAX = 100;
 

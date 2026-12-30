@@ -9,6 +9,7 @@ unit harness.serv.remote.gate;
     - GraphRoleMethods: the methods of IGraphService each role may call - a
       method which no role names is for the administrators only
     - TGraphGate: IGraphService, answered for the user who calls
+    - TGraphLocalGate: the same for the agents of this computer
 
   *****************************************************************************
 }
@@ -79,7 +80,8 @@ type
     fRuns: TInt64DynArray;
     fRunGraphs: TRawUtf8DynArray;
     function Writes(const aUser: RawUtf8): boolean;
-    procedure Who(out aUser: RawUtf8; out aAdmin: boolean);
+    /// raise EGraph if nobody calls
+    procedure Who(out aUser: RawUtf8; out aAdmin: boolean); virtual;
     function Sees(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: RawUtf8): boolean;
     function SeesRun(const aUser: RawUtf8; aAdmin: boolean;
@@ -145,6 +147,17 @@ type
     function ConsentUrl(const aName, aRedirect: RawUtf8): RawUtf8;
     function ConsentCode(const aState, aCode: RawUtf8): RawUtf8;
     function RemoveSecret(const aName: RawUtf8): boolean;
+  end;
+
+  /// the service for the agents of this computer, where nobody logs in
+  // - all of them are the same user, GRAPH_LOCAL_USER, which sees everything
+  // and may do what an administrator does: their tools and their rights are
+  // the limit
+  TGraphLocalGate = class(TGraphGate)
+  protected
+    procedure Who(out aUser: RawUtf8; out aAdmin: boolean); override;
+  public
+    constructor Create(aService: TGraphService); reintroduce;
   end;
 
 /// 'viewer', 'operator', 'editor' or 'admin'
@@ -773,6 +786,20 @@ end;
 function TGraphGate.RemoveSecret(const aName: RawUtf8): boolean;
 begin
   result := fService.RemoveSecret(aName);
+end;
+
+
+{ TGraphLocalGate }
+
+constructor TGraphLocalGate.Create(aService: TGraphService);
+begin
+  inherited Create(aService, nil);
+end;
+
+procedure TGraphLocalGate.Who(out aUser: RawUtf8; out aAdmin: boolean);
+begin
+  aUser := GRAPH_LOCAL_USER;
+  aAdmin := true;
 end;
 
 end.

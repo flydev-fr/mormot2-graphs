@@ -18,6 +18,7 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.ports,
+  harness.dom.graph.version,
   harness.app.graph.patch,
   harness.app.mcp,
   harness.app.nodes,
@@ -67,6 +68,7 @@ type
     procedure Rights;
     procedure OlderClients;
     procedure RunningServer;
+    procedure LocalAgents;
   end;
 
 
@@ -1075,6 +1077,50 @@ begin
       fServer.Free;
     fServer := local;
     server.Free;
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpWrite.LocalAgents;
+var
+  res: variant;
+  id: Int64;
+begin
+  // as graphd serves the agents of its computer
+  OpenServer(ALL_RIGHTS);
+  fServer.Free;
+  fServer := nil;
+  fServer := TGraphMcpServer.Create(TGraphSource.Create(
+    TGraphLocalGate.Create(fImpl)), ALL_RIGHTS);
+  try
+    fServer.Server.Start;
+    // they see everything, and what they write belongs to nobody
+    Check(fDb.Graphs.SetGraphOwner('none', 'edith', false) = false);
+    fService.Save('hers', _JsonFast(One('test.echo', '{"text":"x"}')));
+    Check(fDb.Graphs.SetGraphOwner('hers', 'edith', false));
+    Call('get_graph', '{"name":"hers"}');
+    Check(not fFailed, fText);
+    Save('mine', One('compose', '{"value":1}'), 0);
+    Check(not fFailed, fText);
+    res := fService.Versions('mine', 1);
+    CheckEqual(_Safe(_Safe(res)^.Values[0])^.U['author'], GRAPH_LOCAL_USER);
+    CheckEqual(_Safe(_Safe(res)^.Values[0])^.U['origin'], 'mcp:test');
+    CheckEqual(_Safe(fService.List)^.Count, 2);
+    // the same author for all: a run is told apart by its origin
+    fService.LetAgentsRun('hers', true);
+    fEcho.DelayMs := 20000;
+    res := Call('run_graph', '{"name":"hers"}');
+    id := _Safe(res)^.I['run'];
+    Check(id > 0, fText);
+    CheckEqual(_Safe(fService.Run(id))^.U['author'], GRAPH_LOCAL_USER);
+    fClient := 'other';
+    Check(Refused('stop_run', FormatUtf8('{"run":%}', [id]),
+      'Another agent started the run'), fText);
+    fClient := 'test';
+    Call('stop_run', FormatUtf8('{"run":%}', [id]));
+    Check(not fFailed, fText);
+    Check(fImpl.WaitFor(id, 15000));
+  finally
     CloseServer;
   end;
 end;

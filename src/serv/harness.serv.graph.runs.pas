@@ -444,7 +444,8 @@ begin
     // the name of an agent is what it says: it only tells the agents of a
     // same user apart, where nobody logs in
     if not IdemPropNameU(rec.Author, aBy.Author) or
-       ((aBy.Author = '') and
+       (((aBy.Author = '') or
+         IdemPropNameU(aBy.Author, GRAPH_LOCAL_USER)) and
         (rec.Origin <> aBy.Origin)) then
       EGraph.RaiseUtf8('Another agent started the run %: only this one, or ' +
         'a user, stops it', [aRun]);

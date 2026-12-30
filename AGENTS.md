@@ -150,6 +150,8 @@ end;
   caller did wrong; anything else only gives the class of the exception.
 - What comes from a graph or a run goes through `TGraphMask.Hide` before it is cut or given. A graph with `***`
   must never be stored: `patch_graph` changes the stored graph, never the masked copy.
+- Where nobody logs in (`McpPort`), the tools go through `TGraphLocalGate`: the user is `local`, with the rights of an
+  administrator, and only `McpScopes` limits them. `local` is refused as the name of a user.
 - HTTP is on the loopback address only, whatever the configuration says, until there is a login.
 - `graphmcp <file>` never writes its database, and can not read one which an application has open (exclusive lock);
   `graphmcp --server` is a client of `graphd` like an editor, with the role of its user.
