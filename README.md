@@ -1,8 +1,28 @@
-# harness2-pascal
+# mormot2-graphs
 
-Agent engine, durable workflows and harness improvement in Object Pascal, over
-[mORMot 2](https://github.com/synopse/mORMot2) and mormot2-ai only. The improvement
-loop is a port of [Harness²](https://github.com/google-research/harness2).
+Graphs of nodes which a user draws and a server runs (triggers, HTTP, mail, agents, sub-graphs), an agent
+engine, durable workflows and harness improvement in Object Pascal, over
+[mORMot 2](https://github.com/synopse/mORMot2) and [mormot2-ai](https://github.com/landrix/mormot2-ai) only.
+The improvement loop is a port of [Harness²](https://github.com/google-research/harness2). The units keep
+their first name, `harness.*`.
+
+## Before you run it
+
+This engine executes what a graph says, with the rights of the account which runs it.
+
+- **A graph from someone else is a program from someone else.** Read it before you store or run it: it may call
+  servers, send mail, read and write files, and start agents.
+- **An agent node may run commands** when its program is allowed to (`AllowRun`, or a program such as `claude`
+  or `codex` with its own rights). There is no sandbox: run the server under an account of its own.
+- **What an agent writes through MCP is not executed** when it touches a secret, mail, files or an agent, before a
+  user approves it; before that it reaches public addresses only. See "For an agent".
+- **The MCP port of `graphd` has no login**, only an optional token file: it listens on the loopback address
+  and must never be proxied.
+- **The server speaks plain HTTP**: put it behind a proxy which does TLS, and keep `Listen` local.
+- Secrets are stored sealed by a key given in an environment variable, and are never written in a graph, a log
+  nor an answer: only their names are.
+
+Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and was not checked.
 
 ## Layers
 
