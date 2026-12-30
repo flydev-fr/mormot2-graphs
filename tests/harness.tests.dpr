@@ -80,5 +80,7 @@ end;
 
 begin
   SetExecutableVersion('0.1.0');
-  THarnessTests.RunAsConsole('Harness Tests', LOG_VERBOSE - [sllDebug]);
+  // what went wrong only: --test Class.Method --verbose logs everything
+  THarnessTests.RunAsConsole('Harness Tests', [sllWarning, sllLastError,
+    sllError, sllException, sllExceptionOS, sllFail]);
 end.

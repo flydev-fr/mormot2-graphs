@@ -43,6 +43,7 @@ cd C:\dev\projets\harness2-pascal
 .\tools\suite.ps1 -Times 2                                                     # the whole suite, twice
 .\build.ps1 -Compiler linux -NoRun *>&1 | Select-String 'Error|Fatal|rror:'    # Linux tests, through WSL
 wsl -e timeout 300 /mnt/c/dev/projets/harness2-pascal/bin/linux/harness.tests | Select-String 'Total assertions failed for all'
+.\bin\fpc\harness.tests.exe --noenter --test TTestGraphRuns --verbose          # with a log of everything, beside the program
 .\build.ps1 -Compiler fpc -NoRun -Project src/serv/graphd.dpr                  # the daemon (also -Compiler linux)
 ```
 
