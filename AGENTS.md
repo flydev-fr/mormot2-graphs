@@ -181,7 +181,10 @@ the one of mormot-oauth2, which is not to be written again nor changed from here
 - `CONSENT_*`, `LOGIN_*` and `REGISTER_*` are the limits. The answer to a wrong password never says whether the name
   exists nor whether it is locked, and costs the same time.
 - The pages have no script and nothing from elsewhere; their style is allowed by its digest. Every text of an agent
-  goes through the escaping of `harness.serv.oauth.page`. Look at them in a browser after a change.
+  goes through the escaping of `harness.serv.oauth.page`, and its name through `PlainText`. What they say is only written
+  in `harness.serv.oauth.text`. Look at them in a browser after a change, light and dark, 360 pixels wide too.
+- The answer of a user leads back to the agent by `EndPage`, not by a redirection: a browser checks it against
+  `form-action`, with each one the agent does after it, and their hosts are not known here.
 - The tests publish the documents of their agents with `NewDocuments` of `TGraphDaemon`, which only a test overrides: the
   checks of the library (https, a public address, a certificate) are never made weaker.
 - `TStoredSecrets.OwnKey` seals a key of the server itself beside the secrets, under a name no graph can write.
