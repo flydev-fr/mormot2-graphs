@@ -88,13 +88,15 @@ per turn, in a void folder, which goes on with the session of the turn before. `
 answers, the text as it comes (`claude` only) and each call of a tool. The program is given the
 tools of one MCP server of this computer, for this process only: nothing is written in the
 configuration of the user, and the token is only in the environment of the process. `Check` says
-without calling a model whether the program is installed and signed in.
+without calling a model whether the program is installed and signed in; a question which was cut, or
+whose answer is not known, is told as such, and nothing is then started.
 
 - `claude` has no tool of its own (`--tools ""`), no personal setting (`--restricted`), no other
   server (`--strict-mcp-config`), and nobody to ask (`--permission-mode dontAsk`).
 - `codex` can not be left without tools: what can be is turned off (`CODEX_FEATURES_OFF`, the search
   of the web, sub-agents, the skills of the user), and what remains is in its read-only sandbox, with nothing
-  to approve. In version 0.179.0, `apply_patch`, the reading of the resources of its servers and a clock remain, as well as
+  to approve. Of the server, it only sees the tools it is given (`enabled_tools`: checked with its own list of
+  the tools, 14 without it, one with it). In version 0.179.0, `apply_patch`, the reading of the resources of its servers and a clock remain, as well as
   `exec`: a script which calls the tools, shown as `codex.exec`. By its own description it has no file, network nor
   Node. The refusal of `apply_patch` by the sandbox was not tried. It also reads the `AGENTS.md` of the user in `CODEX_HOME`.
 - both keep the sessions in their usual folder, as they do in a terminal.
