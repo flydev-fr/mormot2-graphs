@@ -609,14 +609,29 @@ function TGraphGate.Runs(const aName: RawUtf8; aLimit: integer): variant;
 var
   user: RawUtf8;
   admin: boolean;
+  all: variant;
+  run: PDocVariantData;
+  i: PtrInt;
 begin
   Who(user, admin);
-  if Sees(user, admin, aName) then
-    result := fService.Runs(aName, aLimit)
-  else
+  if admin or
+     ((aName <> '') and
+      Sees(user, admin, aName)) then
   begin
-    VarClear(result);
-    TDocVariantData(result).InitFast(dvArray);
+    result := fService.Runs(aName, aLimit);
+    exit;
+  end;
+  VarClear(result);
+  TDocVariantData(result).InitFast(dvArray);
+  if aName <> '' then
+    exit;
+  // the runs of all the graphs: only those of the graphs this user sees
+  all := fService.Runs('', aLimit);
+  for i := 0 to _Safe(all)^.Count - 1 do
+  begin
+    run := _Safe(_Safe(all)^.Values[i]);
+    if Sees(user, admin, run^.U['graph']) then
+      TDocVariantData(result).AddItem(_Safe(all)^.Values[i]);
   end;
 end;
 

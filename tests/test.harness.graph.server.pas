@@ -516,8 +516,13 @@ begin
     CheckEqual(_Safe(svc[ADAM].Run(id))^.U['state'], 'completed');
     Check(_Safe(svc[EDITH].Events(id, 0))^.Count >= 0);
     CheckEqual(_Safe(svc[EDITH].Runs('hers', 10))^.Count, 1);
+    Check(PosEx('"hers"', _Safe(svc[EDITH].Runs('', 50))^.ToJson) > 0);
+    Check(PosEx('"hers"', _Safe(svc[ADAM].Runs('', 50))^.ToJson) > 0);
     for i := ERIC to VERA do
+    begin
       Check(VarIsEmptyOrNull(svc[i].Run(id)), NAMES[i]);
+      Check(PosEx('"hers"', _Safe(svc[i].Runs('', 50))^.ToJson) = 0, NAMES[i]);
+    end;
     Check(Refused(ERIC, 4, '', 'Unknown run'), 'events');
     Check(Refused(OMAR, 5, '', 'Unknown run'), 'stop');
     Check(Refused(ERIC, 9, '', 'Unknown run'), 'a run of hers again');
