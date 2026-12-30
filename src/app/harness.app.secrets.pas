@@ -46,6 +46,8 @@ const
   SECRETS_HOSTS = '#hosts';
   /// what follows the name of a credential where it is stored
   SECRETS_CREDENTIAL = '#cred';
+  /// what precedes the name of a key of the process itself
+  SECRETS_OWN = '#own.';
   /// the kinds of credentials
   CREDENTIAL_KINDS: array[0..3] of RawUtf8 = (
     'bearer', 'basic', 'header', 'oauth2');
@@ -117,6 +119,13 @@ type
     /// the stored credentials as an array of objects, with their "name",
     // "hosts" and CREDENTIAL_PUBLIC members - never what is secret
     function Credentials: variant;
+    /// a random key of 32 bytes which this process needs for itself, in hexa
+    // - the same one each time, kept sealed beside the secrets, and sealed
+    // again by Rekey: no graph can name it, and neither Names nor Credentials
+    // gives it
+    // - a new one replaces what can not be read any more, or if aRenew is set
+    // - raise EGraph without a master key
+    function OwnKey(const aName: RawUtf8; aRenew: boolean = false): SpiUtf8;
     /// false without a master key
     function Writable: boolean;
   end;
@@ -687,6 +696,25 @@ begin
   Store(aName, aValue, SecretServers(aHosts));
 end;
 
+function TStoredSecrets.OwnKey(const aName: RawUtf8;
+  aRenew: boolean): SpiUtf8;
+var
+  hosts: RawUtf8;
+begin
+  if fMaster = '' then
+    EGraph.RaiseU('No key can be kept: this process has no key for the secrets');
+  fSafe.Lock;
+  try
+    if not aRenew and
+       Load(SECRETS_OWN + aName, result, hosts) then
+      exit;
+    result := TAesPrng.Main.FillRandomHex(32);
+    Store(SECRETS_OWN + aName, result, '');
+  finally
+    fSafe.UnLock;
+  end;
+end;
+
 function TStoredSecrets.Hosts(const aName: RawUtf8): RawUtf8;
 var
   hosts: RawByteString;
@@ -919,7 +947,10 @@ begin
       FillZero(old);
       FillZero(fMaster);
       fMaster := aNewMaster;
-      result := n;
+      // the ones of the process itself are not what its user stored
+      for i := 0 to n - 1 do
+        if not StartWithExact(names[i], SECRETS_OWN) then
+          inc(result);
     finally
       for i := 0 to high(plain) do
         FillZero(plain[i]);
