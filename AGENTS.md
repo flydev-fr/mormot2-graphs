@@ -154,6 +154,12 @@ end;
 - HTTP is on the loopback address only, whatever the configuration says, until there is a login. The fixed token of
   `McpTokenFile` (`harness.infra.tokenfile`, `NeedToken`) is not one: it is not OAuth and does not go through `Protect`.
   Never print it, log it, nor put it in a message: only the name of its file.
+- `TGraphMcpServer.Caller` replaces the name a client gives: use it when the application starts the agent. The rights a
+  user changes while the tools are served go through `TGraphGrantedSource`, which is asked at each call.
+- `TGraphToolbox` is the way of an agent of the same process: the same classes of tools, never a copy.
+- `harness.infra.cli.talk`: a new version of Codex may have new tools of its own. Compare `codex features list` with
+  `CODEX_FEATURES_OFF`, and never start it when its features can not be read. `codex debug prompt-input` shows what it
+  tells its model, without calling it. A required server at a closed port checks a command line without a turn.
 - `graphmcp <file>` never writes its database, and can not read one which an application has open (exclusive lock);
   `graphmcp --server` is a client of `graphd` like an editor, with the role of its user.
 

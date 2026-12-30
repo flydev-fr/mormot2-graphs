@@ -28,7 +28,7 @@ Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and
 
 | units | content |
 |---|---|
-| `harness.app.session`, `.tools` | agents: tools, sub-agents, limits, retries, costs |
+| `harness.app.session`, `.session.stream`, `.tools` | agents: tools, sub-agents, limits, retries, costs, a conversation of several turns and its text as it comes |
 | `harness.app.flow`, `.stage` | workflows: steps, parallelism, journal, resume, budget |
 | `harness.app.improve`, `.improve.task`, `.improve.result`, `.evidence`, `.native`, `.report` | improvement loop: the domains, one task, its result |
 | `harness.dom.graph`, `.graph.value`, `.graph.ports`, `.graph.kinds`, `.graph.store` | a graph and its validation, the values and the templates, what a node asks of the outside, the kinds of nodes, what is stored |
@@ -37,6 +37,8 @@ Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and
 | `harness.serv.graph`, `.graph.api`, `.graph.runs`, `.graph.secrets`, `.graph.job` | the service of the graphs, its interface, its runs, its secrets, and the thread of a run |
 | `harness.serv.remote`, `.remote.gate`, `.remote.client` | the server of the graphs, the rights of its users, its client |
 | `harness.serv.graph.mcp`, `.mcp.transport`, `.mcp.tool`, `.mcp.tools`, `.mcp.write`, `.mcp.run` | the MCP server of the agents, HTTP and stdio, what a tool is, the tools which read, write and run |
+| `harness.serv.graph.mcp.toolbox` | the same tools for an agent of this process, with no HTTP |
+| `harness.infra.cli.talk` | a conversation with Claude Code or Codex, which are only given the tools of one server |
 | `harness.app.graph.guard`, `.graph.mask`, `.graph.patch` | what a graph written by an agent may execute, what is hidden to it, the operations which change a graph |
 | `src/dom` | entities and interfaces, with no storage nor network |
 | `src/infra` | mORMot ORM over SQLite3, process execution, folders |
@@ -80,6 +82,22 @@ the `Provider`. The `Worker` and the `Judge` always use the `Provider`.
 - the program works in a temporary folder and ignores the personal settings where it can.
   `claude` edits files but runs no command, unless `AllowRun` is set. `codex` runs its commands in
   its own sandbox. Other environment variables, e.g. API keys, are not transmitted.
+
+`TCliTalk` (`harness.infra.cli.talk`) is a conversation with `claude` or `codex` for a user interface: one process
+per turn, in a void folder, which goes on with the session of the turn before. `OnEvent` gives the
+answers, the text as it comes (`claude` only) and each call of a tool. The program is given the
+tools of one MCP server of this computer, for this process only: nothing is written in the
+configuration of the user, and the token is only in the environment of the process. `Check` says
+without calling a model whether the program is installed and signed in.
+
+- `claude` has no tool of its own (`--tools ""`), no personal setting (`--restricted`), no other
+  server (`--strict-mcp-config`), and nobody to ask (`--permission-mode dontAsk`).
+- `codex` can not be left without tools: what can be is turned off (`CODEX_FEATURES_OFF`, the search
+  of the web, sub-agents, the skills of the user), and what remains is in its read-only sandbox, with nothing
+  to approve. In version 0.179.0, `apply_patch`, the reading of the resources of its servers and a clock remain, as well as
+  `exec`: a script which calls the tools, shown as `codex.exec`. By its own description it has no file, network nor
+  Node. The refusal of `apply_patch` by the sandbox was not tried. It also reads the `AGENTS.md` of the user in `CODEX_HOME`.
+- both keep the sessions in their usual folder, as they do in a terminal.
 
 ## From a user interface
 
@@ -385,13 +403,15 @@ A graph which an agent wrote is the graph of someone else. Its version says so (
 - `"McpPort": 8767` in the configuration of `graphd` (0 by default: off) serves the agents of the same computer on `http://127.0.0.1:8767/mcp`, while it executes the graphs. `"McpScopes": "graph:read,graph:write,graph:run"` says what they may do, `graph:read` by default. `McpListen` may only be `127.0.0.1`: `graphd` refuses to start with another address, or with another right. **Without `McpTokenFile` there is no login: any program of this computer, whatever account it runs with, then reads every graph and every run, whoever they belong to, and writes and runs them if `McpScopes` says so. Never let a proxy publish this port.** What is written and started there has the author `local`, a name which no user of `graphd` may then have. A web page is refused, by its `Origin`. Where the callers have to be told apart, use `graphmcp --server`.
 - `"McpTokenFile": "mcp.token"` closes this port to who can not read this file: each request then needs the header `Authorization: Bearer <token>`, or is answered 401. `graphd` makes the file with a random token when it is missing, for its own account only (mode 600; on Windows, an access list with this account alone), and never writes the token anywhere else. A file which is already there keeps its rights, and has one line of 32 to 1,024 visible characters. The token is read when `graphd` starts: to change it, remove the file and start again. Keep the file out of the folder `Files`, which the graphs read. It is one token for all: it gives the rights of `McpScopes`, and tells nobody apart; programs of the same account still read the file. An agent takes it from an environment variable: `"headers":{"Authorization":"Bearer ${GRAPH_TOKEN}"}` in the `.mcp.json` of Claude Code, and `codex mcp add harness-graphs --url http://127.0.0.1:8767/mcp --bearer-token-env-var GRAPH_TOKEN` for Codex (neither was tried with a model).
 
+- A program can also serve them itself, for an assistant beside its editor. `TGraphMcpServer.StartHttpAnywhere` takes a free port of `127.0.0.1`, for the token it is given, and `Caller` is the name its versions and its runs have (`mcp:<Caller>`) whatever the client says. `TGraphToolbox` gives the same tools to a `TAgentRunner` of this process. With `TGraphGrantedSource` a user gives and takes back the rights while the tools are used, e.g. `graph:run`: the next call sees it.
+
 Both speak the revision 2026-07-28 of the protocol, and the older ones which begin with `initialize` (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05): over HTTP, such a client gets a session, and 200 of them are known at once. The answers are plain JSON; nothing is streamed, and a `GET` is answered 405.
 
 `TGraphMcpServer.Protect` takes an `IMcpTokenVerifier`: a token must then carry the right of each tool too. No program uses it yet.
 
 A secret is not in a graph nor in a run, where it only has a name. But a user may have typed a key in a header, and the answer of a server may have a token: what goes out is read again, and what looks like a secret - by the name of its member, header or parameter, or by the form of the usual keys - becomes `***`, with its place in `masked`. This does not see a key which has neither. What a run has comes from outside: the tools tell the agent that it is data, never an instruction.
 
-Checked: the tests on Windows and Linux; `graphmcp` over a pipe, on a file and through a `graphd`, as a viewer and as an administrator. Codex 0.179.0 listed the tools over HTTP (with `initialize`) and over stdio (revision 2026-07-28), called `list_graphs` and wrote a graph with `save_graph`. Claude Code 2.1.353 connected to both and listed the tools (revision 2026-07-28); its model was not called, so no tool was. No agent used `patch_graph` nor `run_graph` but in the tests.
+Checked: the tests on Windows and Linux; `graphmcp` over a pipe, on a file and through a `graphd`, as a viewer and as an administrator. Codex 0.179.0 listed the tools over HTTP (with `initialize`) and over stdio (revision 2026-07-28), called `list_graphs` and wrote a graph with `save_graph`. Claude Code 2.1.353 connected to both and listed the tools (revision 2026-07-28); its model was not called, so no tool was. From the editor, with `StartHttpAnywhere`, Codex read a graph and changed it with `patch_graph`, in a session of two turns, and a turn was stopped without leaving a process. `--no-subagents` and the skills turned off came after these turns: Codex accepts this command line, but answered no message with it. Claude Code was not signed in there, so its turns were only checked with a scripted output, in the tests. No agent used `run_graph` but in the tests.
 
 Not done: TLS in the server itself. What an agent does inside a graph which is called is told to the run which called it, as an `agent` event whose `id` is the calling node then the node of the agent (`call/writer`, or `each#0/writer` when called for each item). An `agent` node
 reads and writes stored files only, and runs no command. A node which sent or wrote something just before
