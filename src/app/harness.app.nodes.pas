@@ -78,6 +78,7 @@ begin
     agent.OnProgram := aPrograms;
     agent.OnClient := aClients;
     agent.OnModels := aModels;
+    agent.SetHttp(aHttp);
     aRegistry.Register(agent);
   end;
   aRegistry.Register(TConditionNode.Create);

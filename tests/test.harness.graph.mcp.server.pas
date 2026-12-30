@@ -245,8 +245,8 @@ begin
   OpenServer;
   g := TGraphDef.Create;
   try
-    CheckEqual(fServer.ToolCount, 10);
-    CheckEqual(length(GRAPH_TOOLS), 15);
+    CheckEqual(fServer.ToolCount, 12);
+    CheckEqual(length(GRAPH_TOOLS), 17);
     // the kinds
     res := Call('list_kinds');
     Check(not fFailed, fText);

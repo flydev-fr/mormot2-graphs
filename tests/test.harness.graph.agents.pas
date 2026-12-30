@@ -26,6 +26,7 @@ uses
   harness.app.stage,
   harness.app.graph,
   harness.app.nodes,
+  harness.app.nodes.agent,
   mormot.ai.mcp,
   mormot.ai.mcp.server,
   harness.app.subgraph,
@@ -35,6 +36,9 @@ uses
   harness.infra.store.orm,
   harness.serv.graph,
   harness.serv.graph.api,
+  mormot.ai.agent,
+  harness.serv.graph.mcp.tool,
+  harness.serv.graph.mcp.toolbox,
   test.harness.agent,
   test.harness.graph.utils;
 
@@ -482,6 +486,37 @@ type
   end;
 
 
+type
+  /// stands for the provider which is asked for its models
+  TFakeModelsPort = class(TInterfacedObject, IHttpPort)
+  public
+    Calls, Status: integer;
+    Url, Headers, Body: RawUtf8;
+    OnlyPublic: boolean;
+    procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+procedure TFakeModelsPort.Call(const aCall: THttpCall; out aReply: THttpReply);
+begin
+  inc(Calls);
+  OnlyPublic := false;
+  Url := aCall.Url;
+  // its caller erases what it sent
+  FastSetString(Headers, pointer(aCall.Headers), length(aCall.Headers));
+  aReply.Status := Status;
+  aReply.Headers := '';
+  aReply.Body := Body;
+end;
+
+procedure TFakeModelsPort.CallPublic(const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  Call(aCall, aReply);
+  OnlyPublic := true;
+end;
+
+
 { TFakeProviders }
 
 function TFakeProviders.Client(const aKind, aUrl: RawUtf8;
@@ -503,6 +538,13 @@ var
   svc: IGraphService;
   vault: TStoredSecrets;
   keep: ISecretStore;
+  setup: IAgentSetup;
+  tools: ILlmToolbox;
+  said: RawUtf8;
+  n: integer;
+  models: TFakeModelsPort;
+  modelsRef: IHttpPort;
+  offered: variant;
   own, usual: TScriptedClient;
   ownRef, usualRef: ILlmClient;
   providers: TFakeProviders;
@@ -541,6 +583,19 @@ var
     result := _Safe(res)^.U['state'];
   end;
 
+  procedure Refused(const aParams, aWhy: RawUtf8);
+  begin
+    try
+      svc.FieldChoices('agent', 'model', _JsonFast(aParams));
+      Check(false, aWhy);
+    except
+      on E: Exception do
+      begin
+        last := StringToUtf8(E.Message);
+        Check(PosEx(aWhy, last) > 0, last);
+      end;
+    end;
+  end;
 begin
   fDb := THarnessDatabase.Create('');
   fRegistry := TNodeRegistry.Create;
@@ -598,6 +653,77 @@ begin
     CheckEqual(Run('{"model":"big","prompt":"five",' +
       '"provider":"openai compatible","providerKey":"paid"}'), 'failed', last);
     CheckEqual(providers.Asked, 2);
+    // which models a provider has: the official address, the key kept for it
+    Check(Supports(fRegistry.Find('agent'), IAgentSetup, setup));
+    models := TFakeModelsPort.Create;
+    modelsRef := models;
+    setup.SetHttp(modelsRef);
+    models.Status := 200;
+    models.Body := '{"data":[{"id":"big"},{"id":"models/small"}]}';
+    offered := svc.FieldChoices('agent', 'model',
+      _JsonFast('{"provider":"anthropic","providerKey":"paid"}'));
+    CheckEqual(VariantSaveJson(offered), '[{"value":"big","text":"big"},' +
+      '{"value":"small","text":"small"}]');
+    CheckEqual(models.Url, 'https://api.anthropic.com/v1/models');
+    Check(PosEx('x-api-key: sk-secret-1', models.Headers) > 0);
+    Check(not models.OnlyPublic, 'a user reaches what the program reaches');
+    // the same for who is no user: only a public address
+    svc.FieldChoices('agent', 'model', _JsonFast(
+      '{"provider":"anthropic","providerKey":"paid","public":true}'));
+    Check(models.OnlyPublic);
+    CheckEqual(models.Calls, 2);
+    // an address of its choice gets no secret which is kept for any server
+    Refused('{"provider":"openai compatible","providerKey":"free",' +
+      '"providerUrl":"https://elsewhere.test/v1","public":true}',
+      'is kept for any server');
+    // nor one which is kept for another server, whoever asks
+    Refused('{"provider":"openai compatible","providerKey":"paid",' +
+      '"providerUrl":"https://elsewhere.test/v1"}', 'may not be sent');
+    Refused('{"provider":"anthropic","providerKey":"nobody"}', 'is unknown');
+    CheckEqual(models.Calls, 2, 'nobody was asked');
+    // a user sends such a secret where it wants
+    svc.FieldChoices('agent', 'model', _JsonFast(
+      '{"provider":"openai compatible","providerKey":"free",' +
+      '"providerUrl":"https://elsewhere.test/v1/"}'));
+    CheckEqual(models.Url, 'https://elsewhere.test/v1/models');
+    Check(PosEx('Authorization: Bearer sk-secret-2', models.Headers) > 0);
+    // the usual provider is the choice of who runs the program
+    setup.SetDefaultProvider('openai', 'http://127.0.0.1:11434/v1', '');
+    svc.FieldChoices('agent', 'model', _JsonFast('{"public":true}'));
+    CheckEqual(models.Url, 'http://127.0.0.1:11434/v1/models');
+    CheckEqual(models.Headers, '');
+    Check(not models.OnlyPublic);
+    // the same through the tool of an assistant: by name, some at a time
+    tools := TGraphToolbox.Create(TGraphSource.Create(svc), [gsRead], 'test');
+    said := tools.Execute('list_models', '{"provider":"anthropic",' +
+      '"providerKey":"paid","contains":"SM"}');
+    Check(PosEx('"models":["small"],"total":1', said) > 0, said);
+    Check(models.OnlyPublic, 'an assistant is no user');
+    models.Body := '{"data":[';
+    for n := 1 to 70 do
+      Append(models.Body, ['{"id":"m', n, '"},']);
+    Append(models.Body, '{"id":"last"}]}');
+    said := tools.Execute('list_models', '{"provider":"anthropic",' +
+      '"providerKey":"paid"}');
+    Check(PosEx('"total":71', said) > 0, said);
+    Check(PosEx('"m60"', said) > 0, said);
+    Check(PosEx('"m61"', said) = 0, 'no more than 60 names');
+    Check(PosEx('sk-secret', said) = 0);
+    said := tools.Execute('get_setup', '{}');
+    Check(PosEx('"providers":["the default one","openai compatible",' +
+      '"anthropic"]', said) > 0, said);
+    Check(PosEx('"secrets":["free","paid"]', said) > 0, said);
+    Check(PosEx('sk-secret', said) = 0, 'never a value');
+    tools := nil;
+    models.Body := '{"data":[{"id":"big"}]}';
+    // what it answers is told, never the key
+    models.Status := 401;
+    Refused('{"provider":"anthropic","providerKey":"paid"}', 'answered 401');
+    Check(PosEx('sk-secret', last) = 0);
+    setup.SetHttp(nil);
+    Refused('{"provider":"anthropic","providerKey":"paid"}',
+      'can not be asked here');
+    setup := nil;
     // what is not said, or said twice
     CheckEqual(Run('{"model":"m","prompt":"six",' +
       '"providerUrl":"http://127.0.0.1:1/v1"}'), 'failed', last);

@@ -118,6 +118,18 @@ type
   // is the text blocks of the answer, and fails if the tool says it failed
   // - "list" gives {"count":2,"tools":[{"name":"..","description":"..",
   // "inputSchema":{..}}]}
+  /// a port which only reaches public addresses, whatever it is asked
+  // - for a server which an agent names, and no user approved
+  TPublicPort = class(TInterfacedObject, IHttpPort)
+  protected
+    fHttp: IHttpPort;
+  public
+    constructor Create(const aHttp: IHttpPort); reintroduce;
+    // IHttpPort methods
+    procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
   TMcpNode = class(TNodeKind, IFieldChoices)
   protected
     fHttp: IHttpPort;
@@ -625,11 +637,29 @@ begin
     EGraph.RaiseU('The credential has a line feed');
 end;
 
+constructor TPublicPort.Create(const aHttp: IHttpPort);
+begin
+  inherited Create;
+  fHttp := aHttp;
+end;
+
+procedure TPublicPort.Call(const aCall: THttpCall; out aReply: THttpReply);
+begin
+  fHttp.CallPublic(aCall, aReply);
+end;
+
+procedure TPublicPort.CallPublic(const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  fHttp.CallPublic(aCall, aReply);
+end;
+
 function TMcpNode.Choices(const aField: RawUtf8; const aParams: variant;
   const aCredentials: ICredentialStore): variant;
 var
-  url, name, kind, protocol: RawUtf8;
-  line, access: SpiUtf8;
+  url, name, kind, protocol, hosts: RawUtf8;
+  line, access, json: SpiUtf8;
+  port: IHttpPort;
   fields, list: variant;
   tools, item: PDocVariantData;
   attempt, i: PtrInt;
@@ -649,10 +679,27 @@ begin
      (protocol <> MCP_LEGACY) then
     protocol := '';
   name := TrimU(_Safe(aParams)^.U['credential']);
+  port := fHttp;
+  // asked by who is no user: only a public address, and no credential which
+  // is kept for any server
+  if _Safe(aParams)^.B['public'] then
+  begin
+    port := TPublicPort.Create(fHttp);
+    if (name <> '') and
+       (aCredentials <> nil) and
+       aCredentials.GetCredential(name, json, hosts) then
+    begin
+      FillZero(json);
+      if hosts = '' then
+        EGraph.RaiseUtf8('The credential [%] is kept for any server: only ' +
+          'a user sends it to an address. Ask the user for the names of ' +
+          'the tools', [name]);
+    end;
+  end;
   line := AuthLine(aCredentials, name, url, kind, fields, access);
   for attempt := 1 to 2 do
   begin
-    client := TMcpClient.Create(fHttp, url, line, protocol);
+    client := TMcpClient.Create(port, url, line, protocol);
     try
       try
         client.Open;

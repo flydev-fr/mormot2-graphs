@@ -449,6 +449,15 @@ begin
       _ObjFast(['mcpUrl', url]), nil));
     Check(PosEx('"value":"sum"', said) > 0, said);
     Check(PosEx('"value":"erase"', said) > 0, said);
+    // asked by who is no user, a server of this computer is not reached
+    try
+      choices.Choices('mcpTools', _ObjFast(['mcpUrl', url, 'public', true]),
+        nil);
+      Check(false, 'only a public address');
+    except
+      on E: Exception do
+        Check(PosEx('sum', StringToUtf8(E.Message)) = 0, E.Message);
+    end;
     choices := nil;
     // what is refused before the model is asked anything
     Fails(FormatUtf8('{"model":"m","prompt":"x","mcpUrl":"%",' +

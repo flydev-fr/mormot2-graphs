@@ -94,7 +94,7 @@ begin
     tools := TGraphToolbox.Create(TGraphSource.Create(fService),
       [gsRead, gsWrite], 'assistant test');
     list := tools.List;
-    CheckEqual(length(list), 13, 'neither run_graph nor stop_run');
+    CheckEqual(length(list), 15, 'neither run_graph nor stop_run');
     for i := 0 to high(list) do
     begin
       Check(list[i].Description <> '');

@@ -18,8 +18,10 @@ interface
 {$I mormot.defines.inc}
 
 uses
+  sysutils,
   variants,
   mormot.core.base,
+  mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
@@ -47,6 +49,19 @@ type
     const aKey: SpiUtf8): ILlmClient of object;
   /// who names the model files of this computer
   TOnAgentModels = function: TRawUtf8DynArray of object;
+  /// who says whether a program can be used here: 'ready', or why not
+  TOnAgentProgramState = function(const aProgram: RawUtf8): RawUtf8 of object;
+
+  /// what the agent kind is told of where it runs, once it is registered
+  IAgentSetup = interface
+    ['{9A3D5E71-4C28-4B6F-8E05-2D7B1C9F6A34}']
+    /// the provider of the agents which name none: its key is read from the
+    // environment variable aKeyEnv when its models are asked
+    procedure SetDefaultProvider(const aKind, aUrl, aKeyEnv: RawUtf8);
+    procedure SetProgramState(const aOnState: TOnAgentProgramState);
+    /// how the models of a provider are asked - nil: they can not be
+    procedure SetHttp(const aHttp: IHttpPort);
+  end;
   /// who says which tools a server has: as IFieldChoices.Choices
   TOnAgentChoices = function(const aField: RawUtf8; const aParams: variant;
     const aCredentials: ICredentialStore): variant of object;
@@ -55,18 +70,28 @@ type
   // - its output is {"answer":"...","tree":"...","session":123}
   // - its "files" input is the hash of some stored files, or the output of
   // another agent
-  TAgentNode = class(TNodeKind, IFieldChoices, INodeCheck)
+  TAgentNode = class(TNodeKind, IFieldChoices, INodeCheck, IAgentSetup)
   protected
     fStage: TAgentStage;
+    fHttp: IHttpPort;
+    fDefaultKind, fDefaultUrl, fDefaultKeyEnv: RawUtf8;
+    fOnProgramState: TOnAgentProgramState;
     fOnTools: TOnAgentTools;
     fOnChoices: TOnAgentChoices;
     fOnProgram: TOnAgentProgram;
     fOnClient: TOnAgentClient;
     fOnModels: TOnAgentModels;
+    /// the models a provider says it has, for the "model" field
+    function ModelsOf(const aParams: variant;
+      const aCredentials: ICredentialStore): variant;
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
+    // IAgentSetup methods
+    procedure SetDefaultProvider(const aKind, aUrl, aKeyEnv: RawUtf8);
+    procedure SetProgramState(const aOnState: TOnAgentProgramState);
+    procedure SetHttp(const aHttp: IHttpPort);
     // INodeCheck methods
     /// what Execute would refuse, as far as the parameters tell it
     function Problems(const aParams: variant): TRawUtf8DynArray;
@@ -97,6 +122,9 @@ type
 
 
 implementation
+
+const
+  PROGRAMS: array[0..2] of RawUtf8 = ('claude', 'codex', 'agy');
 
 { TAgentNode }
 
@@ -149,13 +177,158 @@ begin
   AddField('mcpTools', 'Tools it may call', nfLookups);
 end;
 
+procedure TAgentNode.SetDefaultProvider(const aKind, aUrl, aKeyEnv: RawUtf8);
+begin
+  fDefaultKind := aKind;
+  fDefaultUrl := aUrl;
+  fDefaultKeyEnv := aKeyEnv;
+end;
+
+procedure TAgentNode.SetProgramState(const aOnState: TOnAgentProgramState);
+begin
+  fOnProgramState := aOnState;
+end;
+
+procedure TAgentNode.SetHttp(const aHttp: IHttpPort);
+begin
+  fHttp := aHttp;
+end;
+
+function TAgentNode.ModelsOf(const aParams: variant;
+  const aCredentials: ICredentialStore): variant;
+const
+  OFFICIAL: array[boolean] of RawUtf8 = (
+    'https://api.openai.com/v1', 'https://api.anthropic.com/v1');
+var
+  provider, kind, address, name, hosts, id: RawUtf8;
+  key: SpiUtf8;
+  secrets: ISecretStore;
+  call: THttpCall;
+  reply: THttpReply;
+  said: TDocVariantData;
+  list: PDocVariantData;
+  byAgent, usual: boolean;
+  i: PtrInt;
+begin
+  TDocVariant.NewFast(result, dvArray);
+  // true for who is no user: an address of its choice then gets no secret
+  // which is kept for any server, and is a public one
+  byAgent := _Safe(aParams)^.B['public'];
+  provider := ParamOf(aParams, 'provider');
+  if provider = 'this computer' then
+  begin
+    result := Choices('localModel', aParams, aCredentials);
+    exit;
+  end;
+  if fHttp = nil then
+    EGraph.RaiseU('The models of a provider can not be asked here');
+  key := '';
+  try
+    usual := (provider <> 'openai compatible') and
+             (provider <> 'anthropic');
+    if usual then
+    begin
+      if (fStage = nil) or
+         not fStage.HasProvider then
+        EGraph.RaiseU('No provider of models is set up here: name one, ' +
+          'with the stored secret which has its key');
+      kind := fDefaultKind;
+      address := fDefaultUrl;
+      if fDefaultKeyEnv <> '' then
+        key := TrimU(StringToUtf8(GetEnvironmentVariable(
+          Utf8ToString(fDefaultKeyEnv))));
+    end
+    else
+    begin
+      kind := 'openai';
+      if provider = 'anthropic' then
+        kind := 'anthropic';
+      address := ParamOf(aParams, 'providerUrl');
+      if (address <> '') and
+         not IdemPChar(pointer(address), 'HTTP://') and
+         not IdemPChar(pointer(address), 'HTTPS://') then
+        EGraph.RaiseUtf8('[%] is not an http or https URL', [address]);
+      name := ParamOf(aParams, 'providerKey');
+      if name <> '' then
+      begin
+        if not Supports(aCredentials, ISecretStore, secrets) or
+           not secrets.Get(name, key, @hosts) then
+          EGraph.RaiseUtf8('The secret [%] is unknown', [name]);
+        if address = '' then
+          KeptFor('secret', name, hosts, OFFICIAL[kind = 'anthropic'])
+        else
+        begin
+          KeptFor('secret', name, hosts, address);
+          if byAgent and
+             (hosts = '') then
+            EGraph.RaiseUtf8('The secret [%] is kept for any server: only ' +
+              'a user sends it to an address which is not the official one. ' +
+              'Ask the user for the name of the model', [name]);
+        end;
+      end;
+    end;
+    if address = '' then
+      address := OFFICIAL[kind = 'anthropic'];
+    while (address <> '') and
+          (address[length(address)] = '/') do
+      SetLength(address, length(address) - 1);
+    call.Method := 'GET';
+    call.Url := address + '/models';
+    call.Headers := '';
+    if key <> '' then
+      if kind = 'anthropic' then
+        call.Headers := Join(['x-api-key: ', key, #13#10,
+          'anthropic-version: 2023-06-01'])
+      else
+        call.Headers := Join(['Authorization: Bearer ', key]);
+    call.Body := '';
+    try
+      // the usual provider was chosen by who runs this program
+      if byAgent and
+         not usual then
+        fHttp.CallPublic(call, reply)
+      else
+        fHttp.Call(call, reply);
+    finally
+      FillZero(call.Headers);
+    end;
+  finally
+    FillZero(key);
+  end;
+  if reply.Status <> 200 then
+    EGraph.RaiseUtf8('The provider answered % when asked for its models',
+      [reply.Status]);
+  {%H-}said.Init;
+  if not said.InitJson(reply.Body, JSON_FAST) then
+    EGraph.RaiseU('The provider gave no list of models');
+  list := said.A['data'];
+  if list^.Count = 0 then
+    list := said.A['models'];
+  for i := 0 to list^.Count - 1 do
+  begin
+    id := _Safe(list^.Values[i])^.U['id'];
+    if id = '' then
+      id := _Safe(list^.Values[i])^.U['name'];
+    if IdemPChar(pointer(id), 'MODELS/') then
+      delete(id, 1, 7);
+    if id <> '' then
+      _Safe(result)^.AddItem(_ObjFast(['value', id, 'text', id]));
+  end;
+end;
+
 function TAgentNode.Choices(const aField: RawUtf8; const aParams: variant;
   const aCredentials: ICredentialStore): variant;
 var
   names: TRawUtf8DynArray;
   list: TDocVariantData;
+  state: RawUtf8;
   i: PtrInt;
 begin
+  if aField = 'model' then
+  begin
+    result := ModelsOf(aParams, aCredentials);
+    exit;
+  end;
   if aField = 'localModel' then
   begin
     if not Assigned(fOnModels) then
@@ -191,11 +364,13 @@ begin
   begin
     list.InitFast(3, dvArray);
     if Assigned(fOnProgram) then
-    begin
-      list.AddItem(_ObjFast(['value', 'claude', 'text', 'Claude Code']));
-      list.AddItem(_ObjFast(['value', 'codex', 'text', 'Codex']));
-      list.AddItem(_ObjFast(['value', 'agy', 'text', 'Antigravity']));
-    end;
+      for i := 0 to high(PROGRAMS) do
+      begin
+        state := 'not checked';
+        if Assigned(fOnProgramState) then
+          state := fOnProgramState(PROGRAMS[i]);
+        list.AddItem(_ObjFast(['value', PROGRAMS[i], 'text', state]));
+      end;
     result := variant(list);
     exit;
   end;
@@ -204,7 +379,8 @@ begin
     EGraph.RaiseUtf8('The agent node has nothing to offer for [%]', [aField]);
   result := fOnChoices('tool', _ObjFast([
     'url', _Safe(aParams)^.U['mcpUrl'],
-    'credential', _Safe(aParams)^.U['mcpCredential']]), aCredentials);
+    'credential', _Safe(aParams)^.U['mcpCredential'],
+    'public', _Safe(aParams)^.B['public']]), aCredentials);
 end;
 
 function TAgentNode.Problems(const aParams: variant): TRawUtf8DynArray;

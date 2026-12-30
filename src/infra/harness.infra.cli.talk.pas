@@ -197,7 +197,26 @@ type
       read fSession;
   end;
 
+  /// says whether each program can be used here, as TOnAgentProgramState
+  // - what a program answers is kept for some minutes: asking it takes time
+  TCliProgramStates = class
+  protected
+    fSafe: TOSLightLock;
+    fStates: array[TCliKind] of RawUtf8;
+    fAsked: array[TCliKind] of Int64;
+    /// overriden by the tests
+    function Ask(aKind: TCliKind): RawUtf8; virtual;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    /// 'ready', 'not installed', 'not signed in', or another reason
+    // - 'unknown program' for another name than claude, codex or agy
+    function State(const aProgram: RawUtf8): RawUtf8;
+  end;
+
 const
+  /// how long TCliProgramStates keeps an answer
+  PROGRAM_STATE_SECONDS = 300;
   /// what codex could do by itself, turned off if this version has it
   // - its read-only sandbox remains for what is not listed there
   CODEX_FEATURES_OFF: array[0..24] of RawUtf8 = (
@@ -787,6 +806,81 @@ begin
       if fTurn.Error = '' then
         fTurn.Error := item^.U['status'];
     end;
+  end;
+end;
+
+
+{ TCliProgramStates }
+
+constructor TCliProgramStates.Create;
+begin
+  inherited Create;
+  fSafe.Init;
+end;
+
+destructor TCliProgramStates.Destroy;
+begin
+  fSafe.Done;
+  inherited Destroy;
+end;
+
+function TCliProgramStates.Ask(aKind: TCliKind): RawUtf8;
+var
+  talk: TCliTalk;
+  why: RawUtf8;
+begin
+  talk := TCliTalk.Create(CliTalkOptions(aKind, ['x']));
+  try
+    case talk.Check(why) of
+      ctReady:
+        result := 'ready';
+      ctMissing:
+        result := 'not installed';
+      ctSignedOut:
+        result := 'not signed in';
+    else
+      result := why;
+    end;
+  finally
+    talk.Free;
+  end;
+end;
+
+function TCliProgramStates.State(const aProgram: RawUtf8): RawUtf8;
+var
+  kind, k: TCliKind;
+  known: boolean;
+  now: Int64;
+begin
+  result := 'unknown program';
+  known := false;
+  kind := ckClaude;
+  for k := low(TCliKind) to high(TCliKind) do
+    if TALK_PROGRAM[k] = aProgram then
+    begin
+      kind := k;
+      known := true;
+    end;
+  if not known then
+    exit;
+  now := GetTickCount64;
+  fSafe.Lock;
+  try
+    result := fStates[kind];
+    if (result <> '') and
+       (now - fAsked[kind] < PROGRAM_STATE_SECONDS * 1000) then
+      exit;
+  finally
+    fSafe.UnLock;
+  end;
+  // asked outside of the lock: a program may take seconds to answer
+  result := Ask(kind);
+  fSafe.Lock;
+  try
+    fStates[kind] := result;
+    fAsked[kind] := now;
+  finally
+    fSafe.UnLock;
   end;
 end;
 

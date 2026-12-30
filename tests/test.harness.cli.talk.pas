@@ -57,6 +57,14 @@ type
     Shell: RawUtf8;
   end;
 
+  /// programs whose state is known
+  TPlayedStates = class(TCliProgramStates)
+  protected
+    function Ask(aKind: TCliKind): RawUtf8; override;
+  public
+    Asked: integer;
+  end;
+
   TTestCliTalk = class(TSynTestCase)
   protected
     fEvents: RawUtf8;
@@ -129,6 +137,18 @@ const
       '"session_id":"5f-1","total_cost_usd":0.25,"usage":{"input_tokens":6,' +
       '"cache_creation_input_tokens":3,"cache_read_input_tokens":1,' +
       '"output_tokens":5}}'#10;
+
+
+{ TPlayedStates }
+
+function TPlayedStates.Ask(aKind: TCliKind): RawUtf8;
+begin
+  inc(Asked);
+  if aKind = ckCodex then
+    result := 'not signed in'
+  else
+    result := 'ready';
+end;
 
 
 { TPlayedTalk }
@@ -446,6 +466,7 @@ var
   r: TCliTalkReader;
   t: TPlayedTalk;
   turn: TCliTurn;
+  states: TPlayedStates;
   o: TCliTalkOptions;
   why: RawUtf8;
 begin
@@ -512,6 +533,20 @@ begin
     Check(PosEx('exit code 2', why) > 0, why);
   finally
     t.Free;
+  end;
+  // whether a program can be used is asked once, then kept for a while
+  states := TPlayedStates.Create;
+  try
+    CheckEqual(states.State('agy'), 'ready');
+    CheckEqual(states.State('agy'), 'ready');
+    CheckEqual(states.Asked, 1);
+    CheckEqual(states.State('codex'), 'not signed in');
+    CheckEqual(states.State('codex'), 'not signed in');
+    CheckEqual(states.Asked, 2);
+    CheckEqual(states.State('bash'), 'unknown program');
+    CheckEqual(states.Asked, 2);
+  finally
+    states.Free;
   end;
   // it has no folder of an account
   o := CliTalkOptions(ckAgy, ['get_graph']);

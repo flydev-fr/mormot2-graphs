@@ -338,7 +338,7 @@ begin
       '"method":"tools/list","params":{"_meta":{' +
       '"io.modelcontextprotocol/protocolVersion":"2026-07-28",' +
       '"io.modelcontextprotocol/clientCapabilities":{}}}}'));
-    CheckEqual(_Safe(res)^.O['result']^.A['tools']^.Count, 15);
+    CheckEqual(_Safe(res)^.O['result']^.A['tools']^.Count, 17);
     Call('publish_graph', '{"name":"live"}');
     CheckEqual(fText, '', 'no such tool');
   finally
@@ -851,7 +851,7 @@ begin
   // the tools of a right which was not given do not exist
   OpenServer([gsRead]);
   try
-    CheckEqual(fServer.ToolCount, 10);
+    CheckEqual(fServer.ToolCount, 12);
     Check(not Missing('get_graph'));
     Check(Missing('save_graph'));
     Check(Missing('patch_graph'));
@@ -863,7 +863,7 @@ begin
   end;
   OpenServer([gsRead, gsWrite]);
   try
-    CheckEqual(fServer.ToolCount, 13);
+    CheckEqual(fServer.ToolCount, 15);
     Check(not Missing('patch_graph'));
     Check(Missing('run_graph'));
   finally
@@ -871,7 +871,7 @@ begin
   end;
   OpenServer([gsRead, gsRun]);
   try
-    CheckEqual(fServer.ToolCount, 12);
+    CheckEqual(fServer.ToolCount, 14);
     Check(Missing('save_graph'));
     Check(not Missing('run_graph'));
   finally
@@ -932,7 +932,7 @@ begin
       client.Open;
       Check(not client.Modern);
       res := client.Tools;
-      CheckEqual(_Safe(res)^.Count, 15);
+      CheckEqual(_Safe(res)^.Count, 17);
       Check(PosEx('_meta', VariantSaveJson(res)) = 0);
       res := client.Call('save_graph', _JsonFast('{"name":"g","graph":' +
         One('compose', '{"value":1}') + ',"base":0}'));

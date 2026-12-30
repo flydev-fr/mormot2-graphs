@@ -41,6 +41,7 @@ uses
   harness.app.stage,
   harness.app.graph,
   harness.app.nodes,
+  harness.app.nodes.agent,
   harness.app.subgraph,
   harness.app.secrets,
   harness.infra.http,
@@ -484,6 +485,7 @@ var
   http: THttpPort;
   port: IHttpPort;
   files: TFileName;
+  setup: IAgentSetup;
   master, token: SpiUtf8;
   vault: TStoredSecrets;
   users: TGraphUserDynArray;
@@ -578,6 +580,11 @@ begin
   end
   else
     RegisterBaseNodes(fRegistry, port, fStage, nil, fClients.Client);
+  // which models the provider of this server has can be asked
+  if Supports(fRegistry.Find('agent'), IAgentSetup, setup) then
+    setup.SetDefaultProvider(aConfig.Provider.Kind, aConfig.Provider.BaseUrl,
+      aConfig.Provider.ApiKeyEnv);
+  setup := nil;
   files := '';
   if aConfig.Files <> '' then
   begin
