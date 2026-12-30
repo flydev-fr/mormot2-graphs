@@ -4,6 +4,10 @@
 # - -Archive names a mormot2static.tgz which was already downloaded
 param([string] $Archive = '', [switch] $Force)
 $ErrorActionPreference = 'Stop'
+function Stop-Fetch([string] $why) {
+  [Console]::Error.WriteLine($why)
+  exit 1
+}
 $static = [IO.Path]::GetFullPath("$PSScriptRoot/../lib/mORMot2/static")
 $folders = 'x86_64-win64', 'x86_64-linux', 'delphi'
 $urls = 'https://synopse.info/files/mormot2static.tgz',
@@ -11,7 +15,7 @@ $urls = 'https://synopse.info/files/mormot2static.tgz',
 # its name changed in the mORMot 2 of the end of 2026
 $sums = "$static/mormot2static.tgz.sha256", "$static/dev.sha256" | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $sums) {
-  throw "$static has no SHA-256 of its archive: run git submodule update --init first"
+  Stop-Fetch "$static has no SHA-256 of its archive: run git submodule update --init first"
 }
 if (-not $Force -and -not ($folders | Where-Object { -not (Test-Path "$static/$_") })) {
   "already there: $static"
@@ -36,12 +40,12 @@ try {
     }
   }
   if (-not $good) {
-    throw "no archive has the SHA-256 of $sums ($expected): nothing was extracted. " +
-      'The one of the Internet follows the last mORMot 2: lib/mORMot2 may have to be a newer one'
+    Stop-Fetch ("no archive has the SHA-256 of $sums ($expected): nothing was extracted. " +
+      'The one of the Internet follows the last mORMot 2: lib/mORMot2 may have to be a newer one')
   }
   # the tar of Windows, not the one of Git, which takes C: for a computer
   & "$env:SystemRoot/System32/tar.exe" -xzf $good -C $static @folders
-  if ($LASTEXITCODE -ne 0) { throw "tar failed with code $LASTEXITCODE" }
+  if ($LASTEXITCODE -ne 0) { Stop-Fetch "tar failed with code $LASTEXITCODE" }
   "extracted to ${static}: $($folders -join ', ')"
 } finally {
   if (Test-Path $temp) { Remove-Item $temp }

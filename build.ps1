@@ -15,6 +15,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 if (Test-Path "$root/build.local.ps1") { . "$root/build.local.ps1" }
+function Stop-Build([string] $why) {
+  [Console]::Error.WriteLine($why)
+  exit 1
+}
 function Get-Library([string] $variable, [string] $folder, [string] $needed) {
   $path = [Environment]::GetEnvironmentVariable($variable)
   $own = "the environment variable $variable is $path, where"
@@ -22,7 +26,7 @@ function Get-Library([string] $variable, [string] $folder, [string] $needed) {
     $path = "$root/lib/$folder"
     $own = "the submodules are missing (git submodule update --init):"
   }
-  if (-not (Test-Path "$path/$needed")) { throw "$own there is no $path/$needed" }
+  if (-not (Test-Path "$path/$needed")) { Stop-Build "$own there is no $path/$needed" }
   $path
 }
 $m = Get-Library 'mormot2' 'mORMot2/src' 'mormot.defines.inc'
@@ -35,7 +39,7 @@ $binaries = switch ($Compiler) {
 }
 foreach ($binary in $binaries) {
   if (-not (Test-Path "$static/$binary")) {
-    throw "mORMot 2 has no $static/$binary, which is not in its repository: run tools/fetch-mormot-static.ps1"
+    Stop-Build "mORMot 2 has no $static/$binary, which is not in its repository: run tools/fetch-mormot-static.ps1"
   }
 }
 $ai = @(Get-Library 'mormot2ai' 'mormot2-ai/src' 'mormot.ai.mcp.pas')
@@ -60,7 +64,7 @@ function Assert-Fpc([string] $version) {
 }
 switch ($Compiler) {
   'fpc' {
-    if (-not $env:fpc3) { throw 'fpc3 environment variable is required' }
+    if (-not $env:fpc3) { Stop-Build 'the environment variable fpc3 should be the folder of Free Pascal: see build.ps1' }
     $cc = "$env:fpc3/bin/i386-win32/ppcrossx64.exe"
     Assert-Fpc (& $cc -iV)
     $rtl = Get-ChildItem "$env:fpc3/units/x86_64-win64" -Directory | ForEach-Object { "-Fu$($_.FullName)" }
