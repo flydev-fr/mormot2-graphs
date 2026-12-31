@@ -38,13 +38,6 @@ uses
   harness.serv.graph.secrets;
 
 type
-  /// what starts a run: a user or a trigger, or the failure of a graph which
-  // was approved, or was not
-  TGraphCaller = (
-    gcUser,
-    gcApproved,
-    gcToApprove);
-
   /// what TGraphService executes
   TGraphRunHost = class(TGraphSecretHost)
   protected
@@ -67,10 +60,12 @@ type
     procedure SetConcurrency(aValue: integer);
     function GetAttempts: integer;
     procedure SetAttempts(aValue: integer);
+    /// aSame is for a run which goes on by itself: raise EGraph, with nothing
+    // changed, if its graph is not what its last execution executed
     function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
       const aNode: RawUtf8; aDraft: boolean;
       aCaller: TGraphCaller = gcUser; const aOrigin: RawUtf8 = '';
-      const aAuthor: RawUtf8 = ''): Int64;
+      const aAuthor: RawUtf8 = ''; aSame: boolean = false): Int64;
   public
     /// to be set to TAgentRunner.OnEvent, to follow what the agents do
     procedure AgentEvent(const aEvent: TAgentEvent);
@@ -81,9 +76,13 @@ type
     /// go on with the runs which the previous process left while they only
     // waited, for an approval or in a wait node - returns how many
     // - what they had done is not executed again, an approval asks again, and
-    // a wait starts again from its beginning
+    // a wait resumes for the time left
+    // - each one is started as its last execution was: its draft or not, up
+    // to its node, for its agent or for the graph which failed, and with
+    // every check of a start
     // - a run which was executing anything else stays interrupted: what its
-    // node did is not known
+    // node did is not known - and so does one whose definition changed,
+    // or which was stored before it was kept how it was started
     // - to be called once, when the nodes and the secrets are all set
     function Recover: integer;
     /// wait for the end of a run of this process - returns false on timeout
@@ -228,13 +227,18 @@ begin
       try
         if not fDatabase.Graphs.LoadRun(runs[i], rec) then
           continue;
-        // the run of an agent is still its own
-        Launch('', input, runs[i], '', {draft=}false, gcUser, rec.Origin,
-          rec.Author);
+        // how it was started is not known: as a user it could do more than
+        // what started it was allowed to
+        if rec.Caller = gcUnknown then
+          continue;
+        // as it was started: the run of an agent is still its own, and the
+        // one of a failure is still checked as what its graph calls
+        Launch('', input, runs[i], rec.Target, rec.Draft, rec.Caller,
+          rec.Origin, rec.Author, {same=}true);
         inc(result);
       except
-        // its graph was removed, or is not valid any more: it stays
-        // interrupted
+        // its graph was removed or written again, is not valid any more, or
+        // may not be started this way any more: it stays interrupted
       end;
   finally
     rec.Free;
@@ -485,7 +489,8 @@ end;
 
 function TGraphRunHost.Launch(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8; aDraft: boolean;
-  aCaller: TGraphCaller; const aOrigin, aAuthor: RawUtf8): Int64;
+  aCaller: TGraphCaller; const aOrigin, aAuthor: RawUtf8;
+  aSame: boolean): Int64;
 var
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
@@ -511,6 +516,13 @@ begin
     if not fDatabase.Graphs.LoadExecuted(name, aDraft, json,
          job.ToApprove, @allowed) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
+    // what was done is only reused by the graph which did it: nobody chose
+    // to execute another one with this run
+    if aSame and
+       ((aRun = 0) or
+        (json <> rec.Definition)) then
+      EGraph.RaiseUtf8('[%] was written since run % was interrupted: it ' +
+        'does not go on by itself', [name, aRun]);
     // what nobody approved is only executed if it is harmless: see below
     if (aOrigin <> '') and
        not job.ToApprove and
@@ -552,6 +564,10 @@ begin
       // a user who executes the run of an agent again makes it its own
       rec.Origin := aOrigin;
       rec.Author := aAuthor;
+      // how this execution was started, for Recover
+      rec.Draft := aDraft;
+      rec.Target := aNode;
+      rec.Caller := aCaller;
       rec.Error := '';
       if (aRun = 0) or
          not VarIsEmptyOrNull(aInput) then

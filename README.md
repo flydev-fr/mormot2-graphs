@@ -312,6 +312,7 @@ editor uses the same interface for this process or for a server.
   "WebhookListen": "127.0.0.1", "WebhookPort": 8766,
   "SecretsKeyEnv": "GRAPHD_SECRETS_KEY",
   "MaxRuns": 4, "KeepRuns": 50, "KeepVersions": 200, "MaxUsd": 2,
+  "Prices": [{ "Model": "claude-haiku*", "Input": 1, "Output": 5 }],
   "Reach": "public", "Allowed": ["localhost:11434"],
   "Provider": { "Kind": "anthropic", "ApiKeyEnv": "ANTHROPIC_API_KEY" }
 }
@@ -341,6 +342,15 @@ A graph of a server belongs to who wrote it first, when this user is not an admi
 The catalog tells for a kind of node the members of what it gives when they are always the same (`gives`: `status`, `body`, `headers` for a request, `answer`, `tree`, `session` for an agent), so that an editor offers `{{in.status}}` before the node ever ran; a kind whose output depends on its parameters or on a server tells none.
 
 A server whose configuration has no `Provider` still offers the agent node: each node then names its provider and the stored secret which has its key, which an administrator stores from an editor (`SecretsKeyEnv` is needed); no key is then in a file or in the environment of the server.
+
+`Prices` lists rates in USD per million tokens. The first matching `Model` name or pattern wins.
+Enter both `Input` and `Output` using your provider's rates. The example above is illustrative.
+Missing or negative rates prevent startup. For a free model, set both rates explicitly to zero,
+for example `{ "Model": "*.gguf", "Input": 0, "Output": 0 }`.
+
+With a server, graph or agent budget, the runner checks prices before calling any model, including
+those of potential delegates. Missing token usage fails the session even on the last node.
+Calls already in progress may still finish after a shared budget runs out.
 
 `KeepRuns` and `KeepVersions` in the configuration are how many runs and versions of each graph the server keeps, checked every minute: all of them by default.
 
@@ -522,6 +532,11 @@ when `graphd` starts again: `TGraphService.Recover` executes it again, where wha
 reused, the approval asks again and the wait goes on from where it was: what was waited before the process left is not waited again, and a wait which is over is given at once. A wait which was stopped by hand, then started again, starts from its beginning. A run which was executing
 anything else stays interrupted, since what its node did is not known: it is started again by
 hand.
+
+Automatic recovery preserves the draft or published source, the target node and the caller's
+restrictions. It checks current permissions and requires the same graph definition. If the
+definition differs or an older database lacks the launch context, the run stays interrupted.
+A manual restart uses the current graph and the permissions of the person restarting it.
 
 A daily schedule which was missed by more than ten minutes waits for the next day, and the time
 of a schedule is the local time of the machine. The state of a run is stored at most five times

@@ -28,6 +28,15 @@ type
     grFailed,
     grStopped);
 
+  /// what started an execution of a run: a user, a trigger or an agent, or
+  // the failure of a graph which was approved, or was not
+  // - gcUnknown is what a run has which was stored before this was kept
+  TGraphCaller = (
+    gcUnknown,
+    gcUser,
+    gcApproved,
+    gcToApprove);
+
   /// a stored graph
   TOrmGraph = class(TOrm)
   protected
@@ -129,6 +138,9 @@ type
     fUsd: double;
     fStartedAt, fEndedAt: TUnixMSTime;
     fOrigin, fAuthor: RawUtf8;
+    fDraft: boolean;
+    fTarget: RawUtf8;
+    fCaller: TGraphCaller;
   published
     /// the TOrmGraph.Name
     property Graph: RawUtf8 index 250
@@ -167,6 +179,19 @@ type
     /// the user this agent works for - '' without an agent
     property Author: RawUtf8 index 100
       read fAuthor write fAuthor;
+    /// its last execution was asked for what is written of the graph,
+    // published or not
+    // - with Target and Caller, it is how this execution was started: a run
+    // which goes on by itself is started the same way
+    property Draft: boolean
+      read fDraft write fDraft;
+    /// the node its last execution stops at - '' for the whole graph
+    property Target: RawUtf8
+      read fTarget write fTarget;
+    /// what started its last execution - gcUnknown if it was stored before
+    // this was kept: such a run never goes on by itself
+    property Caller: TGraphCaller
+      read fCaller write fCaller;
   end;
   TOrmGraphRunObjArray = array of TOrmGraphRun;
 

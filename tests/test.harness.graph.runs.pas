@@ -17,6 +17,7 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.store,
+  harness.dom.graph.version,
   harness.app.subgraph,
   harness.infra.store.orm,
   harness.serv.graph,
@@ -29,6 +30,7 @@ type
   published
     procedure Humans;
     procedure Recovery;
+    procedure RecoveryContext;
     procedure StopRace;
     procedure PermissionRace;
     procedure ChildEvents;
@@ -406,6 +408,236 @@ begin
     CheckEqual(_Safe(svc.Run(ask))^.U['error'], 'interrupted');
   finally
     g.Free;
+    svc := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraphRuns.RecoveryContext;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  res, input: variant;
+  ask, failed: Int64;
+  before, i: integer;
+  rec: TOrmGraphRun;
+
+  // a question, then an echo which says aText - or, with settings, a node
+  // which only computes
+  function Asking(const aText: RawUtf8; const aSettings: RawUtf8 = ''): variant;
+  var
+    g: TGraphDef;
+  begin
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('ask', 'approval', '{"message":"Send?"}');
+      if aSettings <> '' then
+        g.AddNode('yes', 'compose', FormatUtf8('{"value":"%"}', [aText]))
+      else
+        g.AddNode('yes', 'test.echo', FormatUtf8('{"text":"%"}', [aText]));
+      g.AddLink('t', 'out', 'ask', 'in');
+      g.AddLink('ask', 'approved', 'yes', 'in');
+      if aSettings <> '' then
+        g.Settings := _JsonFast(aSettings);
+      result := g.ToVariant;
+    finally
+      g.Free;
+    end;
+  end;
+
+  function One(const aKind, aParams: RawUtf8;
+    const aSettings: RawUtf8 = ''): variant;
+  var
+    g: TGraphDef;
+  begin
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('n', aKind, aParams);
+      g.AddLink('t', 'out', 'n', 'in');
+      if aSettings <> '' then
+        g.Settings := _JsonFast(aSettings);
+      result := g.ToVariant;
+    finally
+      g.Free;
+    end;
+  end;
+
+  function Asked(aRun: Int64): boolean;
+  var
+    n: integer;
+  begin
+    result := true;
+    for n := 1 to 100 do
+    begin
+      res := svc.Run(aRun);
+      if _Safe(_Safe(res)^.Value['approvals'])^.Count = 1 then
+        exit;
+      SleepHiRes(20);
+    end;
+    result := false;
+  end;
+
+  // a node of res
+  function Node(const aId: RawUtf8): PDocVariantData;
+  var
+    nodes: PDocVariantData;
+    n: PtrInt;
+  begin
+    nodes := _Safe(_Safe(res)^.Value['nodes']);
+    for n := 0 to nodes^.Count - 1 do
+    begin
+      result := _Safe(nodes^.Values[n]);
+      if result^.U['id'] = aId then
+        exit;
+    end;
+    result := @DocVariantDataFake;
+  end;
+
+  // what the database has when the process ends without a word
+  procedure Crash(aRun: Int64);
+  var
+    rec: TOrmGraphRun;
+  begin
+    rec := TOrmGraphRun.Create;
+    try
+      Check(fDb.Graphs.LoadRun(aRun, rec));
+      Check(rec.State = grRunning);
+      svc := nil;
+      fDb.Graphs.SaveRun(rec);
+    finally
+      rec.Free;
+    end;
+    impl := TGraphService.Create(fDb, fRegistry);
+    svc := impl;
+  end;
+
+  // answer yes, and wait for the end
+  procedure Answer(aRun: Int64);
+  begin
+    svc.Decide(aRun, 'ask', true, '');
+    Check(impl.WaitFor(aRun, 10000));
+    res := svc.Run(aRun);
+    CheckEqual(_Safe(res)^.U['state'], 'completed', VariantSaveJson(res));
+  end;
+
+  procedure Interrupted(aRun: Int64; aExecution: integer);
+  begin
+    res := svc.Run(aRun);
+    CheckEqual(_Safe(res)^.U['state'], 'stopped');
+    CheckEqual(_Safe(res)^.U['error'], 'interrupted');
+    CheckEqual(_Safe(res)^.I['execution'], aExecution, 'nothing was changed');
+    CheckEqual(length(svc.Active), 0);
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  try
+    // the run of a draft goes on with the draft, not with what is published
+    svc.Save('d', Asking('published'));
+    svc.Activate('d', true);
+    svc.Save('d', Asking('drafted'));
+    ask := svc.StartDraft('d', input, 0);
+    Check(Asked(ask));
+    Crash(ask);
+    CheckEqual(impl.Recover, 1, 'a draft');
+    Check(Asked(ask), 'asks again');
+    Answer(ask);
+    CheckEqual(_Safe(Node('yes')^.Value['output'])^.U['text'], 'drafted');
+    // which is not there any more
+    ask := svc.StartDraft('d', input, 0);
+    Check(Asked(ask));
+    Crash(ask);
+    svc.Discard('d');
+    CheckEqual(impl.Recover, 0, 'the draft was forgotten');
+    Interrupted(ask, 1);
+    // a run up to a node stops at this node
+    svc.Save('up', Asking('sent'));
+    before := fEcho.Count;
+    ask := svc.StartUpTo('up', input, 0, 'ask');
+    Check(Asked(ask));
+    Crash(ask);
+    CheckEqual(impl.Recover, 1, 'up to a node');
+    Check(Asked(ask), 'asks again');
+    Answer(ask);
+    CheckEqual(fEcho.Count, before, 'nothing after its node');
+    Check(Node('yes')^.U['state'] <> 'completed');
+    // a graph which was written meanwhile is not what this run was executing
+    svc.Save('chg', Asking('one'));
+    ask := svc.Start('chg', input, 0);
+    Check(Asked(ask));
+    Crash(ask);
+    svc.Save('chg', Asking('two'));
+    CheckEqual(impl.Recover, 0, 'another graph');
+    Interrupted(ask, 1);
+    Check(PosEx('"one"', VariantSaveJson(_Safe(res)^.Value['definition'])) > 0,
+      'what it executed is still told');
+    // a user starts it again by hand, with what the graph is now
+    svc.Start('', input, ask);
+    Check(Asked(ask));
+    CheckEqual(_Safe(res)^.I['execution'], 2);
+    Answer(ask);
+    CheckEqual(_Safe(Node('yes')^.Value['output'])^.U['text'], 'two');
+    // a run which was stored before it was kept how it was started
+    ask := svc.Start('chg', input, 0);
+    Check(Asked(ask));
+    Crash(ask);
+    rec := TOrmGraphRun.Create;
+    try
+      Check(fDb.Graphs.LoadRun(ask, rec));
+      Check(rec.Caller = gcUser);
+      Check(not rec.Draft);
+      CheckEqual(rec.Target, '');
+      rec.Caller := gcUnknown;
+      fDb.Graphs.SaveRun(rec);
+    finally
+      rec.Free;
+    end;
+    CheckEqual(impl.Recover, 0, 'nobody knows what started it');
+    Interrupted(ask, 1);
+    svc.Start('', input, ask);
+    Check(Asked(ask), 'by hand');
+    Answer(ask);
+    // what the failure of a graph of an agent started is still started by it:
+    // it goes on while it is harmless
+    svc.Save('last', One('compose', '{"value":"told"}'));
+    svc.Save('handler', Asking('handled', '{"onFailure":"last"}'));
+    svc.SaveVersion('a', One('stop', '{"mode":"fail the run","message":"no"}',
+      '{"onFailure":"handler"}'), GRAPH_ANY_VERSION, 'mcp:test');
+    failed := svc.Start('a', input, 0);
+    Check(impl.WaitFor(failed, 10000));
+    CheckEqual(_Safe(svc.Run(failed))^.U['state'], 'failed');
+    for i := 1 to 100 do
+    begin
+      res := svc.Runs('handler', 10);
+      if _Safe(res)^.Count <> 0 then
+        break;
+      SleepHiRes(50);
+    end;
+    CheckEqual(_Safe(res)^.Count, 1);
+    if _Safe(res)^.Count = 0 then
+      exit;
+    ask := _Safe(_Safe(res)^.Values[0])^.I['id'];
+    Check(Asked(ask));
+    Crash(ask);
+    CheckEqual(impl.Recover, 1, 'harmless');
+    Check(Asked(ask), 'asks again');
+    rec := TOrmGraphRun.Create;
+    try
+      Check(fDb.Graphs.LoadRun(ask, rec));
+      Check(rec.Caller = gcToApprove, 'still started by what nobody approved');
+    finally
+      rec.Free;
+    end;
+    // and not once it is not: no user approved what started it
+    Crash(ask);
+    svc.Save('last', One('test.echo', '{"text":"more than compute"}'));
+    CheckEqual(impl.Recover, 0, 'not harmless any more');
+    Interrupted(ask, 2);
+  finally
     svc := nil;
     Close;
   end;

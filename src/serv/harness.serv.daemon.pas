@@ -66,6 +66,13 @@ type
   /// exception raised when a daemon can not start
   EGraphDaemon = class(ESynException);
 
+  /// zero is a valid rate only when the administrator supplied it
+  TDaemonPrice = class(TPriceConfig)
+  public
+    constructor Create; override;
+  end;
+  TDaemonPriceObjArray = array of TDaemonPrice;
+
   /// the settings of a TGraphDaemon, as a JSON file
   TGraphDaemonConfig = class(TSynPersistent)
   protected
@@ -80,6 +87,7 @@ type
     fAllowed, fMcpClientHosts, fMcpRedirects: TRawUtf8DynArray;
     fMcpRegistration: boolean;
     fProvider: TProviderConfig;
+    fPrices: TDaemonPriceObjArray;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -216,6 +224,14 @@ type
     /// the budget of a run which has none - 0 by default: no limit
     property MaxUsd: double
       read fMaxUsd write fMaxUsd;
+    /// what the models cost, in USD for a million tokens: an array of
+    // {"Model":..,"Input":..,"Output":..}, where Model is a name or a pattern
+    // as "gpt-5*", and the first one which matches is used - none by default
+    // - a run with a budget refuses an agent whose model has no price here:
+    // what it spends would not be known
+    // - a model which costs nothing, as one of this computer, has a price of 0
+    property Prices: TDaemonPriceObjArray
+      read fPrices write fPrices;
     /// which servers http.request may call: "public" by default, "local",
     // "all" or "selection"
     property Reach: RawUtf8
@@ -309,6 +325,13 @@ function RekeyDaemonSecrets(aConfig: TGraphDaemonConfig; const aRoot: TFileName;
 
 implementation
 
+constructor TDaemonPrice.Create;
+begin
+  inherited Create;
+  fInput := -1;
+  fOutput := -1;
+end;
+
 procedure LoadDaemonConfig(aConfig: TGraphDaemonConfig; const aFile: TFileName);
 var
   json: RawUtf8;
@@ -358,6 +381,7 @@ end;
 destructor TGraphDaemonConfig.Destroy;
 begin
   fProvider.Free;
+  ObjArrayClear(fPrices);
   inherited Destroy;
 end;
 
@@ -515,6 +539,15 @@ begin
     end;
     McpScopesFromText(aConfig.McpScopes);
   end;
+  // a price which names no model would never be used, and a budget would
+  // then refuse the agents with no word of this line
+  for i := 0 to high(aConfig.Prices) do
+    if (aConfig.Prices[i] = nil) or
+       (TrimU(aConfig.Prices[i].Model) = '') or
+       (aConfig.Prices[i].Input < 0) or
+       (aConfig.Prices[i].Output < 0) then
+      EGraphDaemon.RaiseUtf8('%: each of the Prices needs a Model, and an ' +
+        'Input and an Output which are not negative', [self]);
   users := UsersOf(aConfig);
   token := '';
   if (aConfig.McpPort <> 0) and
@@ -557,6 +590,10 @@ begin
     fRunner := TAgentRunner.Create(nil);
     fStage := TAgentStage.Create(fRunner, fDatabase.Trees, fDatabase.Sessions);
   end;
+  // what the agents cost: a budget needs it for each of their models
+  for i := 0 to high(aConfig.Prices) do
+    with aConfig.Prices[i] do
+      fRunner.Prices.Add(TrimU(Model), Input, Output);
   // an agent may name another provider, which Reach allows or not
   fHttp := port;
   fClients := TLlmClients.Create;
@@ -772,5 +809,8 @@ begin
     FillZero(next);
   end;
 end;
+
+initialization
+  Rtti.RegisterObjArray(TypeInfo(TDaemonPriceObjArray), TDaemonPrice);
 
 end.

@@ -12,7 +12,9 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
+  mormot.ai.llm.types,
   harness.infra.http,
+  harness.app.session,
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.ports,
@@ -29,6 +31,7 @@ type
   TTestGraphDaemon = class(TGraphTest)
   published
     procedure Daemon;
+    procedure Prices;
     procedure Rekey;
   end;
 
@@ -191,6 +194,89 @@ begin
     client.Free;
     d.Free;
     g.Free;
+    config.Free;
+  end;
+end;
+
+type
+  /// what a daemon made, for a test
+  TDaemonSeen = class(TGraphDaemon)
+  end;
+
+procedure TTestGraphDaemon.Prices;
+var
+  config: TGraphDaemonConfig;
+  d: TGraphDaemon;
+  secrets: ISecretStore;
+  usage: TLlmUsage;
+  usd: double;
+  name: TFileName;
+
+  procedure Refused(const aPrices: RawUtf8);
+  var
+    wrong: TGraphDaemonConfig;
+  begin
+    wrong := TGraphDaemonConfig.Create;
+    try
+      FileFromString(Join(['{"Database":"","Prices":', aPrices, '}']), name);
+      LoadDaemonConfig(wrong, name);
+      DeleteFile(name);
+      try
+        TGraphDaemon.Create(wrong, Executable.ProgramFilePath, secrets).Free;
+        Check(false, string(aPrices));
+      except
+        on E: EGraphDaemon do
+          Check(PosEx('Prices', StringToUtf8(E.Message)) > 0);
+      end;
+    finally
+      wrong.Free;
+    end;
+  end;
+
+begin
+  secrets := TFakeSecrets.Create;
+  name := Executable.ProgramFilePath + 'graphd.prices.json';
+  d := nil;
+  config := TGraphDaemonConfig.Create;
+  try
+    CheckEqual(length(config.Prices), 0, 'none by default');
+    // USD for a million tokens, the first pattern which matches
+    FileFromString('{"Database":"","MaxUsd":2,"Prices":[' +
+      '{"Model":"small-*","Input":1,"Output":10},' +
+      '{"Model":"*.gguf","Input":0,"Output":0},' +
+      '{"Model":"small-old","Input":5,"Output":50}]}', name);
+    LoadDaemonConfig(config, name);
+    DeleteFile(name);
+    CheckEqual(length(config.Prices), 3);
+    if length(config.Prices) = 3 then
+    begin
+      CheckEqual(config.Prices[0].Model, 'small-*');
+      CheckSame(config.Prices[0].Output, 10);
+    end;
+    d := TGraphDaemon.Create(config, Executable.ProgramFilePath, secrets);
+    // they are the prices of the agents of its graphs
+    FillCharFast(usage, SizeOf(usage), 0);
+    usage.PromptTokens := 1000;
+    usage.CompletionTokens := 100;
+    with TDaemonSeen(d).fRunner.Prices do
+    begin
+      Check(Cost('small-old', usage, usd));
+      CheckSame(usd, 0.002);
+      Check(Cost('tiny.gguf', usage, usd), 'a model of this computer');
+      CheckSame(usd, 0);
+      Check(not Known('big-1'));
+    end;
+    FreeAndNil(d);
+    // a price which says nothing is a mistake of the file
+    Refused('[{"Input":1,"Output":10}]');
+    Refused('[{"Model":"*","Outpt":10,"Input":1}]');
+    Refused('[{"Model":"*","Output":0}]');
+    Refused('[{"Model":"*"}]');
+    Refused('[{"Model":" ","Input":1,"Output":10}]');
+    Refused('[{"Model":"m","Input":-1,"Output":10}]');
+    Refused('[{"Model":"m","Input":1,"Output":-10}]');
+  finally
+    d.Free;
     config.Free;
   end;
 end;

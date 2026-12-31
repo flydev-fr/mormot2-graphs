@@ -8,6 +8,7 @@ interface
 uses
   sysutils,
   mormot.core.base,
+  mormot.core.unicode,
   mormot.core.test,
   mormot.ai.llm.types,
   mormot.ai.llm,
@@ -29,6 +30,7 @@ type
     procedure MethodCleanUp; override;
   published
     procedure Continued;
+    procedure ContinuedBudget;
     procedure Streamed;
     procedure CancelledRequest;
   end;
@@ -88,6 +90,58 @@ begin
         CheckEqual(Messages[2].Content, 'one');
         CheckEqual(Messages[3].Content, 'second');
       end;
+    finally
+      s2.Free;
+    end;
+  finally
+    s1.Free;
+  end;
+end;
+
+procedure TTestSessionTalk.ContinuedBudget;
+var
+  s1, s2: TOrmAgentSession;
+  meter: TFakeMeter;
+  keep: IAgentMeter;
+begin
+  // the next turn of a conversation shares a budget as its first one does
+  meter := TFakeMeter.Create;
+  keep := meter;
+  meter.Total := 1;
+  fScript.Say('one');
+  fScript.Say('two');
+  fScript.NoUsage;
+  s1 := fRunner.Run(fAgent, 'first', nil, keep);
+  try
+    Check(s1.Stop = asCompleted);
+    // an answer which does not say its tokens
+    s2 := fRunner.Continue(fAgent, s1.Messages, 'second', nil, keep);
+    try
+      Check(s2.Stop = asFailed);
+      Check(not s2.Priced);
+      Check(PosEx('budget', s2.Error) > 0, string(s2.Error));
+    finally
+      s2.Free;
+    end;
+    CheckEqual(fScript.Count, 2);
+    CheckSame(meter.Mine, 0.002, 1e-9);
+    // a model with no price is not asked
+    fAgent.Model := 'unknown-model';
+    try
+      fRunner.Continue(fAgent, s1.Messages, 'third', nil, keep).Free;
+      Check(false, 'no price');
+    except
+      on E: Exception do
+        Check(E.ClassType = EAgent);
+    end;
+    CheckEqual(fScript.Count, 2, 'nobody was asked');
+    // unless nothing limits what all may spend
+    meter.Total := 1e300;
+    fScript.Say('three');
+    s2 := fRunner.Continue(fAgent, s1.Messages, 'third', nil, keep);
+    try
+      Check(s2.Stop = asCompleted);
+      Check(not s2.Priced);
     finally
       s2.Free;
     end;

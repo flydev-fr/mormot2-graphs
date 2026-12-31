@@ -49,6 +49,8 @@ type
     procedure AndCall(const aTool, aArgs: RawUtf8);
     /// raise an ELlmClient
     procedure Fail(const aMessage: RawUtf8);
+    /// the last answer does not say the tokens it counted
+    procedure NoUsage;
     function Count: integer;
     /// last message content of a given request
     function LastContent(aRequest: integer): RawUtf8;
@@ -58,6 +60,14 @@ type
     procedure ChatStream(const aRequest: TLlmChatRequest;
       const aOnDelta: TLlmStreamDeltaEvent);
     function Config: TLlmProviderConfig;
+  end;
+
+  /// a budget which others share, and what they already spent of it
+  TFakeMeter = class(TInterfacedObject, IAgentMeter)
+  public
+    Total, Others, Mine: double;
+    procedure Spent(aUsd: double);
+    function Left: double;
   end;
 
   TTestTools = class(TSynTestCase)
@@ -98,6 +108,7 @@ type
     procedure Timeout;
     procedure Budget;
     procedure SharedBudget;
+    procedure SharedBudgetPrices;
     procedure Cancellation;
     procedure Permissions;
     procedure Retries;
@@ -170,6 +181,11 @@ var
 begin
   n := NewStep; // may reallocate fSteps[]
   fSteps[n].Error := aMessage;
+end;
+
+procedure TScriptedClient.NoUsage;
+begin
+  FillCharFast(fSteps[high(fSteps)].Response.Usage, SizeOf(TLlmUsage), 0);
 end;
 
 function TScriptedClient.Count: integer;
@@ -545,14 +561,6 @@ begin
   end;
 end;
 
-type
-  TFakeMeter = class(TInterfacedObject, IAgentMeter)
-  public
-    Total, Others, Mine: double;
-    procedure Spent(aUsd: double);
-    function Left: double;
-  end;
-
 procedure TFakeMeter.Spent(aUsd: double);
 begin
   Mine := Mine + aUsd;
@@ -583,6 +591,89 @@ begin
     CheckSame(s.Usd, 0.004);
     CheckSame(meter.Mine, 0.004, 1e-9, 'each answer was told');
     CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.SharedBudgetPrices;
+var
+  s: TOrmAgentSession;
+  meter: TFakeMeter;
+  keep: IAgentMeter;
+
+  procedure Refused(const aWhy: string);
+  begin
+    try
+      fRunner.Run(fAgent, 'work', nil, keep).Free;
+      Check(false, aWhy);
+    except
+      on E: Exception do
+        Check(E.ClassType = EAgent, aWhy);
+    end;
+    CheckEqual(fScript.Count, 0, 'nobody was asked');
+  end;
+
+begin
+  // the agent has no MaxUsd of its own: the budget is the one it shares
+  meter := TFakeMeter.Create;
+  keep := meter;
+  meter.Total := 1;
+  // a model with no price is not asked
+  fAgent.Model := 'unknown-model';
+  Refused('no price');
+  // nor an agent which may delegate to one
+  fAgent.Model := 'test-model';
+  fAgent.AddSubAgent(TAgent.Create('sub', 'unknown-small', 'x', nil));
+  Refused('no price for a sub-agent');
+  // an answer which does not say its tokens is not free of charge, also
+  // when it is the last one
+  MethodCleanUp;
+  MethodSetup;
+  fScript.Say('how much was it?');
+  fScript.NoUsage;
+  s := fRunner.Run(fAgent, 'work', nil, keep);
+  try
+    Check(s.Stop = asFailed);
+    Check(not s.Priced);
+    Check(PosEx('budget', s.Error) > 0, string(s.Error));
+    CheckEqual(fScript.Count, 1);
+  finally
+    s.Free;
+  end;
+  // nor the one of the last agent: who delegated to it stops too
+  MethodCleanUp;
+  MethodSetup;
+  fAgent.AddSubAgent(TAgent.Create('sub', 'test-small', 'x', nil));
+  fScript.Call('delegate', '{"agent":"sub","task":"t"}');
+  fScript.Say('from sub');
+  fScript.NoUsage;
+  fScript.Say('never reached');
+  s := fRunner.Run(fAgent, 'work', nil, keep);
+  try
+    Check(s.Stop = asFailed);
+    Check(not s.Priced);
+    Check(PosEx('budget', s.Error) > 0, string(s.Error));
+    CheckEqual(length(s.Children), 1);
+    if length(s.Children) = 1 then
+      Check(s.Children[0].Stop = asFailed);
+    CheckEqual(fScript.Count, 2, 'nothing more is spent');
+    CheckSame(meter.Mine, 0.002, 1e-9, 'what was known was told');
+  finally
+    s.Free;
+  end;
+  // a meter with no limit asks for nothing
+  MethodCleanUp;
+  MethodSetup;
+  meter.Total := 1e300;
+  meter.Mine := 0;
+  fAgent.Model := 'unknown-model';
+  fScript.Say('ok');
+  fScript.NoUsage;
+  s := fRunner.Run(fAgent, 'work', nil, keep);
+  try
+    Check(s.Stop = asCompleted);
+    Check(not s.Priced);
   finally
     s.Free;
   end;

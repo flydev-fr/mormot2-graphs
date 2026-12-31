@@ -117,6 +117,8 @@ type
     procedure Spent(aUsd: double);
     /// what may still be spent by all: the session stops once it is not
     // above zero
+    // - 1e300 or more when nothing limits it: below, a session refuses a
+    // cost which is not known
     function Left: double;
   end;
 
@@ -152,6 +154,9 @@ type
     // execution is reported in the Stop and Error properties
     // - aMeter is told each cost as it comes, and stops the session once
     // nothing is left of a budget which others share
+    // - when this budget has a limit, it is as a MaxUsd of the agent: a model
+    // with no price raises EAgent, sub-agents included, and an answer which
+    // does not say its tokens ends the session as asFailed
     function Run(aAgent: TAgent; const aPrompt: RawUtf8;
       const aCancel: ICancelToken = nil;
       const aMeter: IAgentMeter = nil): TOrmAgentSession;
@@ -160,6 +165,7 @@ type
     // is sent again, but not its system prompt, since aAgent has its own
     // - Messages of the result then has the whole conversation, to be given
     // to the next call
+    // - aMeter is as for Run
     function Continue(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
       const aPrompt: RawUtf8; const aCancel: ICancelToken = nil;
       const aMeter: IAgentMeter = nil): TOrmAgentSession;
@@ -354,7 +360,7 @@ begin
              (aAgent.Limits.MaxUsd > 0);
   if aBudget and
      not fPrices.Known(aAgent.Model) then
-    EAgent.RaiseUtf8('MaxUsd needs a price for model [%] of agent [%]',
+    EAgent.RaiseUtf8('A budget needs a price for model [%] of agent [%]',
       [aAgent.Model, aAgent.Name]);
   if aAgent.fSubAgents = nil then
     exit;
@@ -370,10 +376,19 @@ begin
     CheckAgent(aAgent.fSubAgents[i], aBudget);
 end;
 
+/// true if what a session shares with others has a limit
+// - it then needs every cost as its own MaxUsd does: what is not known
+// would be spent out of the budget of all
+function Shared(const aMeter: IAgentMeter): boolean;
+begin
+  result := (aMeter <> nil) and
+            (aMeter.Left < NO_BUDGET);
+end;
+
 function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
-  CheckAgent(aAgent, false);
+  CheckAgent(aAgent, Shared(aMeter));
   result := Execute(aAgent, nil, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
 end;
 
@@ -381,7 +396,7 @@ function TAgentRunner.Continue(aAgent: TAgent;
   const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
-  CheckAgent(aAgent, false);
+  CheckAgent(aAgent, Shared(aMeter));
   result := Execute(aAgent, aHistory, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
 end;
 
@@ -521,7 +536,9 @@ var
 
   function Exhausted: boolean;
   begin
-    if IsCancelled(aCancel) then
+    if session.Stop <> asNone then
+      // it already ended, and for this reason
+    else if IsCancelled(aCancel) then
       session.Stop := asCancelled
     else if Expired(aDeadline) then
       session.Stop := asTimeout
@@ -530,6 +547,23 @@ var
              (aMeter.Left <= 0)) then
       session.Stop := asBudget;
     result := session.Stop <> asNone;
+  end;
+
+  // a cost which is not known, of this agent or of one it delegated to,
+  // ends the session when a budget counts on it: its own or a shared one
+  procedure Unenforced;
+  begin
+    if session.Priced or
+       (session.Stop <> asNone) or
+       not ((aBudget < NO_BUDGET) or
+            Shared(aMeter)) then
+      exit;
+    if fPrices.Known(aAgent.Model) then
+      session.Error := 'no usage reported: the budget can not be enforced'
+    else
+      session.Error := FormatUtf8('no price for model [%]: the budget can ' +
+        'not be enforced', [aAgent.Model]);
+    session.Stop := asFailed;
   end;
 
 begin
@@ -598,11 +632,7 @@ begin
       else
       begin
         session.Priced := false;
-        if aBudget < NO_BUDGET then
-        begin
-          session.Error := 'no usage reported: the budget can not be enforced';
-          session.Stop := asFailed;
-        end;
+        Unenforced;
       end;
       if resp.Content <> '' then
         session.Answer := resp.Content;
@@ -635,8 +665,12 @@ begin
         else if Exhausted then
           msg := LlmMessage(lrTool, 'Error: not executed')
         else
+        begin
           msg := LlmMessage(lrTool, CallTool(aAgent, session,
             resp.ToolCalls[i], aCancel, aDeadline, aBudget, aMeter));
+          // what a sub-agent spent may not be known
+          Unenforced;
+        end;
         msg.ToolCallId := resp.ToolCalls[i].Id;
         msg.Name := resp.ToolCalls[i].Name;
         session.AddMessage(msg);

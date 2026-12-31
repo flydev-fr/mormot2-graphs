@@ -51,6 +51,7 @@ type
     procedure AgentPrograms;
     procedure AgentProviders;
     procedure SharedBudget;
+    procedure SharedBudgetPrices;
     procedure AgentLocalModels;
   end;
 
@@ -829,6 +830,79 @@ begin
     Check(script.Count >= 3, 'the budget was used');
     Check(script.Count <= 4, 'and both agents stopped on it');
     Check(_Safe(res)^.D['usd'] <= 0.008 + 1e-9, nodes);
+  finally
+    g.Free;
+    svc := nil;
+    stage.Free;
+    runner.Free;
+    FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraphAgents.SharedBudgetPrices;
+var
+  impl: TGraphService;
+  svc: IGraphService;
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  g: TGraphDef;
+  input: variant;
+  nodes: RawUtf8;
+
+  function Run(const aName: RawUtf8): RawUtf8;
+  var
+    id: Int64;
+    res: variant;
+  begin
+    svc.Save(aName, g.ToVariant);
+    id := svc.Start(aName, input, 0);
+    Check(impl.WaitFor(id, 20000));
+    res := svc.Run(id);
+    nodes := VariantSaveJson(res);
+    result := _Safe(res)^.U['state'];
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  fRegistry := TNodeRegistry.Create;
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  runner.Prices.Add('known-*', 1, 10);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  RegisterBaseNodes(fRegistry, nil, stage);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    // the budget of the server, for a graph and an agent which have none
+    impl.MaxUsd := 1;
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('last', 'agent', '{"model":"other","prompt":"one"}');
+    g.AddLink('t', 'out', 'last', 'in');
+    // no node follows this agent: it is itself refused a model with no price
+    CheckEqual(Run('noprice'), 'failed', nodes);
+    Check(PosEx('price', nodes) > 0, nodes);
+    CheckEqual(script.Count, 0, 'nobody was asked');
+    // and an answer which does not say its tokens
+    g.Nodes[1].Params := _JsonFast('{"model":"known-m","prompt":"one"}');
+    script.Say('how much was it?');
+    script.NoUsage;
+    CheckEqual(Run('nousage'), 'failed', nodes);
+    Check(PosEx('budget', nodes) > 0, nodes);
+    CheckEqual(script.Count, 1);
+    // what is known is spent as before
+    script.Say('done');
+    CheckEqual(Run('priced'), 'completed', nodes);
+    // with no budget, a model with no price is only told as such
+    impl.MaxUsd := 0;
+    g.Nodes[1].Params := _JsonFast('{"model":"other","prompt":"one"}');
+    script.Say('done');
+    CheckEqual(Run('nobudget'), 'completed', nodes);
+    CheckEqual(script.Count, 3);
   finally
     g.Free;
     svc := nil;
