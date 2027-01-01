@@ -29,9 +29,14 @@ uses
   test.harness.graph.nodes,
   test.harness.graph.agents,
   test.harness.agent.version,
+  test.harness.swarm.version,
+  test.harness.agent.delegation,
   test.harness.agent.output,
   test.harness.agent.finalize,
   test.harness.graph.catalogue,
+  test.harness.graph.swarms,
+  test.harness.graph.swarmnode,
+  test.harness.graph.swarmserver,
   test.harness.graph.contracts,
   test.harness.graph.mcp,
   test.harness.graph.service,
@@ -73,16 +78,18 @@ end;
 procedure THarnessTests.Agents;
 begin
   AddCase([TTestTools, TTestSession, TTestSessionTalk, TTestProcess,
+    TTestSwarmVersion, TTestAgentDelegation,
     TTestAgentVersion, TTestAgentOutput, TTestAgentFinalize]);
 end;
 
 procedure THarnessTests.Orchestration;
 begin
   AddCase([TTestFlow, TTestGraph, TTestGraphNodes, TTestGraphAgents,
+    TTestGraphSwarmNode, TTestGraphSwarms,
     TTestGraphCatalogue, TTestGraphContracts,
     TTestGraphMcp, TTestGraphService, TTestGraphVersions, TTestGraphApproval,
     TTestGraphRuns, TTestGraphTriggers, TTestGraphSecrets, TTestGraphTokens,
-    TTestGraphServer,
+    TTestGraphServer, TTestGraphSwarmServer,
     TTestGraphDaemon, TTestGraphMcpServer,
     TTestGraphMcpWrite, TTestGraphMcpToolbox, TTestGraphOAuth,
     TTestGraphOAuthChange, TTestGraphGuard]);

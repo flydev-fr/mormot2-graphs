@@ -238,7 +238,7 @@ begin
     keep := vault;
     impl.UseVault(vault);
     // every method which a role names is one of the service
-    CheckEqual(length(GraphRoleMethods(grViewer)), 22);
+    CheckEqual(length(GraphRoleMethods(grViewer)), 25);
     Check(length(GraphRoleMethods(grEditor)) > length(GraphRoleMethods(grOperator)));
     Check(GraphRoleMethods(grAdmin) = nil);
     users := nil;

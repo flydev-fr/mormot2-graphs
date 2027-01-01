@@ -12,6 +12,9 @@ unit harness.app.session;
     RunStructured also asks the agent, once its work is done, for the value of
     a TAgentOutputPolicy: some requests with no tool, within the same limits.
 
+    An agent delegates to the sub-agents it owns, or to whoever the
+    IAgentDelegation of its run lets it name: see harness.app.agent.delegation.
+
   *****************************************************************************
 }
 
@@ -46,6 +49,31 @@ type
   PAgentOutputPolicy = ^TAgentOutputPolicy;
   PAgentOutputResult = ^TAgentOutputResult;
 
+  TAgent = class;
+
+  /// who the agents of one run may delegate to, when they own no sub-agent
+  // - e.g. the members of a swarm, which are not a tree: each delegation gets
+  // an agent of its own, which lives until its answer
+  // - should be thread-safe
+  IAgentDelegation = interface
+    ['{3C6E1F4A-9D27-4B0E-8A51-7E2D4C9B6F13}']
+    /// the run of its first agent begins
+    // - raise EAgent if aRoot is not this agent, or is running already
+    procedure Start(aRoot: TAgent);
+    /// the run of its first agent ended
+    procedure Stop(aRoot: TAgent);
+    /// who aFrom may name now, for its delegate tool - none for no tool
+    procedure Targets(aFrom: TAgent;
+      out aNames, aDescriptions: TRawUtf8DynArray);
+    /// a new agent which aFrom delegates to
+    // - raise EAgentTool, with what its model is told, if aFrom may not name
+    // aTo, or not now
+    // - to be given back to Leave once it answered
+    function Enter(aFrom: TAgent; const aTo: RawUtf8): TAgent;
+    /// the agent of Enter answered: it is freed
+    procedure Leave(aAgent: TAgent);
+  end;
+
   /// definition of an agent: model, instructions, tools and limits
   TAgent = class
   protected
@@ -61,6 +89,9 @@ type
     Description: RawUtf8;
     /// who answers this agent, when it is not the client of the runner
     Client: ILlmClient;
+    /// who it may delegate to during its run, when it owns no sub-agent
+    // - an agent has one or the others, never both
+    Delegation: IAgentDelegation;
     /// aToolbox may be nil
     constructor Create(const aName, aModel, aSystemPrompt: RawUtf8;
       const aToolbox: ILlmToolbox);
@@ -145,6 +176,13 @@ type
     procedure Notify(aKind: TAgentEventKind; const aAgent, aTool, aText: RawUtf8;
       const aId: RawUtf8 = ''; aFailed: boolean = false);
     procedure CheckAgent(aAgent: TAgent; aBudget: boolean);
+    function Root(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
+      const aPrompt: RawUtf8; const aCancel: ICancelToken;
+      const aMeter: IAgentMeter; aPolicy: PAgentOutputPolicy;
+      aStructured: PAgentOutputResult): TOrmAgentSession;
+    function Delegate(aAgent: TAgent; aSession: TOrmAgentSession;
+      const aArgs: RawUtf8; const aCancel: ICancelToken; aDeadline: Int64;
+      aBudget: double; const aMeter: IAgentMeter): RawUtf8;
     function Execute(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
       const aPrompt: RawUtf8; const aCancel: ICancelToken; aDeadline: Int64;
       aBudget: double; const aMeter: IAgentMeter;
@@ -239,6 +277,8 @@ function IsTemporaryError(E: Exception): boolean;
 implementation
 
 uses
+  variants,
+  harness.app.agent.json,
   harness.app.graph.mask;
 
 const
@@ -325,21 +365,42 @@ end;
 function TAgent.Tools: TLlmToolDynArray;
 var
   n, i: PtrInt;
-  desc: RawUtf8;
+  desc, strict: RawUtf8;
+  who, what: TRawUtf8DynArray;
   names: TDocVariantData;
 begin
   result := nil;
   if fToolbox <> nil then
     result := copy(fToolbox.List);
-  if fSubAgents = nil then
+  who := nil;
+  what := nil;
+  strict := '';
+  if Delegation <> nil then
+  begin
+    // only who this agent may name now: its arguments are then checked whole
+    Delegation.Targets(self, who, what);
+    strict := ',"additionalProperties":false';
+  end
+  else
+  begin
+    SetLength(who, length(fSubAgents));
+    SetLength(what, length(fSubAgents));
+    for i := 0 to high(fSubAgents) do
+    begin
+      who[i] := fSubAgents[i].Name;
+      what[i] := fSubAgents[i].Description;
+    end;
+  end;
+  if who = nil then
     exit;
+  SetLength(what, length(who));
   desc := 'Delegate a task to another agent, which does not see this ' +
     'conversation, and return its answer. Available agents:';
   names.InitFast(dvArray);
-  for i := 0 to high(fSubAgents) do
+  for i := 0 to high(who) do
   begin
-    Append(desc, [#10'- ', fSubAgents[i].Name, ': ', fSubAgents[i].Description]);
-    names.AddItemText(fSubAgents[i].Name);
+    Append(desc, [#10'- ', who[i], ': ', what[i]]);
+    names.AddItemText(who[i]);
   end;
   n := length(result);
   SetLength(result, n + 1);
@@ -348,7 +409,7 @@ begin
   result[n].ParametersJson := Join(['{"type":"object","properties":{"agent":' +
     '{"type":"string","enum":', names.ToJson, '},"task":{"type":"string",' +
     '"description":"complete and self-sufficient instructions"}},' +
-    '"required":["agent","task"]}']);
+    '"required":["agent","task"]', strict, '}']);
 end;
 
 
@@ -403,7 +464,12 @@ begin
      not fPrices.Known(aAgent.Model) then
     EAgent.RaiseUtf8('A budget needs a price for model [%] of agent [%]',
       [aAgent.Model, aAgent.Name]);
-  if aAgent.fSubAgents = nil then
+  if (aAgent.Delegation <> nil) and
+     (aAgent.fSubAgents <> nil) then
+    EAgent.RaiseUtf8('Agent [%] delegates within its run: it can not own ' +
+      'sub-agents too', [aAgent.Name]);
+  if (aAgent.fSubAgents = nil) and
+     (aAgent.Delegation = nil) then
     exit;
   if aAgent.fToolbox <> nil then
   begin
@@ -447,11 +513,37 @@ begin
   result := aSession.Stop <> asNone;
 end;
 
+function TAgentRunner.Root(aAgent: TAgent;
+  const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
+  const aCancel: ICancelToken; const aMeter: IAgentMeter;
+  aPolicy: PAgentOutputPolicy;
+  aStructured: PAgentOutputResult): TOrmAgentSession;
+var
+  run: IAgentDelegation;
+begin
+  CheckAgent(aAgent, Shared(aMeter));
+  run := aAgent.Delegation;
+  if run = nil then
+  begin
+    result := Execute(aAgent, aHistory, aPrompt, aCancel, 0, NO_BUDGET, aMeter,
+      false, aPolicy, aStructured);
+    exit;
+  end;
+  // what is counted of its delegations is the one of this run, and of no
+  // other one: the same agent is refused a second run before the first ended
+  run.Start(aAgent);
+  try
+    result := Execute(aAgent, aHistory, aPrompt, aCancel, 0, NO_BUDGET, aMeter,
+      false, aPolicy, aStructured);
+  finally
+    run.Stop(aAgent);
+  end;
+end;
+
 function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
-  CheckAgent(aAgent, Shared(aMeter));
-  result := Execute(aAgent, nil, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
+  result := Root(aAgent, nil, aPrompt, aCancel, aMeter, nil, nil);
 end;
 
 function TAgentRunner.RunStructured(aAgent: TAgent; const aPrompt: RawUtf8;
@@ -467,17 +559,14 @@ begin
     why := 'a structured answer needs at least two turns';
   if why <> '' then
     EAgent.RaiseUtf8('Structured answer of agent [%]: %', [aAgent.Name, why]);
-  CheckAgent(aAgent, Shared(aMeter));
-  result := Execute(aAgent, nil, aPrompt, aCancel, 0, NO_BUDGET, aMeter,
-    false, @aPolicy, @aResult);
+  result := Root(aAgent, nil, aPrompt, aCancel, aMeter, @aPolicy, @aResult);
 end;
 
 function TAgentRunner.Continue(aAgent: TAgent;
   const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
-  CheckAgent(aAgent, Shared(aMeter));
-  result := Execute(aAgent, aHistory, aPrompt, aCancel, 0, NO_BUDGET, aMeter);
+  result := Root(aAgent, aHistory, aPrompt, aCancel, aMeter, nil, nil);
 end;
 
 type
@@ -553,16 +642,92 @@ begin
   until false;
 end;
 
+function TAgentRunner.Delegate(aAgent: TAgent; aSession: TOrmAgentSession;
+  const aArgs: RawUtf8; const aCancel: ICancelToken; aDeadline: Int64;
+  aBudget: double; const aMeter: IAgentMeter): RawUtf8;
+var
+  args: TDocVariantData;
+  run: IAgentDelegation;
+  parsed: variant;
+  doc: PDocVariantData;
+  sub: TAgent;
+  child: TOrmAgentSession;
+  name, task: RawUtf8;
+  n: PtrInt;
+begin
+  run := aAgent.Delegation;
+  if run = nil then
+  begin
+    ParseToolArgs(aArgs, args);
+    sub := aAgent.SubAgent(ToolArg(args, 'agent'));
+    if sub = nil then
+      EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
+    task := ToolArg(args, 'task');
+  end
+  else
+  begin
+    // nothing but the two texts of its schema: what a model adds is not
+    // guessed, and who it names is checked again whatever it was shown
+    if StrictJson(aArgs, parsed) <> '' then
+      EAgentTool.RaiseU('invalid delegate arguments');
+    doc := _Safe(parsed);
+    if not doc^.IsObject or
+       (doc^.Count <> 2) or
+       not (((doc^.Names[0] = 'agent') and (doc^.Names[1] = 'task')) or
+            ((doc^.Names[1] = 'agent') and (doc^.Names[0] = 'task'))) or
+       not VarIsStr(doc^.Values[0]) or
+       not VarIsStr(doc^.Values[1]) then
+      EAgentTool.RaiseU('delegate expects only agent and task as text');
+    name := ToolArg(doc^, 'agent');
+    task := ToolArg(doc^, 'task');
+    if TrimU(task) = '' then
+      EAgentTool.RaiseU('delegate needs a task');
+    sub := run.Enter(aAgent, name);
+  end;
+  try
+    if run <> nil then
+      // it was made for this call: nobody checked it before the run
+      CheckAgent(sub, (aBudget < NO_BUDGET) or
+                      Shared(aMeter));
+    name := sub.Name;
+    child := Execute(sub, nil, task, aCancel, aDeadline,
+      aBudget - aSession.Usd, aMeter, true);
+  finally
+    if run <> nil then
+      run.Leave(sub);
+  end;
+  // what it cost is counted once: each answer was told to the meter as it
+  // came, and its total is added here to the one of who delegated
+  n := length(aSession.Children);
+  SetLength(aSession.Children, n + 1);
+  aSession.Children[n] := child;
+  aSession.PromptTokens := aSession.PromptTokens + child.PromptTokens;
+  aSession.CompletionTokens :=
+    aSession.CompletionTokens + child.CompletionTokens;
+  aSession.Usd := aSession.Usd + child.Usd;
+  aSession.Priced := aSession.Priced and
+                     child.Priced;
+  // A member may use a different provider. Never send its diagnostics or
+  // a partial answer back as a tool result, or store its exception text.
+  if (run <> nil) and
+     (child.Stop <> asCompleted) then
+  begin
+    result := FormatUtf8('Error: agent "%" stopped: %', [name, ToText(child.Stop)]);
+    child.Error := result;
+    exit;
+  end;
+  result := child.Answer;
+  if child.Stop <> asCompleted then
+    result := FormatUtf8('Error: agent "%" stopped: % %'#10'%',
+      [name, ToText(child.Stop), child.Error, child.Answer]);
+end;
+
 function TAgentRunner.CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
   const aCall: TLlmToolCall; const aCancel: ICancelToken; aDeadline: Int64;
   aBudget: double; const aMeter: IAgentMeter): RawUtf8;
 var
   reason: RawUtf8;
-  args: TDocVariantData;
-  sub: TAgent;
-  child: TOrmAgentSession;
   failed: boolean;
-  n: PtrInt;
 begin
   failed := false;
   try
@@ -581,28 +746,10 @@ begin
         EAgentTool.RaiseU('not executed');
     end;
     if (aCall.Name = DELEGATE_TOOL) and
-       (aAgent.fSubAgents <> nil) then
-    begin
-      ParseToolArgs(aCall.ArgumentsJson, args);
-      sub := aAgent.SubAgent(ToolArg(args, 'agent'));
-      if sub = nil then
-        EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
-      child := Execute(sub, nil, ToolArg(args, 'task'), aCancel, aDeadline,
-        aBudget - aSession.Usd, aMeter, true);
-      n := length(aSession.Children);
-      SetLength(aSession.Children, n + 1);
-      aSession.Children[n] := child;
-      aSession.PromptTokens := aSession.PromptTokens + child.PromptTokens;
-      aSession.CompletionTokens :=
-        aSession.CompletionTokens + child.CompletionTokens;
-      aSession.Usd := aSession.Usd + child.Usd;
-      aSession.Priced := aSession.Priced and
-                         child.Priced;
-      result := child.Answer;
-      if child.Stop <> asCompleted then
-        result := FormatUtf8('Error: agent "%" stopped: % %'#10'%',
-          [sub.Name, ToText(child.Stop), child.Error, child.Answer]);
-    end
+       ((aAgent.fSubAgents <> nil) or
+        (aAgent.Delegation <> nil)) then
+      result := Delegate(aAgent, aSession, aCall.ArgumentsJson, aCancel,
+        aDeadline, aBudget, aMeter)
     else if aAgent.fToolbox = nil then
       EAgentTool.RaiseUtf8('unknown tool "%"', [aCall.Name])
     else

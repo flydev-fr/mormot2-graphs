@@ -13,6 +13,7 @@ unit harness.app.nodes;
     - harness.app.nodes.mail: email.send, gmail and its trigger
     - harness.app.nodes.files: file.read, file.write, speech
     - harness.app.nodes.agent: agent
+    - harness.app.nodes.swarm: swarm
     - harness.app.mcp: mcp.call
 
   *****************************************************************************
@@ -33,6 +34,7 @@ uses
   harness.app.nodes.mail,
   harness.app.nodes.files,
   harness.app.nodes.agent,
+  harness.app.nodes.swarm,
   harness.app.mcp;
 
 /// register the kinds which need a port or a folder
@@ -45,7 +47,8 @@ procedure RegisterPortNodes(aRegistry: TNodeRegistry; const aMail: IMailPort;
 /// register the kinds which need no connector
 // - aHttp or aStage may be nil: their kind is then not available
 // - aPrograms lets the agent kind run through a program
-// - aClients lets an agent node name its own provider of models
+// - aClients lets an agent node name its own provider of models, as the
+// members of a swarm
 procedure RegisterBaseNodes(aRegistry: TNodeRegistry; const aHttp: IHttpPort;
   aStage: TAgentStage; const aPrograms: TOnAgentProgram = nil;
   const aClients: TOnAgentClient = nil; const aModels: TOnAgentModels = nil);
@@ -60,6 +63,7 @@ var
   http: THttpRequestNode;
   mail: TGmailNode;
   agent: TAgentNode;
+  swarm: TSwarmNode;
   mcp: TMcpNode;
 begin
   mail := nil;
@@ -80,6 +84,10 @@ begin
     agent.OnModels := aModels;
     agent.SetHttp(aHttp);
     aRegistry.Register(agent);
+    // its members have no program and no tools of a server
+    swarm := TSwarmNode.Create(aStage);
+    swarm.OnClient := aClients;
+    aRegistry.Register(swarm);
   end;
   aRegistry.Register(TConditionNode.Create);
   aRegistry.Register(TComposeNode.Create);

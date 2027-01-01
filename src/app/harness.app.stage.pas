@@ -30,6 +30,12 @@ type
   /// exception raised when an agent did not complete its work
   EAgentStage = class(EAgent);
 
+  /// what is done to the agent of a step once it is made, before it works
+  // - aContext is the one of this agent: its files, its rights and its budget
+  // - e.g. to let it delegate to the other members of its swarm
+  TOnStageAgent = procedure(aAgent: TAgent;
+    const aContext: IAgentExecutionContext) of object;
+
   /// definition of an agent working on its own copy of some files
   TAgentStageDef = record
     Name: RawUtf8;
@@ -58,6 +64,11 @@ type
     // - it is asked to who answered the work, the Client included, with no
     // tool: see TAgentRunner.RunStructured
     OutputPolicy: TAgentOutputPolicy;
+    /// called with the agent of Execute, before its first request - or nil
+    // - only set by code, and no part of what the agent is: who sets it
+    // says what it changes in the stamp of its node
+    // - an exception it raises ends the step before anything is asked
+    OnAgent: TOnStageAgent;
   end;
 
   /// result of TAgentStage.Execute
@@ -101,6 +112,21 @@ type
     // OutputPolicy is not valid
     function Execute(aContext: TFlowContext; const aDef: TAgentStageDef;
       const aPrompt, aTree: RawUtf8): TAgentStageResult;
+    /// raise EAgent if the harness of aDef is unknown or refused, as Execute
+    // and NewMember would - nothing is done with no harness
+    // - so that it is known before anybody is asked or paid
+    procedure CheckHarness(const aDef: TAgentStageDef);
+    /// an agent which works for the one of a step, and not on its files
+    // - it has its own copy of the aTree files, which nobody else sees and
+    // which is lost with it: what it has to give is its answer
+    // - it never runs a program, and has no other tool than the ones of its
+    // files: the Tools, AllowSubAgents, OutputPolicy and OnAgent of aDef are
+    // not for it
+    // - the result is owned by the caller, and is to be given to a session
+    // of the agent of the step, whose budget, time and cancellation it shares
+    // - raise EAgent if the files or the harness are unknown or refused
+    function NewMember(const aDef: TAgentStageDef; const aTree: RawUtf8;
+      const aCancel: ICancelToken): TAgent;
     /// run a session of aProposer over the aTree files, from a workflow step
     // - what it wrote is only kept if aKeepFiles is true
     // - the cost, the session and the output are set to aContext
@@ -258,6 +284,8 @@ begin
       inputs.AllowSubAgents := aDef.AllowSubAgents;
     end;
     agent := fFactory.NewAgent(inputs, context);
+    if Assigned(aDef.OnAgent) then
+      aDef.OnAgent(agent, context);
     // the value is asked to the same agent, within its limits and the budget
     // of the flow; with no schema this is Run
     session := fRunner.RunStructured(agent, aPrompt, aDef.OutputPolicy,
@@ -292,6 +320,59 @@ begin
   finally
     session.Free;
     agent.Free;
+    skills.Free;
+  end;
+end;
+
+procedure TAgentStage.CheckHarness(const aDef: TAgentStageDef);
+var
+  inputs: TAgentInputs;
+  skills: TFileTree;
+begin
+  if aDef.HarnessTree = '' then
+    exit;
+  skills := TFileTree.Create;
+  try
+    if not fTrees.LoadTree(aDef.HarnessTree, skills) then
+      EAgentStage.RaiseUtf8('Unknown harness %', [aDef.HarnessTree]);
+    inputs := AgentInputs(aDef.Name, aDef.Model);
+    inputs.SystemPrompt := aDef.SystemPrompt;
+    inputs.Harness := skills;
+    inputs.AllowSubAgents := aDef.AllowSubAgents;
+    // made as it will be, over no file, and never asked anything
+    TAgentFactory.Build(inputs, nil, aDef.Limits).Free;
+  finally
+    skills.Free;
+  end;
+end;
+
+function TAgentStage.NewMember(const aDef: TAgentStageDef;
+  const aTree: RawUtf8; const aCancel: ICancelToken): TAgent;
+var
+  context: IAgentExecutionContext;
+  inputs: TAgentInputs;
+  skills: TFileTree;
+begin
+  // its tools keep this context, hence its files, as long as the agent
+  context := fFactory.NewContext(aDef.Rights - [wrRun], aDef.Limits, aCancel);
+  if (aTree <> '') and
+     not fTrees.LoadTree(aTree, context.Workspace) then
+    EAgentStage.RaiseUtf8('Unknown files %', [aTree]);
+  inputs := AgentInputs(aDef.Name, aDef.Model);
+  inputs.SystemPrompt := aDef.SystemPrompt;
+  inputs.Client := aDef.Client;
+  skills := nil;
+  try
+    if aDef.HarnessTree <> '' then
+    begin
+      skills := TFileTree.Create;
+      if not fTrees.LoadTree(aDef.HarnessTree, skills) then
+        EAgentStage.RaiseUtf8('Unknown harness %', [aDef.HarnessTree]);
+      // only read while the agent is made: its files are copied
+      inputs.Harness := skills;
+    end;
+    result := fFactory.NewAgent(inputs, context);
+  finally
     skills.Free;
   end;
 end;

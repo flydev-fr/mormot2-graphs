@@ -24,6 +24,7 @@ uses
   harness.dom.store,
   harness.dom.agent,
   harness.dom.agent.version,
+  harness.dom.swarm.version,
   harness.dom.flow,
   harness.dom.graph.store,
   harness.dom.graph.version,
@@ -117,21 +118,30 @@ type
     function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
   end;
 
-  /// IAgentVersions over any IRestOrm storage
-  // - one per database: its lock is the one of every writer of the agents
-  TAgentVersionsOrm = class(TInterfacedObject, IAgentVersions)
+  /// what is stored with its versions, by the user it belongs to
+  // - one per database and per kind: its lock is the one of every writer
+  TOwnedVersionsOrm = class(TInterfacedObject)
   protected
     fOrm: IRestOrm;
     // one change at a time: what is read before it is still there when it is
     // stored
     fLock: TOSLock;
+    /// what the messages of Send name: 'agent' or 'swarm'
+    fWhat: RawUtf8;
     procedure Send(aBatch: TRestBatch; const aName: RawUtf8);
   public
-    constructor Create(const aOrm: IRestOrm); reintroduce;
+    constructor Create(const aOrm: IRestOrm); reintroduce; virtual;
     destructor Destroy; override;
-    // IAgentVersions methods
+    /// nobody else changes what is stored here until Leave
     procedure Enter;
     procedure Leave;
+  end;
+
+  /// IAgentVersions over any IRestOrm storage
+  TAgentVersionsOrm = class(TOwnedVersionsOrm, IAgentVersions)
+  public
+    constructor Create(const aOrm: IRestOrm); override;
+    // IAgentVersions methods
     function Current(const aOwner, aName: RawUtf8; aAgent: TOrmAgent): boolean;
     function Load(const aOwner, aName: RawUtf8; aNumber: integer;
       aVersion: TOrmAgentVersion): boolean;
@@ -140,6 +150,19 @@ type
     procedure Store(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
     procedure Approve(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
     procedure Publish(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
+  end;
+
+  /// ISwarmVersions over any IRestOrm storage
+  TSwarmVersionsOrm = class(TOwnedVersionsOrm, ISwarmVersions)
+  public
+    constructor Create(const aOrm: IRestOrm); override;
+    // ISwarmVersions methods
+    function Current(const aOwner, aName: RawUtf8; aSwarm: TOrmSwarm): boolean;
+    function Load(const aOwner, aName: RawUtf8; aNumber: integer;
+      aVersion: TOrmSwarmVersion): boolean;
+    function Swarms(const aOwner: RawUtf8): TOrmSwarmObjArray;
+    procedure Store(aSwarm: TOrmSwarm; aVersion: TOrmSwarmVersion);
+    procedure Publish(aSwarm: TOrmSwarm; aVersion: TOrmSwarmVersion);
   end;
 
   /// owns the SQLite3 database, and publishes its repositories
@@ -154,6 +177,7 @@ type
     fVersions: IGraphVersions;
     fClients: IGraphClients;
     fAgentVersions: IAgentVersions;
+    fSwarmVersions: ISwarmVersions;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -182,6 +206,9 @@ type
     /// the agents of the users, each change with its version
     property AgentVersions: IAgentVersions
       read fAgentVersions;
+    /// the swarms of the users, each change with its version
+    property SwarmVersions: ISwarmVersions
+      read fSwarmVersions;
   end;
 
 
@@ -900,6 +927,40 @@ begin
 end;
 
 
+{ TOwnedVersionsOrm }
+
+constructor TOwnedVersionsOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fLock.Init;
+  fOrm := aOrm;
+end;
+
+destructor TOwnedVersionsOrm.Destroy;
+begin
+  fLock.Done;
+  inherited Destroy;
+end;
+
+procedure TOwnedVersionsOrm.Enter;
+begin
+  fLock.Lock;
+end;
+
+procedure TOwnedVersionsOrm.Leave;
+begin
+  fLock.UnLock;
+end;
+
+procedure TOwnedVersionsOrm.Send(aBatch: TRestBatch; const aName: RawUtf8);
+begin
+  // a batch is one transaction, which waits for the ones of the other threads
+  if fOrm.BatchSend(aBatch) <> HTTP_SUCCESS then
+    EHarnessStore.RaiseUtf8('%: the % [%] could not be stored', [self, fWhat,
+      aName]);
+end;
+
+
 { TAgentVersionsOrm }
 
 const
@@ -918,25 +979,8 @@ const
 
 constructor TAgentVersionsOrm.Create(const aOrm: IRestOrm);
 begin
-  inherited Create;
-  fLock.Init;
-  fOrm := aOrm;
-end;
-
-destructor TAgentVersionsOrm.Destroy;
-begin
-  fLock.Done;
-  inherited Destroy;
-end;
-
-procedure TAgentVersionsOrm.Enter;
-begin
-  fLock.Lock;
-end;
-
-procedure TAgentVersionsOrm.Leave;
-begin
-  fLock.UnLock;
+  inherited Create(aOrm);
+  fWhat := 'agent';
 end;
 
 function TAgentVersionsOrm.Current(const aOwner, aName: RawUtf8;
@@ -998,14 +1042,6 @@ begin
   fOrm.RetrieveListObjArray(result, TOrmAgentVersion,
     'Agent=? order by Number desc', [AgentKey(aOwner, aName)],
     AGENT_VERSION_LISTED);
-end;
-
-procedure TAgentVersionsOrm.Send(aBatch: TRestBatch; const aName: RawUtf8);
-begin
-  // a batch is one transaction, which waits for the ones of the other threads
-  if fOrm.BatchSend(aBatch) <> HTTP_SUCCESS then
-    EHarnessStore.RaiseUtf8('%: the agent [%] could not be stored', [self,
-      aName]);
 end;
 
 procedure TAgentVersionsOrm.Store(aAgent: TOrmAgent;
@@ -1080,6 +1116,128 @@ begin
 end;
 
 
+{ TSwarmVersionsOrm }
+
+const
+  /// what a new version writes of a swarm which is already there
+  // - its owner and its name never change, nor what is published
+  SWARM_WRITTEN = 'Version,UpdatedAt';
+  /// what a version is never changes: the store itself refuses it, whoever
+  // asks
+  SWARM_VERSION_FROZEN = 'create trigger if not exists SwarmVersionFrozen ' +
+    'before update of Swarm,Number,SavedAt,Definition on SwarmVersion begin ' +
+    'select raise(abort,''a version of a swarm never changes''); end';
+
+constructor TSwarmVersionsOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create(aOrm);
+  fWhat := 'swarm';
+end;
+
+function TSwarmVersionsOrm.Current(const aOwner, aName: RawUtf8;
+  aSwarm: TOrmSwarm): boolean;
+var
+  key: RawUtf8;
+begin
+  // as an agent is found, in the table of the swarms
+  key := AgentKey(aOwner, aName);
+  result := fOrm.Retrieve('Key=?', [], [key], aSwarm);
+  // the key is what says whose swarm it is: a row which does not say the
+  // same is given to nobody
+  if result and
+     ((aSwarm.Key <> key) or
+      (AgentKey(aSwarm.Owner, aSwarm.Name) <> key)) then
+    EHarnessStore.RaiseUtf8('%: a stored swarm is not the one of its key',
+      [self]);
+end;
+
+function TSwarmVersionsOrm.Load(const aOwner, aName: RawUtf8;
+  aNumber: integer; aVersion: TOrmSwarmVersion): boolean;
+var
+  key: RawUtf8;
+begin
+  key := AgentKey(aOwner, aName);
+  result := (aNumber > 0) and
+            fOrm.Retrieve('Swarm=? and Number=?', [], [key, aNumber],
+              aVersion) and
+            (aVersion.Swarm = key) and
+            (aVersion.Number = aNumber);
+end;
+
+function TSwarmVersionsOrm.Swarms(const aOwner: RawUtf8): TOrmSwarmObjArray;
+var
+  key: RawUtf8;
+  i, n: PtrInt;
+begin
+  result := nil;
+  key := AgentOwnerKey(aOwner);
+  fOrm.RetrieveListObjArray(result, TOrmSwarm, 'OwnerKey=? order by Name',
+    [key]);
+  // as Current: nothing of another user, whatever the store gave
+  n := 0;
+  for i := 0 to high(result) do
+    if (result[i].OwnerKey = key) and
+       (AgentOwnerKey(result[i].Owner) = key) then
+    begin
+      result[n] := result[i];
+      inc(n);
+    end
+    else
+      result[i].Free;
+  SetLength(result, n);
+end;
+
+procedure TSwarmVersionsOrm.Store(aSwarm: TOrmSwarm;
+  aVersion: TOrmSwarmVersion);
+var
+  batch: TRestBatch;
+begin
+  if aSwarm.Name = '' then
+    EHarnessStore.RaiseUtf8('%.Store: a name is required', [self]);
+  // what it is found by is computed here, never given
+  aSwarm.Key := AgentKey(aSwarm.Owner, aSwarm.Name);
+  aSwarm.OwnerKey := AgentOwnerKey(aSwarm.Owner);
+  aSwarm.UpdatedAt := UnixMSTimeUtc;
+  aSwarm.Version := aSwarm.Version + 1;
+  aVersion.Swarm := aSwarm.Key;
+  aVersion.Number := aSwarm.Version;
+  aVersion.SavedAt := aSwarm.UpdatedAt;
+  // a new version is a draft, which nothing used yet
+  aVersion.WasPublished := false;
+  aVersion.PublishedAt := 0;
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    if aSwarm.IDValue = 0 then
+      batch.Add(aSwarm, {senddata=}true)
+    else
+      batch.Update(aSwarm, SWARM_WRITTEN);
+    // a number is never given twice for a swarm: see its unique index
+    batch.Add(aVersion, {senddata=}true);
+    Send(batch, aSwarm.Name);
+  finally
+    batch.Free;
+  end;
+end;
+
+procedure TSwarmVersionsOrm.Publish(aSwarm: TOrmSwarm;
+  aVersion: TOrmSwarmVersion);
+var
+  batch: TRestBatch;
+begin
+  aSwarm.UpdatedAt := UnixMSTimeUtc;
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    batch.Update(aSwarm, 'PublishedVersion,UpdatedAt');
+    batch.Update(aVersion, 'WasPublished,PublishedAt');
+    Send(batch, aSwarm.Name);
+  finally
+    batch.Free;
+  end;
+end;
+
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -1094,7 +1252,7 @@ begin
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
     TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient,
-    TOrmAgent, TOrmAgentVersion], fn);
+    TOrmAgent, TOrmAgentVersion, TOrmSwarm, TOrmSwarmVersion], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
@@ -1110,6 +1268,7 @@ begin
   fVersions := TGraphVersionsOrm.Create(fOrm);
   fClients := TGraphClientsOrm.Create(fOrm);
   fAgentVersions := TAgentVersionsOrm.Create(fOrm);
+  fSwarmVersions := TSwarmVersionsOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   // PruneRuns asks which steps still name a session, for each run it forgets
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Session'], false);
@@ -1120,10 +1279,14 @@ begin
   fRest.Server.CreateSqlMultiIndex(TOrmAgentVersion, ['Agent', 'Number'], true);
   // what only guards more is not what a database fails to open for
   fOrm.Execute(AGENT_VERSION_FROZEN);
+  fRest.Server.CreateSqlMultiIndex(TOrmSwarm, ['OwnerKey'], false);
+  fRest.Server.CreateSqlMultiIndex(TOrmSwarmVersion, ['Swarm', 'Number'], true);
+  fOrm.Execute(SWARM_VERSION_FROZEN);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fSwarmVersions := nil;
   fAgentVersions := nil;
   fClients := nil;
   fVersions := nil;

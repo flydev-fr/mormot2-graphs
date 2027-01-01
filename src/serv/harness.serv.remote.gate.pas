@@ -111,9 +111,9 @@ type
     function OwnerOf(const aUser: RawUtf8): RawUtf8;
     procedure NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: variant);
-    /// the user whose definitions of agents are asked for, with at least
-    // this role - raise EGraph for an agent, whatever the role of its user:
-    // no agent reads nor writes what an agent is
+    /// the user whose definitions of agents or swarms are asked for, with at
+    // least this role - raise EGraph for an agent, whatever the role of its
+    // user: no agent reads nor writes what an agent or a swarm is
     function NeedUser(aRole: TGraphRole; const aWhat: RawUtf8): RawUtf8;
   public
     constructor Create(aService: TGraphService;
@@ -188,6 +188,12 @@ type
     procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
     procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
     function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
+    function ListSwarms: variant;
+    function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
+    procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
   end;
 
   /// the service for one agent of a user, for the time of a call
@@ -237,13 +243,15 @@ const
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
     'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons,' +
     'AgentAddress,Agents,DisconnectAgent,LimitAgent,' +
-    'ListAgentDefinitions,LoadAgent,ListAgentVersions,ValidateAgent',
+    'ListAgentDefinitions,LoadAgent,ListAgentVersions,ValidateAgent,' +
+    'ListSwarms,LoadSwarm,ValidateSwarm',
     'Start,Decide,Stop,StartByAgent,StopByAgent',
     'Save,Remove,Activate,Share,LetAgentsRun,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
     'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion,' +
-    'SaveAgentVersion,RestoreAgentVersion,ApproveAgentVersion,PublishAgent');
+    'SaveAgentVersion,RestoreAgentVersion,ApproveAgentVersion,PublishAgent,' +
+    'SaveSwarmVersion,PublishSwarm');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 var
@@ -510,8 +518,9 @@ begin
     for i := 0 to nodes^.Count - 1 do
     begin
       node := _Safe(nodes^.Values[i]);
-      if IdemPropNameU(node^.U['kind'], 'agent') and
-         (TrimU(node^.O['params']^.U['agentRef']) <> '') then
+      if IdemPropNameU(node^.U['kind'], 'swarm') or
+         (IdemPropNameU(node^.U['kind'], 'agent') and
+          (TrimU(node^.O['params']^.U['agentRef']) <> '')) then
         owner := user;
     end;
   end;
@@ -971,8 +980,8 @@ var
 begin
   // before anything is asked of who its user is
   if fForAgents then
-    EGraph.RaiseU('The definitions of the agents are not for an agent: ' +
-      'only their user reads and writes them, in an editor');
+    EGraph.RaiseU('The definitions of the agents and of their swarms are ' +
+      'not for an agent: only their user reads and writes them, in an editor');
   Who(result, admin);
   NeedRole(result, admin, aRole, aWhat);
 end;
@@ -1028,6 +1037,40 @@ function TGraphGate.ValidateAgent(
 begin
   NeedUser(grViewer, 'read its agents');
   result := fService.AgentWriter.ValidateAgent(aDefinition);
+end;
+
+function TGraphGate.ListSwarms: variant;
+begin
+  result := fService.SwarmWriter.ListSwarms(
+    NeedUser(grViewer, 'read its swarms'));
+end;
+
+function TGraphGate.LoadSwarm(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  result := fService.SwarmWriter.LoadSwarm(
+    NeedUser(grViewer, 'read its swarms'), aName, aVersion);
+end;
+
+function TGraphGate.SaveSwarmVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := fService.SwarmWriter.SaveSwarmVersion(
+    NeedUser(grEditor, 'write a swarm'), aName, aDefinition, aBase);
+end;
+
+function TGraphGate.ValidateSwarm(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  // its members are the agents of who asks, and of nobody else
+  result := fService.SwarmWriter.ValidateSwarm(
+    NeedUser(grViewer, 'read its swarms'), aDefinition);
+end;
+
+procedure TGraphGate.PublishSwarm(const aName: RawUtf8; aVersion: integer);
+begin
+  fService.SwarmWriter.PublishSwarm(
+    NeedUser(grEditor, 'publish a swarm'), aName, aVersion);
 end;
 
 

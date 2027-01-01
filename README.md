@@ -199,6 +199,70 @@ Sharing the graph does not grant access to existing private runs. Start a new ru
 the first private reference to an inline graph. Subgraphs, failure handlers and unattended
 server triggers cannot select a private agent.
 
+## Teams of agents
+
+A `swarm` is a private, versioned team. A graph starts one entry point. Each member
+can delegate only along its own outgoing links. A reply is part of the call and does
+not give the recipient permission to start a conversation in the opposite direction.
+
+For example, publish `manager` and `reviewer` in the agent catalogue, then use their
+published version numbers in a team definition.
+
+```json
+{
+  "members": [
+    {"agent": "manager", "version": 1},
+    {"agent": "reviewer", "version": 2}
+  ],
+  "entryPoints": ["manager"],
+  "communicationFlows": [
+    {"from": "manager", "to": "reviewer", "mode": "delegate"}
+  ],
+  "maxDepth": 4,
+  "maxCalls": 16,
+  "maxUsd": 0
+}
+```
+
+Use the following calls on the editor's `IGraphService`. Rebuild client and server
+together for this contract.
+
+1. `ListSwarms` lists your teams. `LoadSwarm('audit', 0)` returns the latest draft or
+   publication. Use a positive number to read a specific revision.
+2. `ValidateSwarm(definition)` checks the team and its member references.
+3. `SaveSwarmVersion('audit', definition, base)` returns the revision number. Use zero
+   for a new name, otherwise the latest revision you read. A stale base is refused.
+4. `PublishSwarm('audit', revision)` makes the latest revision available to graphs.
+   A later edit leaves the previous publication in use until published.
+
+A graph node takes the following parameters. Leave `entryPoint` empty to use the first
+entry. Zero follows the published team. A positive `version` pins a previously published
+team. Publishing a new agent revision does not change any team that uses that agent.
+
+```json
+{"swarmRef":"audit","version":0,"entryPoint":"manager","prompt":"Check {{in}}"}
+```
+
+The node returns the entry agent's `answer`, `tree` and `session`. Its child sessions
+record the delegation tree. `Run(id).agentVersions` identifies the team revision,
+entry point and member pins. A changed publication invalidates the node cache and
+blocks automatic recovery of an interrupted run.
+
+The private graph and its team must belong to the same user. A viewer can read and
+validate their own teams. An editor or administrator can save and publish them.
+MCP tools cannot manage the catalogue. A subgraph or unattended server trigger
+has no catalogue identity and cannot use a team.
+
+Calls run sequentially within a team execution. A child starts with a separate
+workspace, cannot acquire write access from a read-only caller, and cannot delegate
+to an active ancestor. A path through another member does not grant a direct link.
+A team has at most 32 members. `maxDepth` counts delegation edges (1 to 16,
+default 4). `maxCalls` counts attempts across the team, including refused
+destinations (1 to 256, default 16). The team, parent and flow share cost
+accounting, cancellation and deadlines. Zero for `maxUsd` adds no team limit.
+Only the entry agent keeps file changes. Each child receives its own copy of
+the original input files and returns only its answer on success.
+
 ## Structured agent results
 
 An `agent` node can give the next node a checked JSON object. Set **outputSchema** on
@@ -321,6 +385,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `agent` with `provider` | the agent node may name its own provider of models instead of the one of the program: `openai compatible` (any such server, a model on this computer included: llama.cpp, Ollama) or `anthropic`, with `providerUrl` (empty for the official address) and `providerKey`, the name of a stored secret (empty for a server which asks none). The key is only given for the server it is kept for, and an address which is given follows `Reach`: a local one needs `local`, or its place in `Allowed`. Gemini is reached this way, at `https://generativelanguage.googleapis.com/v1beta/openai`: it was executed for real with `gemini-3.5-flash-lite` and a stored key, an answer without a tool and then a `write_file` followed by its answer. The second one needs a mormot2-ai which sends back the `extra_content` of a tool call (its local branch `gemini-tool-extra`); without it Gemini answers HTTP 400 to the result of the tool |
 | `agent` with `mcpUrl` | the agent node may also call tools of such a server: only the ones named in `mcpTools`, told to the model as `mcp_` followed by their name. What a tool says of itself is cut at 1,024 characters and what it answers at 48 KiB; a tool which fails answers `Error:` to the model. What a server says is read by the model: name only the tools of a server you trust, above all for an agent which may write files or run commands |
 | `agent` | a model working on a prompt, with stored files |
+| `swarm` | start a [published team](#teams-of-agents) at an allowed entry point |
 | `agent` with `outputSchema` | [structured results](#structured-agent-results) with optional rules and bounded repairs without tools |
 | `agent` with `agentRef` | a published agent from the owner's catalogue, optionally pinned by `version` |
 | `condition`, `switch` | follow one output |

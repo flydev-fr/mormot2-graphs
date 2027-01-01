@@ -38,7 +38,7 @@ type
   /// draw, store, execute and follow graphs
   // - every method is thread-safe, and raises an exception on error
   IGraphService = interface(IInvokable)
-    ['{9A3E5F17-6B2C-4D80-A1F4-3C7E8B9D0E27}']
+    ['{4D1B7C92-E35A-4F06-9B8D-62A0F7C51E38}']
     /// the kinds of nodes, as an array of objects - see ToVariant()
     function Catalog: variant;
     /// what is wrong in a graph - returns nothing if it can be executed
@@ -306,6 +306,41 @@ type
     procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
     /// what is wrong in a definition - returns nothing if it can be stored
     function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
+    /// the swarms which the caller defined, as an array of objects with
+    // "name", "version" and "published"
+    // - a swarm is a team of agents of the catalogue, each pinned at one of
+    // its published versions, with who may delegate to whom
+    // - as a definition of an agent, it is the one of the user who wrote it,
+    // and of nobody else
+    // - "version" is the last one, and "published" is the version which is
+    // executed, 0 if none is
+    // - the server of the agents never calls this, nor any method below
+    function ListSwarms: variant;
+    /// one swarm at a version, 0 for the last one: an object as ListSwarms
+    // gives, with its "definition"
+    // - its members are a name and a version: never what these agents are
+    // - returns null if the caller has no such swarm, or not this version
+    function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
+    /// write a swarm as its next version, and returns this version
+    // - aDefinition is an object with its "members", each an "agent" of the
+    // caller and the published "version" of it which is pinned, its
+    // "entryPoints", which are names of members, and its
+    // "communicationFlows", each with "from", "to" and "mode": "delegate"
+    // - and, if needed, "maxDepth" from 1 to 16, 4 by default, "maxCalls"
+    // from 1 to 256, 16 by default, and "maxUsd" up to 10000, 0 for none
+    // - aBase is the "version" which was read, 0 for a swarm which is not
+    // stored yet: raise EGraph if it is at another version, or if
+    // ValidateSwarm has something to say of it
+    // - a version never changes: the last one is a draft until it is
+    // published, and what was published stays so meanwhile
+    function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    /// what is wrong in a swarm - returns nothing if it can be stored
+    // - its members are looked for among the agents of the caller
+    function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
+    /// the last version of a swarm becomes the one which is executed
+    // - raise EGraph if aVersion is not the last one
+    procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
   end;
 
 

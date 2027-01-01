@@ -36,6 +36,7 @@ uses
   harness.app.graph.version,
   harness.app.agent.version,
   harness.app.agent.bind,
+  harness.app.swarm,
   harness.serv.graph.job,
   harness.serv.graph.secrets;
 
@@ -44,6 +45,7 @@ type
   TGraphRunHost = class(TGraphSecretHost)
   protected
     fAgentWriter: TAgentWriter;
+    fSwarmWriter: TSwarmWriter;
     fRemote: boolean;
     fJobs: array of TObject;
     fClosing: boolean;
@@ -73,6 +75,9 @@ type
       const aUser: RawUtf8 = ''): Int64;
   public
     property AgentWriter: TAgentWriter read fAgentWriter;
+    /// changes the stored swarms, for who knows the user of the change
+    // - its members are agents of AgentWriter, which it does not own
+    property SwarmWriter: TSwarmWriter read fSwarmWriter;
     property Remote: boolean read fRemote write fRemote;
     function StartAs(const aUser, aName: RawUtf8; const aInput: variant;
       aRun: Int64; const aNode: RawUtf8; aDraft: boolean): Int64;
@@ -157,6 +162,7 @@ var
 begin
   // a run left as running belongs to a process which ended
   fAgentWriter := TAgentWriter.Create(fDatabase.AgentVersions, fDatabase.Trees);
+  fSwarmWriter := TSwarmWriter.Create(fDatabase.SwarmVersions, fAgentWriter);
   runs := fDatabase.Graphs.RunningRuns;
   for i := 0 to high(runs) do
     if OnlyWaited(runs[i]) then
@@ -181,6 +187,8 @@ begin
   for i := 0 to high(fJobs) do
     fJobs[i].Free;
   fJobs := nil;
+  // before the agents it reads
+  FreeAndNil(fSwarmWriter);
   FreeAndNil(fAgentWriter);
 end;
 
@@ -583,7 +591,7 @@ begin
       job.ToApprove := true
     else if job.ToApprove then
       CheckExecuted(name, job.Graph, fRegistry, fDatabase.Graphs);
-    BindAgents(fAgentWriter, job.Graph, access, aUser,
+    BindAgents(fAgentWriter, fSwarmWriter, job.Graph, access, aUser,
       (aCaller = gcUser) and ((aUser <> '') or not fRemote),
       aSame, rec);
     job.Target := aNode;

@@ -35,6 +35,7 @@ uses
   harness.app.graph.version,
   harness.app.graph.guard,
   harness.app.agent.version,
+  harness.app.swarm,
   harness.infra.store.orm,
   harness.serv.graph.api,
   harness.serv.graph.job,
@@ -119,6 +120,13 @@ type
     procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
     procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
     function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
+    // the swarms of a program with no user: see SwarmWriter
+    function ListSwarms: variant;
+    function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
+    procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
     /// set by who fires the triggers, and unset before it is freed
     property OnTriggerStates: TOnTriggerStates
       read fOnTriggerStates write fOnTriggerStates;
@@ -249,6 +257,34 @@ function TGraphService.ValidateAgent(
   const aDefinition: variant): TRawUtf8DynArray;
 begin
   result := fAgentWriter.ValidateAgent(aDefinition);
+end;
+
+function TGraphService.ListSwarms: variant;
+begin
+  result := fSwarmWriter.ListSwarms('');
+end;
+
+function TGraphService.LoadSwarm(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  result := fSwarmWriter.LoadSwarm('', aName, aVersion);
+end;
+
+function TGraphService.SaveSwarmVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := fSwarmWriter.SaveSwarmVersion('', aName, aDefinition, aBase);
+end;
+
+function TGraphService.ValidateSwarm(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  result := fSwarmWriter.ValidateSwarm('', aDefinition);
+end;
+
+procedure TGraphService.PublishSwarm(const aName: RawUtf8; aVersion: integer);
+begin
+  fSwarmWriter.PublishSwarm('', aName, aVersion);
 end;
 
 function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;

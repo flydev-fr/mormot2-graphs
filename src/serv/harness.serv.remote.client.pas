@@ -111,6 +111,12 @@ type
     procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
     procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
     function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
+    function ListSwarms: variant;
+    function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
+    procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
   end;
 
   /// the IGraphService of a server
@@ -792,6 +798,63 @@ begin
   result := nil;
   try
     result := fRemote.ValidateAgent(aDefinition);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListSwarms: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListSwarms;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.LoadSwarm(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.LoadSwarm(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SaveSwarmVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.SaveSwarmVersion(aName, aDefinition, aBase);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ValidateSwarm(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  result := nil;
+  try
+    result := fRemote.ValidateSwarm(aDefinition);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.PublishSwarm(const aName: RawUtf8; aVersion: integer);
+begin
+  try
+    fRemote.PublishSwarm(aName, aVersion);
   except
     on E: Exception do
       Fail(E);
