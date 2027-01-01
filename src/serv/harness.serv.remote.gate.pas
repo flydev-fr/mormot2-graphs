@@ -29,8 +29,10 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.store,
+  harness.dom.agent.version,
   harness.dom.graph.version,
   harness.app.graph.version,
+  harness.app.agent.version,
   harness.serv.graph,
   harness.serv.graph.api;
 
@@ -81,9 +83,12 @@ type
     fSafe: TLightLock;
     fRuns: TInt64DynArray;
     fRunGraphs: TRawUtf8DynArray;
+    fRunScopes: TRawUtf8DynArray;
     // the only graphs of who calls, whatever its role: see TGraphAgentGate
     fLimited: boolean;
     fGiven: TRawUtf8DynArray;
+    // who calls is an agent, not its user: see NeedUser
+    fForAgents: boolean;
     /// false for a graph which who calls was not given
     function Given(const aGraph: RawUtf8): boolean;
     /// raise EGraph unless this user has at least this role
@@ -106,6 +111,10 @@ type
     function OwnerOf(const aUser: RawUtf8): RawUtf8;
     procedure NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: variant);
+    /// the user whose definitions of agents are asked for, with at least
+    // this role - raise EGraph for an agent, whatever the role of its user:
+    // no agent reads nor writes what an agent is
+    function NeedUser(aRole: TGraphRole; const aWhat: RawUtf8): RawUtf8;
   public
     constructor Create(aService: TGraphService;
       const aUsers: TGraphUserDynArray); reintroduce;
@@ -169,6 +178,16 @@ type
     function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
     function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: TRawUtf8DynArray): boolean;
+    function ListAgentDefinitions: variant;
+    function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ListAgentVersions(const aName: RawUtf8): variant;
+    function RestoreAgentVersion(const aName: RawUtf8;
+      aVersion, aBase: integer): integer;
+    procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
+    procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
+    function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
   end;
 
   /// the service for one agent of a user, for the time of a call
@@ -217,12 +236,14 @@ const
   ROLE_METHODS: array[grViewer .. grEditor] of RawUtf8 = (
     'Catalog,Validate,Load,Names,List,Events,Run,Runs,Active,TriggerStates,' +
     'CanStoreSecrets,Versions,LoadVersion,ApprovalReasons,' +
-    'AgentAddress,Agents,DisconnectAgent,LimitAgent',
+    'AgentAddress,Agents,DisconnectAgent,LimitAgent,' +
+    'ListAgentDefinitions,LoadAgent,ListAgentVersions,ValidateAgent',
     'Start,Decide,Stop,StartByAgent,StopByAgent',
     'Save,Remove,Activate,Share,LetAgentsRun,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
-    'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion');
+    'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion,' +
+    'SaveAgentVersion,RestoreAgentVersion,ApproveAgentVersion,PublishAgent');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 var
@@ -363,27 +384,26 @@ end;
 function TGraphGate.SeesRun(const aUser: RawUtf8; aAdmin: boolean;
   aRun: Int64): boolean;
 var
-  graph: RawUtf8;
+  graph, scope: RawUtf8;
   i: PtrInt;
 begin
-  result := aAdmin and
-            not fLimited;
-  if result then
-    exit;
-  // the graph of a run does not change
+  // Neither the graph name nor the scope changes when a run is resumed.
   graph := '';
   fSafe.Lock;
   i := Int64ScanIndex(pointer(fRuns), length(fRuns), aRun);
   if i >= 0 then
+  begin
     graph := fRunGraphs[i];
+    scope := fRunScopes[i];
+  end;
   fSafe.UnLock;
   if i < 0 then
   begin
-    graph := fService.GraphOf(aRun);
+    graph := fService.GraphOf(aRun, @scope);
     if graph = '' then
     begin
-      // no such run: the service says so
-      result := true;
+      // Pruning may have removed the scope while events remain in memory.
+      result := false;
       exit;
     end;
     fSafe.Lock;
@@ -391,12 +411,15 @@ begin
     begin
       fRuns := nil;
       fRunGraphs := nil;
+      fRunScopes := nil;
     end;
     AddInt64(fRuns, aRun);
     AddRawUtf8(fRunGraphs, graph);
+    AddRawUtf8(fRunScopes, scope);
     fSafe.UnLock;
   end;
-  result := Sees(aUser, aAdmin, graph);
+  result := ((scope = '') or (scope = AgentRunScope(aUser))) and
+            Sees(aUser, aAdmin, graph);
 end;
 
 procedure TGraphGate.NeedRun(aRun: Int64);
@@ -463,6 +486,8 @@ function TGraphGate.SaveVersion(const aName: RawUtf8; const aGraph: variant;
   aBase: integer; const aOrigin: RawUtf8): integer;
 var
   user, owner: RawUtf8;
+  nodes, node: PDocVariantData;
+  i: PtrInt;
   admin: boolean;
 begin
   Who(user, admin);
@@ -476,7 +501,20 @@ begin
   NeedCalled(user, admin, aGraph);
   // what an administrator writes first is for everyone, until it says no
   if not admin then
-    owner := user;
+    owner := user
+  else
+  begin
+    // A new graph with private references belongs to its author, even
+    // when an administrator creates it.
+    nodes := _Safe(aGraph)^.A['nodes'];
+    for i := 0 to nodes^.Count - 1 do
+    begin
+      node := _Safe(nodes^.Values[i]);
+      if IdemPropNameU(node^.U['kind'], 'agent') and
+         (TrimU(node^.O['params']^.U['agentRef']) <> '') then
+        owner := user;
+    end;
+  end;
   result := fService.Writer.Save(aName, aGraph,
     GraphBy(user, aOrigin, aBase, owner));
 end;
@@ -658,10 +696,9 @@ end;
 function TGraphGate.StartDraft(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin
-  Need(aName);
   if aRun <> 0 then
     NeedRun(aRun);
-  result := fService.StartDraft(aName, aInput, aRun);
+  result := fService.StartAs(Need(aName), aName, aInput, aRun, '', true);
 end;
 
 function TGraphGate.Prune(aKeep: integer): integer;
@@ -672,19 +709,17 @@ end;
 function TGraphGate.Start(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin
-  Need(aName);
   if aRun <> 0 then
     NeedRun(aRun);
-  result := fService.Start(aName, aInput, aRun);
+  result := fService.StartAs(Need(aName), aName, aInput, aRun, '', false);
 end;
 
 function TGraphGate.StartUpTo(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8): Int64;
 begin
-  Need(aName);
   if aRun <> 0 then
     NeedRun(aRun);
-  result := fService.StartUpTo(aName, aInput, aRun, aNode);
+  result := fService.StartAs(Need(aName), aName, aInput, aRun, aNode, true);
 end;
 
 function TGraphGate.StartByAgent(const aName: RawUtf8; const aInput: variant;
@@ -759,7 +794,7 @@ begin
   for i := 0 to high(fGiven) do
     if Sees(aUser, aAdmin, fGiven[i]) then
     begin
-      one := fService.Runs(fGiven[i], aLimit);
+      one := fService.RunsFor(aUser, aLimit, fGiven[i], aAdmin);
       all^.AddFrom(one);
     end;
   all^.SortArrayByField('id', nil, {reverse=}true);
@@ -777,12 +812,8 @@ begin
   if (aName = '') and
      fLimited then
     result := RunsOfGiven(user, admin, aLimit)
-  else if (aName = '') and
-          not admin then
-    // the runs of all the graphs: only those of the graphs this user sees
-    result := fService.RunsFor(user, aLimit)
-  else if Sees(user, admin, aName) then
-    result := fService.Runs(aName, aLimit)
+  else if (aName = '') or Sees(user, admin, aName) then
+    result := fService.RunsFor(user, aLimit, aName, admin)
   else
   begin
     VarClear(result);
@@ -933,6 +964,72 @@ begin
   result := fService.LimitAgent(OwnerOf(aUser), aClient, aEveryGraph, aGraphs);
 end;
 
+function TGraphGate.NeedUser(aRole: TGraphRole;
+  const aWhat: RawUtf8): RawUtf8;
+var
+  admin: boolean;
+begin
+  // before anything is asked of who its user is
+  if fForAgents then
+    EGraph.RaiseU('The definitions of the agents are not for an agent: ' +
+      'only their user reads and writes them, in an editor');
+  Who(result, admin);
+  NeedRole(result, admin, aRole, aWhat);
+end;
+
+function TGraphGate.ListAgentDefinitions: variant;
+begin
+  result := fService.AgentWriter.ListAgentDefinitions(
+    NeedUser(grViewer, 'read its agents'));
+end;
+
+function TGraphGate.LoadAgent(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  result := fService.AgentWriter.LoadAgent(
+    NeedUser(grViewer, 'read its agents'), aName, aVersion);
+end;
+
+function TGraphGate.SaveAgentVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := fService.AgentWriter.SaveAgentVersion(
+    NeedUser(grEditor, 'write an agent'), aName, aDefinition, aBase);
+end;
+
+function TGraphGate.ListAgentVersions(const aName: RawUtf8): variant;
+begin
+  result := fService.AgentWriter.ListAgentVersions(
+    NeedUser(grViewer, 'read its agents'), aName);
+end;
+
+function TGraphGate.RestoreAgentVersion(const aName: RawUtf8;
+  aVersion, aBase: integer): integer;
+begin
+  result := fService.AgentWriter.RestoreAgentVersion(
+    NeedUser(grEditor, 'write an agent'), aName, aVersion, aBase);
+end;
+
+procedure TGraphGate.ApproveAgentVersion(const aName: RawUtf8;
+  aVersion: integer);
+begin
+  fService.AgentWriter.ApproveAgentVersion(
+    NeedUser(grEditor, 'approve an agent'), aName, aVersion);
+end;
+
+procedure TGraphGate.PublishAgent(const aName: RawUtf8; aVersion: integer);
+begin
+  fService.AgentWriter.PublishAgent(
+    NeedUser(grEditor, 'publish an agent'), aName, aVersion);
+end;
+
+function TGraphGate.ValidateAgent(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  NeedUser(grViewer, 'read its agents');
+  result := fService.AgentWriter.ValidateAgent(aDefinition);
+end;
+
 
 { TGraphAgentGate }
 
@@ -949,6 +1046,7 @@ begin
   inherited Create(aService, users);
   fLimited := not aEveryGraph;
   fGiven := aGraphs;
+  fForAgents := true;
 end;
 
 procedure TGraphAgentGate.Who(out aUser: RawUtf8; out aAdmin: boolean);
@@ -963,6 +1061,7 @@ end;
 constructor TGraphLocalGate.Create(aService: TGraphService);
 begin
   inherited Create(aService, nil);
+  fForAgents := true;
 end;
 
 procedure TGraphLocalGate.Who(out aUser: RawUtf8; out aAdmin: boolean);

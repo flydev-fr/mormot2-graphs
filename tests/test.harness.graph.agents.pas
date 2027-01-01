@@ -19,7 +19,9 @@ uses
   harness.infra.cli,
   harness.dom.tree,
   harness.dom.agent,
+  harness.dom.flow,
   harness.dom.graph,
+  harness.dom.graph.value,
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
   harness.app.flow,
@@ -54,6 +56,36 @@ type
     procedure SharedBudget;
     procedure SharedBudgetPrices;
     procedure AgentLocalModels;
+  end;
+
+  /// what stands for an agent program
+  TFakeProgram = class(TInterfacedObject, IProcessRunner)
+  public
+    Command, Input, Config: RawUtf8;
+    Runs: integer;
+    function Run(const aCommand: RawUtf8; aTree: TFileTree;
+      aTimeoutMs: cardinal; const aCancel: ICancelToken;
+      const aInput: RawByteString = ''): TProcessResult;
+  end;
+
+  /// stands for who reaches the providers of models
+  TFakeProviders = class
+  public
+    Script: ILlmClient;
+    Asked: integer;
+    Kind, Url: RawUtf8;
+    Key: SpiUtf8;
+    function Client(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8): ILlmClient;
+  end;
+
+  TFakeModels = class
+  public
+    Asked: integer;
+    Name: RawUtf8;
+    Gpu: boolean;
+    Script: ILlmClient;
+    function Names: TRawUtf8DynArray;
+    function Client(const aName: RawUtf8; aGpu: boolean): ILlmClient;
   end;
 
 
@@ -295,18 +327,6 @@ begin
   end;
 end;
 
-type
-  /// what stands for an agent program
-  TFakeProgram = class(TInterfacedObject, IProcessRunner)
-  public
-    Command, Input, Config: RawUtf8;
-    Runs: integer;
-    function Run(const aCommand: RawUtf8; aTree: TFileTree;
-      aTimeoutMs: cardinal; const aCancel: ICancelToken;
-      const aInput: RawByteString = ''): TProcessResult;
-  end;
-
-
 { TFakeProgram }
 
 function TFakeProgram.Run(const aCommand: RawUtf8; aTree: TFileTree;
@@ -495,18 +515,6 @@ begin
     server.Free;
   end;
 end;
-
-type
-  /// stands for who reaches the providers of models
-  TFakeProviders = class
-  public
-    Script: ILlmClient;
-    Asked: integer;
-    Kind, Url: RawUtf8;
-    Key: SpiUtf8;
-    function Client(const aKind, aUrl: RawUtf8; const aKey: SpiUtf8): ILlmClient;
-  end;
-
 
 type
   /// stands for the provider which is asked for its models
@@ -933,18 +941,6 @@ begin
     FreeAndNil(fDb);
   end;
 end;
-
-type
-  TFakeModels = class
-  public
-    Asked: integer;
-    Name: RawUtf8;
-    Gpu: boolean;
-    Script: ILlmClient;
-    function Names: TRawUtf8DynArray;
-    function Client(const aName: RawUtf8; aGpu: boolean): ILlmClient;
-  end;
-
 
 { TFakeModels }
 

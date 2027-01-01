@@ -101,6 +101,16 @@ type
     function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
     function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: TRawUtf8DynArray): boolean;
+    function ListAgentDefinitions: variant;
+    function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ListAgentVersions(const aName: RawUtf8): variant;
+    function RestoreAgentVersion(const aName: RawUtf8;
+      aVersion, aBase: integer): integer;
+    procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
+    procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
+    function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
   end;
 
   /// the IGraphService of a server
@@ -691,6 +701,97 @@ begin
   result := false;
   try
     result := fRemote.LimitAgent(aUser, aClient, aEveryGraph, aGraphs);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListAgentDefinitions: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListAgentDefinitions;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.LoadAgent(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.LoadAgent(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SaveAgentVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.SaveAgentVersion(aName, aDefinition, aBase);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListAgentVersions(const aName: RawUtf8): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListAgentVersions(aName);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.RestoreAgentVersion(const aName: RawUtf8;
+  aVersion, aBase: integer): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.RestoreAgentVersion(aName, aVersion, aBase);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.ApproveAgentVersion(const aName: RawUtf8;
+  aVersion: integer);
+begin
+  try
+    fRemote.ApproveAgentVersion(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.PublishAgent(const aName: RawUtf8; aVersion: integer);
+begin
+  try
+    fRemote.PublishAgent(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ValidateAgent(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  result := nil;
+  try
+    result := fRemote.ValidateAgent(aDefinition);
   except
     on E: Exception do
       Fail(E);

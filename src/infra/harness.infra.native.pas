@@ -16,6 +16,7 @@ uses
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.search,
+  harness.dom.agent.definition,
   mormot.ai.llm.types,
   mormot.ai.llm,
   mormot.ai.llm.native,
@@ -88,17 +89,9 @@ begin
 end;
 
 function TNativeModels.FileOf(const aName: RawUtf8): TFileName;
-var
-  i: PtrInt;
 begin
-  if (aName = '') or
-     (length(aName) > 200) or
-     (aName[1] = '.') or
-     not EndWith(aName, '.GGUF') then
+  if not IsAgentModelFile(aName) then
     ENativeModels.RaiseUtf8('[%] is not the name of a model file', [aName]);
-  for i := 1 to length(aName) do
-    if aName[i] in [#0 .. #31, '/', '\', ':', '*', '?', '"', '<', '>', '|'] then
-      ENativeModels.RaiseUtf8('[%] is not the name of a model file', [aName]);
   result := fFolder + Utf8ToString(aName);
   if not FileExists(result) then
     ENativeModels.RaiseUtf8('The folder of models has no [%]', [aName]);

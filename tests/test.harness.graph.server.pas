@@ -38,6 +38,7 @@ type
     procedure Roles;
     procedure Owners;
     procedure UsersLive;
+    procedure Agents;
   end;
 
 
@@ -237,7 +238,7 @@ begin
     keep := vault;
     impl.UseVault(vault);
     // every method which a role names is one of the service
-    CheckEqual(length(GraphRoleMethods(grViewer)), 18);
+    CheckEqual(length(GraphRoleMethods(grViewer)), 22);
     Check(length(GraphRoleMethods(grEditor)) > length(GraphRoleMethods(grOperator)));
     Check(GraphRoleMethods(grAdmin) = nil);
     users := nil;
@@ -854,6 +855,293 @@ begin
     config.Free;
     server.Free;
     g.Free;
+    own := nil;
+    Close;
+  end;
+end;
+
+procedure TTestGraphServer.Agents;
+const
+  PW = 'a long enough password';
+  NAMES: array[0 .. 4] of RawUtf8 = ('adam', 'edith', 'eric', 'omar', 'vera');
+  ROLES: array[0 .. 4] of TGraphRole = (grAdmin, grEditor, grEditor,
+    grOperator, grViewer);
+  ADAM = 0;
+  EDITH = 1;
+  ERIC = 2;
+  OMAR = 3;
+  VERA = 4;
+  READS = 3;
+var
+  impl: TGraphService;
+  own, agent: IGraphService;
+  server: TGraphServer;
+  users: TGraphUserDynArray;
+  clients: array[0 .. 4] of TGraphClient;
+  svc: array[0 .. 4] of IGraphService;
+  first, second, row, kept: variant;
+  i, c: PtrInt;
+
+  function Written(const aPrompt: RawUtf8): variant;
+  begin
+    result := _ObjFast(['description', 'Reads for ' + aPrompt,
+      'model', 'test-model', 'systemPrompt', aPrompt]);
+  end;
+
+  // the row of a definition in what a user lists, nil if it is not there
+  function Listed(const aService: IGraphService;
+    const aName: RawUtf8): PDocVariantData;
+  var
+    n: PtrInt;
+  begin
+    kept := aService.ListAgentDefinitions;
+    for n := 0 to _Safe(kept)^.Count - 1 do
+    begin
+      result := _Safe(_Safe(kept)^.Values[n]);
+      if result^.U['name'] = aName then
+        exit;
+    end;
+    result := nil;
+  end;
+
+  // the calls up to READS read, the other ones write
+  function Refused(const aService: IGraphService; aCall: integer;
+    aVersion: integer = 1; aBase: integer = 0): boolean;
+  begin
+    result := false;
+    try
+      case aCall of
+        0:
+          aService.ListAgentDefinitions;
+        1:
+          aService.LoadAgent('reader', 0);
+        2:
+          aService.ListAgentVersions('reader');
+        3:
+          aService.ValidateAgent(first);
+        4:
+          aService.SaveAgentVersion('reader', first, aBase);
+        5:
+          aService.RestoreAgentVersion('reader', aVersion, aBase);
+        6:
+          aService.ApproveAgentVersion('reader', aVersion);
+        7:
+          aService.PublishAgent('reader', aVersion);
+      end;
+    except
+      on EGraph do
+        result := true;
+    end;
+  end;
+
+begin
+  Open;
+  impl := TGraphService.Create(fDb, fRegistry);
+  own := impl;
+  server := nil;
+  FillCharFast(clients, SizeOf(clients), 0);
+  try
+    users := nil;
+    SetLength(users, length(NAMES));
+    for i := 0 to high(NAMES) do
+    begin
+      users[i].Name := NAMES[i];
+      users[i].Password := PW;
+      users[i].Role := ROLES[i];
+    end;
+    server := TGraphServer.CreateFor(impl, users, 18931);
+    for i := 0 to high(NAMES) do
+    begin
+      clients[i] := TGraphClient.Create('127.0.0.1', 18931, NAMES[i], PW);
+      svc[i] := clients[i].Service;
+    end;
+    first := Written('You read.');
+    second := Written('You read twice.');
+    // what is wrong in a definition is said at the other end too
+    CheckEqual(length(svc[VERA].ValidateAgent(first)), 0);
+    Check(length(svc[VERA].ValidateAgent(_ObjFast(['systemPrompt', 'x']))) > 0,
+      'no model');
+    Check(length(svc[EDITH].ValidateAgent(_ObjFast(['model', 'test-model',
+      'tools', _Arr(['shell'])]))) > 0, 'no other tool');
+    CheckEqual(length(own.ValidateAgent(first)), 0);
+    // nobody has any
+    for i := 0 to high(NAMES) do
+    begin
+      CheckEqual(_Safe(svc[i].ListAgentDefinitions)^.Count, 0, NAMES[i]);
+      Check(VarIsNull(svc[i].LoadAgent('reader', 0)), NAMES[i]);
+      CheckEqual(_Safe(svc[i].ListAgentVersions('reader'))^.Count, 0,
+        NAMES[i]);
+    end;
+    // a viewer and an operator read, and write nothing
+    for i := OMAR to VERA do
+      for c := 0 to 7 do
+        Check(Refused(svc[i], c) = (c > READS),
+          FormatUtf8('% calls %', [NAMES[i], c]));
+    CheckEqual(_Safe(svc[OMAR].ListAgentDefinitions)^.Count, 0);
+    CheckEqual(_Safe(svc[VERA].ListAgentDefinitions)^.Count, 0);
+    // an editor writes its first version, which is a draft
+    CheckEqual(svc[EDITH].SaveAgentVersion('reader', first, 0), 1);
+    Check(Listed(svc[EDITH], 'reader') <> nil);
+    with Listed(svc[EDITH], 'reader')^ do
+    begin
+      CheckEqual(I['version'], 1);
+      Check(not B['approved']);
+      CheckEqual(I['published'], 0);
+      CheckEqual(U['description'], 'Reads for You read.');
+    end;
+    // it came back as it was written
+    row := svc[EDITH].LoadAgent('reader', 0);
+    CheckEqual(_Safe(row)^.U['name'], 'reader');
+    CheckEqual(_Safe(row)^.I['version'], 1);
+    Check(not _Safe(row)^.B['approved']);
+    CheckEqual(_Safe(row)^.I['published'], 0);
+    CheckEqual(_Safe(row)^.O['definition']^.U['model'], 'test-model');
+    CheckEqual(_Safe(row)^.O['definition']^.U['systemPrompt'], 'You read.');
+    Check(VarIsNull(svc[EDITH].LoadAgent('reader', 2)), 'no such version');
+    Check(VarIsNull(svc[EDITH].LoadAgent('other', 0)), 'no such agent');
+    // it is hers alone: not of another editor, of an administrator, nor of
+    // the program itself
+    for i := 0 to high(NAMES) do
+      if i <> EDITH then
+      begin
+        Check(Listed(svc[i], 'reader') = nil, NAMES[i]);
+        Check(VarIsNull(svc[i].LoadAgent('reader', 0)), NAMES[i]);
+        Check(VarIsNull(svc[i].LoadAgent('reader', 1)), NAMES[i]);
+        CheckEqual(_Safe(svc[i].ListAgentVersions('reader'))^.Count, 0,
+          NAMES[i]);
+      end;
+    Check(Listed(own, 'reader') = nil, 'no user');
+    Check(VarIsNull(own.LoadAgent('reader', 0)), 'no user');
+    // nobody else approves, publishes nor restores it
+    for i := ADAM to ERIC do
+      if i <> EDITH then
+        for c := 5 to 7 do
+          Check(Refused(svc[i], c, 1, 1), FormatUtf8('% calls %',
+            [NAMES[i], c]));
+    for c := 5 to 7 do
+      Check(Refused(own, c, 1, 1), FormatUtf8('no user calls %', [c]));
+    Check(not Listed(svc[EDITH], 'reader')^.B['approved']);
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['published'], 0);
+    // the same name is another definition for each of them
+    Check(Refused(svc[ERIC], 4, 0, 1), 'eric has no version 1');
+    CheckEqual(svc[ERIC].SaveAgentVersion('reader', second, 0), 1);
+    CheckEqual(svc[ADAM].SaveAgentVersion('reader', second, 0), 1);
+    CheckEqual(own.SaveAgentVersion('reader', second, 0), 1);
+    CheckEqual(_Safe(svc[ERIC].LoadAgent('reader', 0))^.O['definition']^.
+      U['systemPrompt'], 'You read twice.');
+    CheckEqual(_Safe(svc[EDITH].LoadAgent('reader', 0))^.O['definition']^.
+      U['systemPrompt'], 'You read.');
+    CheckEqual(_Safe(svc[EDITH].ListAgentDefinitions)^.Count, 1);
+    CheckEqual(_Safe(svc[ADAM].ListAgentDefinitions)^.Count, 1);
+    CheckEqual(_Safe(own.ListAgentDefinitions)^.Count, 1);
+    // a draft is approved, then published: never the other way
+    Check(Refused(svc[EDITH], 7), 'published before it is approved');
+    Check(Refused(svc[EDITH], 6, 2), 'no such version to approve');
+    svc[EDITH].ApproveAgentVersion('reader', 1);
+    Check(Listed(svc[EDITH], 'reader')^.B['approved']);
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['published'], 0);
+    Check(Refused(svc[EDITH], 7, 2), 'no such version to publish');
+    svc[EDITH].PublishAgent('reader', 1);
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['published'], 1);
+    CheckEqual(_Safe(svc[EDITH].LoadAgent('reader', 0))^.I['published'], 1);
+    // what she approved says nothing of the ones of the others
+    Check(not Listed(svc[ERIC], 'reader')^.B['approved']);
+    CheckEqual(Listed(svc[ERIC], 'reader')^.I['published'], 0);
+    Check(not Listed(own, 'reader')^.B['approved']);
+    // only from the version which was read
+    Check(Refused(svc[EDITH], 4, 0, 0), 'it is stored already');
+    Check(Refused(svc[EDITH], 4, 0, 2), 'a version which is not there yet');
+    CheckEqual(svc[EDITH].SaveAgentVersion('reader', second, 1), 2);
+    Check(Refused(svc[EDITH], 4, 0, 1), 'the version before');
+    // the new draft is not approved, and what was published stays so
+    with Listed(svc[EDITH], 'reader')^ do
+    begin
+      CheckEqual(I['version'], 2);
+      Check(not B['approved']);
+      CheckEqual(I['published'], 1);
+      CheckEqual(U['description'], 'Reads for You read twice.');
+    end;
+    // a version does not change
+    CheckEqual(_Safe(svc[EDITH].LoadAgent('reader', 1))^.O['definition']^.
+      U['systemPrompt'], 'You read.');
+    CheckEqual(_Safe(svc[EDITH].LoadAgent('reader', 2))^.O['definition']^.
+      U['systemPrompt'], 'You read twice.');
+    CheckEqual(_Safe(svc[EDITH].LoadAgent('reader', 0))^.I['version'], 2);
+    // only the last one is approved and published
+    Check(Refused(svc[EDITH], 6, 1), 'an old version approved again');
+    Check(Refused(svc[EDITH], 7, 1), 'an old version published again');
+    Check(Refused(svc[EDITH], 7, 2), 'a draft published');
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['published'], 1);
+    // what it was is written again as a new version, from what was read
+    Check(Refused(svc[EDITH], 5, 1, 1), 'restored over another version');
+    Check(Refused(svc[EDITH], 5, 7, 2), 'no such version to restore');
+    CheckEqual(svc[EDITH].RestoreAgentVersion('reader', 1, 2), 3);
+    row := svc[EDITH].LoadAgent('reader', 0);
+    CheckEqual(_Safe(row)^.I['version'], 3);
+    Check(not _Safe(row)^.B['approved']);
+    CheckEqual(_Safe(row)^.I['published'], 1);
+    CheckEqual(_Safe(row)^.O['definition']^.U['systemPrompt'], 'You read.');
+    row := svc[EDITH].ListAgentVersions('reader');
+    CheckEqual(_Safe(row)^.Count, 3);
+    c := 0;
+    for i := 0 to _Safe(row)^.Count - 1 do
+      inc(c, _Safe(_Safe(row)^.Values[i])^.I['version']);
+    CheckEqual(c, 1 + 2 + 3);
+    svc[EDITH].ApproveAgentVersion('reader', 3);
+    svc[EDITH].PublishAgent('reader', 3);
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['published'], 3);
+    Check(Listed(svc[EDITH], 'reader')^.B['approved']);
+    // a viewer reads its own, which are none
+    CheckEqual(_Safe(svc[VERA].ListAgentDefinitions)^.Count, 0);
+    CheckEqual(_Safe(svc[ERIC].ListAgentVersions('reader'))^.Count, 1);
+    // the program itself goes the same way, with no user
+    own.ApproveAgentVersion('reader', 1);
+    own.PublishAgent('reader', 1);
+    CheckEqual(Listed(own, 'reader')^.I['published'], 1);
+    CheckEqual(own.SaveAgentVersion('reader', first, 1), 2);
+    Check(Refused(own, 4, 0, 1), 'the version before, with no user');
+    CheckEqual(own.RestoreAgentVersion('reader', 1, 2), 3);
+    CheckEqual(_Safe(own.ListAgentVersions('reader'))^.Count, 3);
+    CheckEqual(Listed(own, 'reader')^.I['published'], 1);
+    CheckEqual(Listed(svc[ADAM], 'reader')^.I['version'], 1);
+    // an agent has none of it, whoever its user is and whatever it may do
+    agent := TGraphAgentGate.Create(impl, 'edith', grAdmin, {everygraph=}true,
+      nil);
+    for c := 0 to 7 do
+      Check(Refused(agent, c, 3, 3), FormatUtf8('an agent calls %', [c]));
+    agent := TGraphAgentGate.Create(impl, 'edith', grEditor, {everygraph=}true,
+      nil);
+    for c := 0 to 7 do
+      Check(Refused(agent, c, 3, 3), FormatUtf8('her agent calls %', [c]));
+    agent := TGraphLocalGate.Create(impl);
+    for c := 0 to 7 do
+      Check(Refused(agent, c, 3, 3), FormatUtf8('a local agent calls %', [c]));
+    agent := nil;
+    CheckEqual(Listed(svc[EDITH], 'reader')^.I['version'], 3);
+    CheckEqual(Listed(own, 'reader')^.I['version'], 3);
+    CheckEqual(_Safe(own.ListAgentDefinitions)^.Count, 1);
+    // Test the role itself with a draft this user would otherwise be able
+    // to restore, approve and publish.
+    svc[ERIC].ApproveAgentVersion('reader', 1);
+    users[ERIC].Role := grOperator;
+    server.SetUsers(users);
+    Check(Refused(svc[ERIC], 7, 1, 1));
+    Check(Refused(svc[ERIC], 5, 1, 1));
+    users[ERIC].Role := grEditor;
+    server.SetUsers(users);
+    CheckEqual(svc[ERIC].SaveAgentVersion('reader', first, 1), 2);
+    users[ERIC].Role := grViewer;
+    server.SetUsers(users);
+    Check(Refused(svc[ERIC], 6, 2, 2));
+    Check(not Listed(svc[ERIC], 'reader')^.B['approved']);
+  finally
+    agent := nil;
+    for i := 0 to high(NAMES) do
+    begin
+      svc[i] := nil;
+      clients[i].Free;
+    end;
+    server.Free;
     own := nil;
     Close;
   end;

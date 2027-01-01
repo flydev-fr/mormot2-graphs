@@ -38,7 +38,7 @@ type
   /// draw, store, execute and follow graphs
   // - every method is thread-safe, and raises an exception on error
   IGraphService = interface(IInvokable)
-    ['{9A3E5F17-6B2C-4D80-A1F4-3C7E8B9D0E26}']
+    ['{9A3E5F17-6B2C-4D80-A1F4-3C7E8B9D0E27}']
     /// the kinds of nodes, as an array of objects - see ToVariant()
     function Catalog: variant;
     /// what is wrong in a graph - returns nothing if it can be executed
@@ -264,6 +264,48 @@ type
     // which the caller does not see, or with none
     function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: TRawUtf8DynArray): boolean;
+    /// the agents which the caller defined, as an array of objects with
+    // "name", "version", "approved", "published" and "description"
+    // - a definition is the one of the user who wrote it, and of nobody else:
+    // an administrator does not see the ones of the others, and the ones of a
+    // program with no user are not those of any user of a server
+    // - "version" is the last one, "approved" says whether a user approved
+    // it, and "published" is the version which is executed, 0 if none is
+    // - the server of the agents never calls this, nor any method below
+    function ListAgentDefinitions: variant;
+    /// one definition at a version, 0 for the last one: an object as
+    // ListAgentDefinitions gives, with its "definition"
+    // - returns null if the caller has no such definition, or not this version
+    function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
+    /// write a definition as its next version, and returns this version
+    // - aDefinition is an object with "model" and, if needed, "description",
+    // "systemPrompt" or "harness", "allowSubAgents", "write", "maxTurns",
+    // "maxUsd", "timeoutMs", "provider", "providerUrl" and "providerKey",
+    // which is the name of a stored secret and never its value
+    // - aBase is the "version" which was read, 0 for a definition which is
+    // not stored yet: raise EGraph if it is at another version
+    // - a version never changes: the last one is a draft until it is approved
+    // and then published, and what was published stays so meanwhile
+    function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    /// the versions of a definition, as an array of objects as
+    // ListAgentDefinitions gives, each with its own "version" and
+    // "wasPublished" to tell which revisions a node may pin
+    function ListAgentVersions(const aName: RawUtf8): variant;
+    /// write again what a definition was at a version, as SaveAgentVersion
+    // does: it is always a new version, to approve and publish again
+    // - raise EGraph if this version is not there
+    function RestoreAgentVersion(const aName: RawUtf8;
+      aVersion, aBase: integer): integer;
+    /// a user approves the last version of a definition, which may then be
+    // published
+    // - aVersion is what the user read: raise EGraph if it is not the last one
+    procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
+    /// the last version of a definition becomes the one which is executed
+    // - raise EGraph if aVersion is not the last one, or was not approved
+    procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
+    /// what is wrong in a definition - returns nothing if it can be stored
+    function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
   end;
 
 

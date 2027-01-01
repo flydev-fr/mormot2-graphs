@@ -655,7 +655,7 @@ type
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
       out aDefinition: RawUtf8; out aToApprove: boolean;
-      aRunByAgents: PBoolean = nil): boolean;
+      aRunByAgents: PBoolean = nil; aAccess: PGraphAccess = nil): boolean;
   end;
 
   TRaceDatabase = class(THarnessDatabase)
@@ -692,12 +692,12 @@ end;
 
 function TRaceGraphs.LoadExecuted(const aName: RawUtf8; aDraft: boolean;
   out aDefinition: RawUtf8; out aToApprove: boolean;
-  aRunByAgents: PBoolean): boolean;
+  aRunByAgents: PBoolean; aAccess: PGraphAccess): boolean;
 var
   once: TThreadMethod;
 begin
   result := inherited LoadExecuted(aName, aDraft, aDefinition, aToApprove,
-    aRunByAgents);
+    aRunByAgents, aAccess);
   once := OnGraph;
   OnGraph := nil;
   if Assigned(once) then

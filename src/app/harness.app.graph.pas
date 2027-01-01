@@ -460,6 +460,8 @@ begin
     run.NodeId := Owner.Graph.Nodes[Index].Id;
     // a node may change what it received: nothing is shared
     run.Params := DetachedCopy(Params);
+    if Owner.Graph.Nodes[Index].AgentStamp <> '' then
+      run.AgentDefinition := DetachedCopy(Owner.Graph.Nodes[Index].AgentDefinition);
     run.Inputs := DetachedCopy(Inputs);
     run.RunInput := DetachedCopy(Owner.Input);
     run.Cancel := aContext.Cancel;
@@ -702,6 +704,20 @@ var
     result := _ObjFast([]);
     for f := 0 to high(aInfo.Fields) do
     begin
+      // Old inline steps must keep the fingerprint they were paid for.
+      // A reference uses only the prompt and selectors from the graph.
+      if aInfo.Id = 'agent' then
+        if aGraph.Nodes[aIndex].AgentStamp <> '' then
+        begin
+          if (aInfo.Fields[f].Name <> 'agentRef') and
+             (aInfo.Fields[f].Name <> 'version') and
+             (aInfo.Fields[f].Name <> 'prompt') then
+            continue;
+        end
+        else if ((aInfo.Fields[f].Name = 'agentRef') or
+                 (aInfo.Fields[f].Name = 'version')) and
+                (TrimU(_Safe(aGraph.Nodes[aIndex].Params)^.U['agentRef']) = '') then
+          continue;
       if not DocGet(aGraph.Nodes[aIndex].Params, aInfo.Fields[f].Name, value) then
         RawUtf8ToVariant(aInfo.Fields[f].Default, value);
       expanded := ExpandField(aInfo.Fields[f].Kind, value, scope);
@@ -854,6 +870,8 @@ begin
               else
                 objs[n].Params := _ObjFast([]);
               stamp := objs[n].Kind.Stamp(objs[n].Params);
+              if aGraph.Nodes[ready[i]].AgentStamp <> '' then
+                stamp := Fingerprint([stamp, aGraph.Nodes[ready[i]].AgentStamp]);
             except
               on E: Exception do
               begin

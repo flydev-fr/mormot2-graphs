@@ -368,6 +368,11 @@ begin
   try
     def.FromJson(json);
     CheckCalled(caller, toapprove, name, def, fRegistry, fGraphs);
+    // A subgraph does not carry its caller's catalogue identity.
+    for i := 0 to high(def.Nodes) do
+      if IdemPropNameU(def.Nodes[i].Kind, 'agent') and
+         (TrimU(_Safe(def.Nodes[i].Params)^.U['agentRef']) <> '') then
+        EGraph.RaiseU('A subgraph cannot use a private agent');
     errors := ValidateGraph(def, fRegistry);
     if errors <> nil then
       EGraph.RaiseUtf8('[%] is not valid: %', [name,

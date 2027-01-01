@@ -141,7 +141,7 @@ model, client, limits, rights and tools, they send the same instructions and exp
 and sub-agents.
 
 To use a harness from Pascal, set `TAgentStageDef.HarnessTree` to the stored tree hash and leave
-`SystemPrompt` empty. Graph JSON has no field for this yet. Without a harness, the inline prompt
+`SystemPrompt` empty. A graph can select a published agent that uses a harness. Without a harness, the inline prompt
 and fingerprint are unchanged. With a harness, the fingerprint includes its hash, the runtime
 instructions and the delegation policy.
 
@@ -158,6 +158,46 @@ instructions and the delegation policy.
 
 `AllowRun` lets an agent execute commands with the rights of the current user. This is not a
 sandbox: use a container if you can not trust what the model runs.
+
+## Agent catalogue
+
+The catalogue holds the agents you define. `IGraphService.Agents` still lists the clients you
+connected. Rebuild the editor and server together when upgrading to this service contract.
+
+1. Use `ValidateAgent` to check a definition. Give it a model and optionally a system prompt or
+   the hash of a stored native harness. `providerKey` names a stored secret. The catalogue never
+   fetches the key. The runner resolves it for the provider at execution time.
+   A definition accepts 1 to 1,000 turns, a budget of 0 to 10,000 USD and a timeout
+   of 0 to 86,400,000 ms. Zero leaves the corresponding limit to the enclosing run.
+2. Call `SaveAgentVersion` with the last revision you read, or zero to create the agent.
+   A concurrent edit makes that revision stale. Reload with `LoadAgent(name, 0)` before editing
+   again. `ListAgentDefinitions` lists the latest revision and the published number separately.
+3. Review the saved revision, then call `ApproveAgentVersion` and `PublishAgent` with its number.
+   Editing leaves the published revision in use. `ListAgentVersions` shows the history.
+   `RestoreAgentVersion` creates a fresh draft, which needs its own approval and publication.
+
+For example, the following parameters pin an `agent` node to a revision that was published.
+
+```json
+{"agentRef":"invoice-reviewer","version":7,"prompt":"{{in}}"}
+```
+
+Omit `version` or set it to zero to follow the current publication. Both selectors are literal.
+The node supplies the prompt and input files. Its inline settings cannot override the definition,
+enable a program or add MCP tools. File access defaults to read-only. Nodes without `agentRef`
+keep their inline settings.
+
+At launch the service resolves each reference once. A different revision invalidates the step
+cache. `Run(id).agentVersions` records the execution number, node, agent name and revision on
+each start. The resolved instructions stay out of the graph and the list of references.
+Automatic recovery stops if a publication changed during the interruption.
+
+Each user has a private catalogue. Viewers and operators can read their own definitions.
+Editors and administrators can also write, approve and publish their own revisions. MCP tools
+have no catalogue management access. On a server, use a private graph owned by the same user.
+Sharing the graph does not grant access to existing private runs. Start a new run when adding
+the first private reference to an inline graph. Subgraphs, failure handlers and unattended
+server triggers cannot select a private agent.
 
 ## Graphs of nodes
 
@@ -225,6 +265,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `agent` with `provider` | the agent node may name its own provider of models instead of the one of the program: `openai compatible` (any such server, a model on this computer included: llama.cpp, Ollama) or `anthropic`, with `providerUrl` (empty for the official address) and `providerKey`, the name of a stored secret (empty for a server which asks none). The key is only given for the server it is kept for, and an address which is given follows `Reach`: a local one needs `local`, or its place in `Allowed`. Gemini is reached this way, at `https://generativelanguage.googleapis.com/v1beta/openai`: it was executed for real with `gemini-3.5-flash-lite` and a stored key, an answer without a tool and then a `write_file` followed by its answer. The second one needs a mormot2-ai which sends back the `extra_content` of a tool call (its local branch `gemini-tool-extra`); without it Gemini answers HTTP 400 to the result of the tool |
 | `agent` with `mcpUrl` | the agent node may also call tools of such a server: only the ones named in `mcpTools`, told to the model as `mcp_` followed by their name. What a tool says of itself is cut at 1,024 characters and what it answers at 48 KiB; a tool which fails answers `Error:` to the model. What a server says is read by the model: name only the tools of a server you trust, above all for an agent which may write files or run commands |
 | `agent` | a model working on a prompt, with stored files |
+| `agent` with `agentRef` | a published agent from the owner's catalogue, optionally pinned by `version` |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |
 | `wait`, `stop`, `approval` | give the input later, end a branch or fail the run, wait for the answer of a user |

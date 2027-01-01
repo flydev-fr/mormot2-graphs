@@ -96,6 +96,8 @@ type
   public
     /// identifier of the node in its graph
     NodeId: RawUtf8;
+    /// approved catalogue content, separate from the graph's parameters
+    AgentDefinition: variant;
     /// object with one value per parameter, templates being replaced
     Params: variant;
     /// object with one value per input port which received something

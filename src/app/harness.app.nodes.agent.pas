@@ -10,6 +10,10 @@ unit harness.app.nodes.agent;
     Who can open the tools of a server, run a program or reach a provider is
     given by callbacks: this unit knows none of them.
 
+    A node which names an agent of the catalogue (agentRef) only keeps its
+    prompt and its files: the definition which its launcher resolved decides
+    of everything else. This unit reads no catalogue.
+
   *****************************************************************************
 }
 
@@ -84,6 +88,17 @@ type
     /// the models a provider says it has, for the "model" field
     function ModelsOf(const aParams: variant;
       const aCredentials: ICredentialStore): variant;
+    /// the parameters of a node which runs as the agent aRef of the catalogue
+    // - only its prompt is the one of the node: everything else comes from
+    // TNodeRun.AgentDefinition, or from what an agent has when it says nothing
+    // - raise EGraph if no launcher gave this definition, or if it is not one
+    function FromCatalogue(aRun: TNodeRun; const aRef: RawUtf8;
+      out aHarness: RawUtf8; out aSubAgents: boolean;
+      out aTimeoutMs: cardinal): variant;
+    /// run the agent which aRun.Params describe, and nothing else
+    // - aHarness, aSubAgents and aTimeoutMs are never parameters of a node
+    procedure Work(aRun: TNodeRun; const aHarness: RawUtf8;
+      aSubAgents: boolean; aTimeoutMs: cardinal);
   public
     /// aStage is not owned
     constructor Create(aStage: TAgentStage); reintroduce;
@@ -120,11 +135,87 @@ type
       read fOnModels write fOnModels;
   end;
 
+const
+  /// the parameter of an agent node which names an agent of the catalogue
+  AGENT_REF = 'agentRef';
+  /// the parameter which pins one of its versions - 0 or none is the
+  // published one
+  AGENT_REF_VERSION = 'version';
+
+/// which agent of the catalogue the parameters of an agent node name
+// - aParams are the ones of the graph, or the ones a run received
+// - aName is '' for a node which has its own parameters; aVersion is 0 for
+// the published version
+// - returns what is wrong, as the end of a sentence which begins with the
+// node, or '': a name and a version are written in the graph, never made
+// from a template, and a version is a whole number which is not negative
+// - who starts a run reads the agent to resolve with it, so that what is
+// resolved is what the node checks
+function AgentRefOf(const aParams: variant; out aName: RawUtf8;
+  out aVersion: integer): RawUtf8;
+
 
 implementation
 
 const
   PROGRAMS: array[0..2] of RawUtf8 = ('claude', 'codex', 'agy');
+  /// what a node with an agent of the catalogue does not decide
+  INLINE_ONLY = AGENT_REF + '=';
+  /// the turns of an agent of the catalogue which says nothing
+  CATALOGUE_TURNS = 20;
+
+function AgentRefOf(const aParams: variant; out aName: RawUtf8;
+  out aVersion: integer): RawUtf8;
+var
+  value: variant;
+  txt: RawUtf8;
+  whole: boolean;
+  i: PtrInt;
+begin
+  result := '';
+  aName := '';
+  aVersion := 0;
+  if not DocGet(aParams, AGENT_REF, value) or
+     VarIsEmptyOrNull(value) then
+    exit;
+  if not VarIsStr(value) then
+  begin
+    result := 'names its agent of the catalogue with what is not a name';
+    exit;
+  end;
+  aName := TrimU(ValueText(value));
+  if aName = '' then
+    exit;
+  if (PosEx('{{', aName) > 0) or
+     (PosEx('}}', aName) > 0) then
+    result := 'names its agent of the catalogue with a template: it is a ' +
+      'name written in the graph, which no input chooses'
+  else
+    for i := 1 to length(aName) do
+      if aName[i] < ' ' then
+        result := 'names its agent of the catalogue with what is not a name';
+  if result <> '' then
+    exit;
+  VarClear(value);
+  if not DocGet(aParams, AGENT_REF_VERSION, value) or
+     VarIsEmptyOrNull(value) then
+    exit;
+  // a number of the graph, or its digits: no sign, no fraction, no template
+  txt := TrimU(ValueText(value));
+  if txt = '' then
+    exit;
+  whole := (length(txt) < 10) or
+           ((length(txt) = 10) and (txt <= '2147483647'));
+  for i := 1 to length(txt) do
+    if not (txt[i] in ['0'..'9']) then
+      whole := false;
+  if whole then
+    aVersion := GetInteger(pointer(txt))
+  else
+    result := 'pins a version of its agent which is not a whole number, 0 ' +
+      'or more: 0 is the published one';
+end;
+
 
 { TAgentNode }
 
@@ -132,17 +223,27 @@ constructor TAgentNode.Create(aStage: TAgentStage);
 begin
   inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
     'avatar-default-symbolic', 'blue');
-  When('program=the provider', ['provider', 'maxTurns']);
-  When('program=claude|codex|agy', ['account']);
-  When('program=the provider & provider=openai compatible|anthropic',
+  // an agent of the catalogue decides of all but the prompt: what the node
+  // had before it named one is kept, and only shown again without it
+  When(AGENT_REF + '!=', [AGENT_REF_VERSION]);
+  When(INLINE_ONLY, ['model', 'system', 'maxUsd', 'write', 'program',
+    'mcpUrl']);
+  When(INLINE_ONLY + ' & program=the provider', ['provider', 'maxTurns']);
+  When(INLINE_ONLY + ' & program=claude|codex|agy', ['account']);
+  When(INLINE_ONLY +
+    ' & program=the provider & provider=openai compatible|anthropic',
     ['providerUrl', 'providerKey']);
-  When('program=the provider & provider=this computer',
+  When(INLINE_ONLY + ' & program=the provider & provider=this computer',
     ['localModel', 'localDevice']);
-  When('mcpUrl!=', ['mcpCredential', 'mcpTools']);
+  When(INLINE_ONLY + ' & mcpUrl!=', ['mcpCredential', 'mcpTools']);
   Help([
     'A model works on the prompt, in turns, until it answers. Gives answer (its last text), tree (the files it wrote, when it may) and session.',
     '',
     'Prompt is what it is asked; {{in}} puts what the node receives in it. System prompt says how it should behave. Max turns and Max cost stop it.',
+    '',
+    'With "Agent of the catalogue", the node runs as this agent of its user: its model, its system prompt or its harness, its provider, its limits and whether it writes files are the ones of its definition. The node then only gives the prompt and the files: nothing else it says is used, and it has no program and no tools of a server. Version is 0 for the published version, or the number of a version which was published. The name and the version are written in the graph, never made from {{..}}. An agent which was not published does not run.',
+    '',
+    'Without an agent of the catalogue, the node says everything itself:',
     '',
     'Where the model runs: "the provider" calls an API with the Provider, its address and the name of the stored secret which has its key; a program of this computer; or a model file of this computer.',
     '',
@@ -156,6 +257,8 @@ begin
   AddInput('in', 'Task');
   AddInput('files', 'Files', 'files');
   AddOutput('out', 'Answer');
+  AddField(AGENT_REF, 'Agent of the catalogue (empty: the node says all)');
+  AddField(AGENT_REF_VERSION, 'Version (0: the published one)', nfNumber, '0');
   // with what its provider says it has, when it can be asked
   AddField('model', 'Model', nfLookup);
   AddField('system', 'System prompt', nfMultiline);
@@ -386,7 +489,8 @@ end;
 
 function TAgentNode.Problems(const aParams: variant): TRawUtf8DynArray;
 var
-  prog, provider: RawUtf8;
+  prog, provider, ref, why: RawUtf8;
+  version: integer;
   own, local: boolean;
 
   function Has(const aName: RawUtf8): boolean;
@@ -396,6 +500,18 @@ var
 
 begin
   result := nil;
+  why := AgentRefOf(aParams, ref, version);
+  if (why <> '') or
+     (ref <> '') then
+  begin
+    // what the node had before it named an agent is not used: it says
+    // nothing, so that it needs no erasing
+    if why <> '' then
+      AddRawUtf8(result, why);
+    if not Has('prompt') then
+      AddRawUtf8(result, 'has an empty prompt');
+    exit;
+  end;
   prog := ParamOf(aParams, 'program');
   if prog = 'the provider' then
     prog := '';
@@ -444,7 +560,119 @@ begin
       'does not say which');
 end;
 
+function TAgentNode.FromCatalogue(aRun: TNodeRun; const aRef: RawUtf8;
+  out aHarness: RawUtf8; out aSubAgents: boolean;
+  out aTimeoutMs: cardinal): variant;
+const
+  USUAL = 'the default one';
+  LOCAL = 'this computer';
+var
+  d: PDocVariantData;
+  model, localModel, system, provider: RawUtf8;
+  turns, timeout: Int64;
+  usd: double;
+begin
+  aHarness := '';
+  aSubAgents := false;
+  aTimeoutMs := 0;
+  // only who starts the run knows the agents of its user, and which of
+  // their versions were published
+  d := _Safe(aRun.AgentDefinition);
+  if not d^.IsObject or
+     (d^.Count = 0) then
+    EGraph.RaiseUtf8('Node [%] runs as the agent [%] of the catalogue, ' +
+      'which was not given to it: only who starts a run resolves it, for ' +
+      'the user of this run', [aRun.NodeId, aRef]);
+  model := TrimU(d^.U['model']);
+  if model = '' then
+    EGraph.RaiseUtf8('Node [%]: the agent [%] of the catalogue has no model',
+      [aRun.NodeId, aRef]);
+  system := d^.U['systemPrompt'];
+  aHarness := TrimU(d^.U['harness']);
+  if (aHarness <> '') and
+     (TrimU(system) <> '') then
+    EGraph.RaiseUtf8('Node [%]: the agent [%] of the catalogue has a system ' +
+      'prompt and a harness: it is one or the other', [aRun.NodeId, aRef]);
+  // sub-agents are the ones of a harness
+  aSubAgents := (aHarness <> '') and
+                d^.B['allowSubAgents'];
+  provider := TrimU(d^.U['provider']);
+  if provider = '' then
+    provider := USUAL
+  else if (provider <> USUAL) and
+          (provider <> 'openai compatible') and
+          (provider <> 'anthropic') and
+          (provider <> LOCAL) then
+    EGraph.RaiseUtf8('Node [%]: the agent [%] of the catalogue names an ' +
+      'unknown provider', [aRun.NodeId, aRef]);
+  // a model of this computer is its file
+  localModel := '';
+  if provider = LOCAL then
+  begin
+    localModel := model;
+    model := '';
+  end;
+  turns := d^.I['maxTurns'];
+  if (turns <= 0) or
+     (turns > maxInt) then
+    turns := CATALOGUE_TURNS;
+  usd := d^.D['maxUsd'];
+  if not (usd > 0) then
+    usd := 0;
+  timeout := d^.I['timeoutMs'];
+  if timeout < 0 then
+    timeout := 0
+  else if timeout > high(cardinal) then
+    timeout := high(cardinal);
+  aTimeoutMs := timeout;
+  // every parameter which Work reads is set here: what has no member is
+  // void, as the account of a program or the server of some tools
+  result := _ObjFast([
+    'prompt',      aRun.Param('prompt'),
+    'model',       model,
+    'system',      system,
+    'maxTurns',    Int64ToUtf8(turns),
+    'maxUsd',      DoubleToStr(usd),
+    'write',       BOOL_UTF8[d^.B['write']],
+    'program',     'the provider',
+    'provider',    provider,
+    'providerUrl', TrimU(d^.U['providerUrl']),
+    'providerKey', TrimU(d^.U['providerKey']),
+    'localModel',  localModel,
+    'localDevice', 'cpu']);
+end;
+
 procedure TAgentNode.Execute(aRun: TNodeRun);
+var
+  ref, why, harness: RawUtf8;
+  version: integer;
+  subAgents: boolean;
+  timeoutMs: cardinal;
+  given, catalogue: variant;
+begin
+  why := AgentRefOf(aRun.Params, ref, version);
+  if why <> '' then
+    EGraph.RaiseUtf8('Node [%] %', [aRun.NodeId, why]);
+  if ref = '' then
+  begin
+    Work(aRun, '', false, 0);
+    exit;
+  end;
+  // before anything is asked, opened or paid: nothing the node says beside
+  // its prompt reaches Work, which only knows the parameters it is given
+  catalogue := FromCatalogue(aRun, ref, harness, subAgents, timeoutMs);
+  given := aRun.Params;
+  aRun.Params := catalogue;
+  try
+    Work(aRun, harness, subAgents, timeoutMs);
+  finally
+    // what the node was given is what its journal may show
+    aRun.Params := given;
+  end;
+end;
+
+procedure TAgentNode.Work(aRun: TNodeRun; const aHarness: RawUtf8;
+  aSubAgents: boolean; aTimeoutMs: cardinal);
 var
   def: TAgentStageDef;
   res: TAgentStageResult;
@@ -459,6 +687,9 @@ begin
   // the node identifier, not its title: renaming should not run it again
   def := AgentStageDef(aRun.NodeId, TrimU(aRun.Param('model')),
     aRun.Param('system'));
+  def.HarnessTree := aHarness;
+  def.AllowSubAgents := aSubAgents;
+  def.Limits.TimeoutMs := aTimeoutMs;
   // a program has its own default model
   prog := TrimU(aRun.Param('program'));
   if prog = 'the provider' then

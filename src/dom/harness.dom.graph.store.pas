@@ -22,6 +22,13 @@ uses
   mormot.orm.core;
 
 type
+  /// visibility of the exact graph revision an execution loaded
+  TGraphAccess = record
+    Owner: RawUtf8;
+    Shared: boolean;
+  end;
+  PGraphAccess = ^TGraphAccess;
+
   TGraphRunState = (
     grRunning,
     grCompleted,
@@ -126,6 +133,8 @@ type
   /// one execution of a graph
   TOrmGraphRun = class(TOrm)
   protected
+    fAgentScope: RawUtf8;
+    fAgentVersions: variant;
     fDefinition: RawUtf8;
     fNodes: variant;
     fSeq: integer;
@@ -163,6 +172,12 @@ type
     /// the graph as it was at its last execution, as JSON
     property Definition: RawUtf8
       read fDefinition write fDefinition;
+    /// empty for inline runs, otherwise '@' followed by the catalogue owner
+    property AgentScope: RawUtf8
+      read fAgentScope write fAgentScope;
+    /// immutable references by execution and node, never provider settings
+    property AgentVersions: variant
+      read fAgentVersions write fAgentVersions;
     /// what each node became at its last execution, by node identifier
     property Nodes: variant
       read fNodes write fNodes;
@@ -198,7 +213,7 @@ type
   /// persistence of the graphs and of their executions
   // - every method is thread-safe
   IGraphRepository = interface
-    ['{2C9F4D60-8A13-4B0E-A6D2-91E3B7F5C0A4}']
+    ['{2C9F4D60-8A13-4B0E-A6D2-91E3B7F5C0A5}']
     /// store what a graph executes: its draft is forgotten
     // - no version is kept of it: TGraphWriter is what changes it for a user
     procedure SaveGraph(const aName, aDefinition: RawUtf8);
@@ -212,7 +227,7 @@ type
     // too, since this permission is for what is there with it
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
       out aDefinition: RawUtf8; out aToApprove: boolean;
-      aRunByAgents: PBoolean = nil): boolean;
+      aRunByAgents: PBoolean = nil; aAccess: PGraphAccess = nil): boolean;
     /// remove a graph with its versions, but the number of the last one: it
     // is not given again to another graph of this name
     function DeleteGraph(const aName: RawUtf8): boolean;
@@ -253,7 +268,8 @@ type
     /// as Runs, of every graph which this user sees: the ones which are its
     // own, shared or of nobody, and the ones which were removed
     function RunsFor(const aUser: RawUtf8;
-      aLimit: integer): TOrmGraphRunObjArray;
+      aLimit: integer; const aGraph: RawUtf8 = '';
+      aAdmin: boolean = false): TOrmGraphRunObjArray;
     /// the runs which are stored as grRunning
     function RunningRuns: TInt64DynArray;
     /// any grRunning run was interrupted by the end of its process

@@ -34,6 +34,7 @@ uses
   harness.app.graph,
   harness.app.graph.version,
   harness.app.graph.guard,
+  harness.app.agent.version,
   harness.infra.store.orm,
   harness.serv.graph.api,
   harness.serv.graph.job,
@@ -106,6 +107,18 @@ type
     function DisconnectAgent(const aUser, aClient: RawUtf8): boolean;
     function LimitAgent(const aUser, aClient: RawUtf8; aEveryGraph: boolean;
       const aGraphs: TRawUtf8DynArray): boolean;
+    // the definitions of a program with no user: see AgentWriter, which a
+    // server calls with the user of each call
+    function ListAgentDefinitions: variant;
+    function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
+    function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer): integer;
+    function ListAgentVersions(const aName: RawUtf8): variant;
+    function RestoreAgentVersion(const aName: RawUtf8;
+      aVersion, aBase: integer): integer;
+    procedure ApproveAgentVersion(const aName: RawUtf8; aVersion: integer);
+    procedure PublishAgent(const aName: RawUtf8; aVersion: integer);
+    function ValidateAgent(const aDefinition: variant): TRawUtf8DynArray;
     /// set by who fires the triggers, and unset before it is freed
     property OnTriggerStates: TOnTriggerStates
       read fOnTriggerStates write fOnTriggerStates;
@@ -191,6 +204,51 @@ function TGraphService.LimitAgent(const aUser, aClient: RawUtf8;
 begin
   result := (fConnected <> nil) and
             fConnected.Limit(aUser, aClient, aEveryGraph, aGraphs);
+end;
+
+function TGraphService.ListAgentDefinitions: variant;
+begin
+  result := fAgentWriter.ListAgentDefinitions('');
+end;
+
+function TGraphService.LoadAgent(const aName: RawUtf8;
+  aVersion: integer): variant;
+begin
+  result := fAgentWriter.LoadAgent('', aName, aVersion);
+end;
+
+function TGraphService.SaveAgentVersion(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+begin
+  result := fAgentWriter.SaveAgentVersion('', aName, aDefinition, aBase);
+end;
+
+function TGraphService.ListAgentVersions(const aName: RawUtf8): variant;
+begin
+  result := fAgentWriter.ListAgentVersions('', aName);
+end;
+
+function TGraphService.RestoreAgentVersion(const aName: RawUtf8;
+  aVersion, aBase: integer): integer;
+begin
+  result := fAgentWriter.RestoreAgentVersion('', aName, aVersion, aBase);
+end;
+
+procedure TGraphService.ApproveAgentVersion(const aName: RawUtf8;
+  aVersion: integer);
+begin
+  fAgentWriter.ApproveAgentVersion('', aName, aVersion);
+end;
+
+procedure TGraphService.PublishAgent(const aName: RawUtf8; aVersion: integer);
+begin
+  fAgentWriter.PublishAgent('', aName, aVersion);
+end;
+
+function TGraphService.ValidateAgent(
+  const aDefinition: variant): TRawUtf8DynArray;
+begin
+  result := fAgentWriter.ValidateAgent(aDefinition);
 end;
 
 function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;

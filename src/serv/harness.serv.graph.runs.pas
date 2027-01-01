@@ -34,6 +34,8 @@ uses
   harness.app.graph.guard,
   harness.dom.graph.version,
   harness.app.graph.version,
+  harness.app.agent.version,
+  harness.app.agent.bind,
   harness.serv.graph.job,
   harness.serv.graph.secrets;
 
@@ -41,6 +43,8 @@ type
   /// what TGraphService executes
   TGraphRunHost = class(TGraphSecretHost)
   protected
+    fAgentWriter: TAgentWriter;
+    fRemote: boolean;
     fJobs: array of TObject;
     fClosing: boolean;
     fWaited: TInt64DynArray;
@@ -65,14 +69,20 @@ type
     function Launch(const aName: RawUtf8; const aInput: variant; aRun: Int64;
       const aNode: RawUtf8; aDraft: boolean;
       aCaller: TGraphCaller = gcUser; const aOrigin: RawUtf8 = '';
-      const aAuthor: RawUtf8 = ''; aSame: boolean = false): Int64;
+      const aAuthor: RawUtf8 = ''; aSame: boolean = false;
+      const aUser: RawUtf8 = ''): Int64;
   public
+    property AgentWriter: TAgentWriter read fAgentWriter;
+    property Remote: boolean read fRemote write fRemote;
+    function StartAs(const aUser, aName: RawUtf8; const aInput: variant;
+      aRun: Int64; const aNode: RawUtf8; aDraft: boolean): Int64;
     /// to be set to TAgentRunner.OnEvent, to follow what the agents do
     procedure AgentEvent(const aEvent: TAgentEvent);
     /// the graph of a run - '' if there is no such run
-    function GraphOf(aRun: Int64): RawUtf8;
+    function GraphOf(aRun: Int64; aScope: PRawUtf8 = nil): RawUtf8;
     /// the last runs of all the graphs which a user of a server sees
-    function RunsFor(const aUser: RawUtf8; aLimit: integer): variant;
+    function RunsFor(const aUser: RawUtf8; aLimit: integer;
+      const aGraph: RawUtf8 = ''; aAdmin: boolean = false): variant;
     /// go on with the runs which the previous process left while they only
     // waited, for an approval or in a wait node - returns how many
     // - what they had done is not executed again, an approval asks again, and
@@ -84,7 +94,8 @@ type
     // node did is not known - and so does one whose definition changed,
     // or which was stored before it was kept how it was started
     // - to be called once, when the nodes and the secrets are all set
-    function Recover: integer;
+    function Recover(const aOperators: TRawUtf8DynArray = nil;
+      const aEditors: TRawUtf8DynArray = nil): integer;
     /// wait for the end of a run of this process - returns false on timeout
     function WaitFor(aRun: Int64; aTimeoutMs: cardinal): boolean;
     function StartHandler(const aName: RawUtf8; const aInput: variant;
@@ -145,6 +156,7 @@ var
   i: PtrInt;
 begin
   // a run left as running belongs to a process which ended
+  fAgentWriter := TAgentWriter.Create(fDatabase.AgentVersions, fDatabase.Trees);
   runs := fDatabase.Graphs.RunningRuns;
   for i := 0 to high(runs) do
     if OnlyWaited(runs[i]) then
@@ -169,6 +181,7 @@ begin
   for i := 0 to high(fJobs) do
     fJobs[i].Free;
   fJobs := nil;
+  FreeAndNil(fAgentWriter);
 end;
 
 function TGraphRunHost.OnlyWaited(aRun: Int64): boolean;
@@ -209,8 +222,10 @@ begin
   end;
 end;
 
-function TGraphRunHost.Recover: integer;
+function TGraphRunHost.Recover(const aOperators,
+  aEditors: TRawUtf8DynArray): integer;
 var
+  user: RawUtf8;
   runs: TInt64DynArray;
   rec: TOrmGraphRun;
   input: variant;
@@ -231,10 +246,18 @@ begin
         // what started it was allowed to
         if rec.Caller = gcUnknown then
           continue;
+        user := copy(rec.AgentScope, 2, MaxInt);
+        // A stored owner is no proof that an account still has access.
+        if (rec.AgentScope <> '') and (fRemote or (user <> '')) then
+          if (rec.Origin <> '') or
+             (FindPropName(aOperators, user) < 0) or
+             ((rec.Draft or (rec.Target <> '')) and
+              (FindPropName(aEditors, user) < 0)) then
+            continue;
         // as it was started: the run of an agent is still its own, and the
         // one of a failure is still checked as what its graph calls
         Launch('', input, runs[i], rec.Target, rec.Draft, rec.Caller,
-          rec.Origin, rec.Author, {same=}true);
+          rec.Origin, rec.Author, {same=}true, user);
         inc(result);
       except
         // its graph was removed or written again, is not valid any more, or
@@ -362,7 +385,7 @@ begin
   until false;
 end;
 
-function TGraphRunHost.GraphOf(aRun: Int64): RawUtf8;
+function TGraphRunHost.GraphOf(aRun: Int64; aScope: PRawUtf8): RawUtf8;
 var
   rec: TOrmGraphRun;
 begin
@@ -370,7 +393,11 @@ begin
   rec := TOrmGraphRun.Create;
   try
     if fDatabase.Graphs.LoadRun(aRun, rec) then
+    begin
       result := rec.Graph;
+      if aScope <> nil then
+        aScope^ := rec.AgentScope;
+    end;
   finally
     rec.Free;
   end;
@@ -392,6 +419,14 @@ begin
   names := fDatabase.Graphs.RunGraphs;
   for i := 0 to high(names) do
     inc(result, fDatabase.Graphs.PruneRuns(names[i], aKeep));
+end;
+
+function TGraphRunHost.StartAs(const aUser, aName: RawUtf8;
+  const aInput: variant; aRun: Int64; const aNode: RawUtf8;
+  aDraft: boolean): Int64;
+begin
+  result := Launch(aName, aInput, aRun, aNode, aDraft, gcUser, '', '',
+    false, aUser);
 end;
 
 function TGraphRunHost.Start(const aName: RawUtf8; const aInput: variant;
@@ -429,7 +464,7 @@ function TGraphRunHost.StartFor(const aName: RawUtf8; const aInput: variant;
 begin
   NeedAgent(aBy);
   result := Launch(aName, aInput, 0, '', aDraft, gcUser, aBy.Origin,
-    aBy.Author);
+    aBy.Author, false, aBy.Author);
 end;
 
 function TGraphRunHost.StartByAgent(const aName: RawUtf8;
@@ -490,8 +525,9 @@ end;
 function TGraphRunHost.Launch(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8; aDraft: boolean;
   aCaller: TGraphCaller; const aOrigin, aAuthor: RawUtf8;
-  aSame: boolean): Int64;
+  aSame: boolean; const aUser: RawUtf8): Int64;
 var
+  access: TGraphAccess;
   job, previous: TGraphJob;
   rec: TOrmGraphRun;
   json, name: RawUtf8;
@@ -514,7 +550,7 @@ begin
         EGraph.RaiseUtf8('Run % is a run of [%]', [aRun, rec.Graph]);
     end;
     if not fDatabase.Graphs.LoadExecuted(name, aDraft, json,
-         job.ToApprove, @allowed) then
+         job.ToApprove, @allowed, @access) then
       EGraph.RaiseUtf8('Unknown graph [%]', [name]);
     // what was done is only reused by the graph which did it: nobody chose
     // to execute another one with this run
@@ -547,6 +583,9 @@ begin
       job.ToApprove := true
     else if job.ToApprove then
       CheckExecuted(name, job.Graph, fRegistry, fDatabase.Graphs);
+    BindAgents(fAgentWriter, job.Graph, access, aUser,
+      (aCaller = gcUser) and ((aUser <> '') or not fRemote),
+      aSame, rec);
     job.Target := aNode;
     fLock.Lock;
     try
@@ -776,6 +815,8 @@ begin
       exit;
     result := RunToVariant(rec);
     TDocVariantData(result).AddValue('execution', rec.Execution);
+    if rec.AgentScope <> '' then
+      TDocVariantData(result).AddValue('agentVersions', rec.AgentVersions);
     // Events() of this run are numbered up to this one
     TDocVariantData(result).AddValue('seq', rec.Seq);
     TDocVariantData(result).AddValue('definition',
@@ -848,11 +889,11 @@ begin
 end;
 
 function TGraphRunHost.RunsFor(const aUser: RawUtf8;
-  aLimit: integer): variant;
+  aLimit: integer; const aGraph: RawUtf8; aAdmin: boolean): variant;
 var
   runs: TOrmGraphRunObjArray;
 begin
-  runs := fDatabase.Graphs.RunsFor(aUser, aLimit);
+  runs := fDatabase.Graphs.RunsFor(aUser, aLimit, aGraph, aAdmin);
   result := RunsToVariant(runs);
 end;
 

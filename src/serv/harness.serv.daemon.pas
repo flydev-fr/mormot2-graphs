@@ -511,6 +511,7 @@ var
   files: TFileName;
   setup: IAgentSetup;
   master, token: SpiUtf8;
+  operators, editors: TRawUtf8DynArray;
   vault: TStoredSecrets;
   users: TGraphUserDynArray;
   more, one: PDocVariantData;
@@ -633,6 +634,7 @@ begin
   fRegistry.Register(TSubGraphNode.Create(fDatabase.Graphs, fDatabase.Flows,
     fRegistry));
   fImpl := TGraphService.Create(fDatabase, fRegistry);
+  fImpl.Remote := true;
   fService := fImpl;
   if master <> '' then
   begin
@@ -655,7 +657,14 @@ begin
   fTriggers.Kinds := fRegistry;
   fImpl.OnTriggerStates := fTriggers.States;
   // before anything new comes in
-  fRecovered := fImpl.Recover;
+  for i := 0 to high(users) do
+  begin
+    if users[i].Role >= grOperator then
+      AddRawUtf8(operators, users[i].Name);
+    if users[i].Role >= grEditor then
+      AddRawUtf8(editors, users[i].Name);
+  end;
+  fRecovered := fImpl.Recover(operators, editors);
   fTriggers.StartSchedules;
   if aConfig.WebhookPort <> 0 then
     fTriggers.StartWebhooks(aConfig.WebhookPort, aConfig.WebhookListen);

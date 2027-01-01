@@ -41,6 +41,9 @@ type
     Title: RawUtf8;
     /// object with the parameters which are not at their default value
     Params: variant;
+    /// bound by the launcher, never read from or written to graph JSON
+    AgentDefinition: variant;
+    AgentStamp: RawUtf8;
     /// where an editor draws it: never read by the execution
     Layout: variant;
     /// how it is executed, whatever its kind: see the SETTING_ constants

@@ -288,6 +288,7 @@ var
 begin
   inherited Create;
   CheckGraphUsers(aUsers);
+  aService.Remote := true;
   fRest := TGraphRest.CreateWithOwnModel([TAuthGroup, TAuthUser],
     {authentication=}true, GRAPH_ROOT);
   fRest.AuthenticationUnregister(TRestServerAuthenticationDefault);

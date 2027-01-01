@@ -23,6 +23,7 @@ uses
   harness.dom.tree,
   harness.dom.store,
   harness.dom.agent,
+  harness.dom.agent.version,
   harness.dom.flow,
   harness.dom.graph.store,
   harness.dom.graph.version,
@@ -86,14 +87,15 @@ type
     function LoadDraft(const aName: RawUtf8; out aDraft: RawUtf8): boolean;
     function LoadExecuted(const aName: RawUtf8; aDraft: boolean;
       out aDefinition: RawUtf8; out aToApprove: boolean;
-      aRunByAgents: PBoolean = nil): boolean;
+      aRunByAgents: PBoolean = nil; aAccess: PGraphAccess = nil): boolean;
     function DeleteGraph(const aName: RawUtf8): boolean;
     function GraphNames: TRawUtf8DynArray;
     procedure SaveRun(aRun: TOrmGraphRun);
     function LoadRun(aID: TID; aRun: TOrmGraphRun): boolean;
     function Runs(const aGraph: RawUtf8; aLimit: integer): TOrmGraphRunObjArray;
     function RunsFor(const aUser: RawUtf8;
-      aLimit: integer): TOrmGraphRunObjArray;
+      aLimit: integer; const aGraph: RawUtf8 = '';
+      aAdmin: boolean = false): TOrmGraphRunObjArray;
     function RunningRuns: TInt64DynArray;
     procedure CloseRuns;
     function Graphs(aActiveOnly: boolean): TOrmGraphObjArray;
@@ -115,6 +117,31 @@ type
     function LoadTriggerState(const aKey: RawUtf8; out aState: RawUtf8): boolean;
   end;
 
+  /// IAgentVersions over any IRestOrm storage
+  // - one per database: its lock is the one of every writer of the agents
+  TAgentVersionsOrm = class(TInterfacedObject, IAgentVersions)
+  protected
+    fOrm: IRestOrm;
+    // one change at a time: what is read before it is still there when it is
+    // stored
+    fLock: TOSLock;
+    procedure Send(aBatch: TRestBatch; const aName: RawUtf8);
+  public
+    constructor Create(const aOrm: IRestOrm); reintroduce;
+    destructor Destroy; override;
+    // IAgentVersions methods
+    procedure Enter;
+    procedure Leave;
+    function Current(const aOwner, aName: RawUtf8; aAgent: TOrmAgent): boolean;
+    function Load(const aOwner, aName: RawUtf8; aNumber: integer;
+      aVersion: TOrmAgentVersion): boolean;
+    function Agents(const aOwner: RawUtf8): TOrmAgentObjArray;
+    function Versions(const aOwner, aName: RawUtf8): TOrmAgentVersionObjArray;
+    procedure Store(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
+    procedure Approve(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
+    procedure Publish(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);
+  end;
+
   /// owns the SQLite3 database, and publishes its repositories
   THarnessDatabase = class(TSynPersistent)
   protected
@@ -126,6 +153,7 @@ type
     fGraphs: IGraphRepository;
     fVersions: IGraphVersions;
     fClients: IGraphClients;
+    fAgentVersions: IAgentVersions;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -151,6 +179,9 @@ type
     /// the agents which the users of a server connected
     property Clients: IGraphClients
       read fClients;
+    /// the agents of the users, each change with its version
+    property AgentVersions: IAgentVersions
+      read fAgentVersions;
   end;
 
 
@@ -447,7 +478,7 @@ end;
 
 function TGraphRepositoryOrm.LoadExecuted(const aName: RawUtf8;
   aDraft: boolean; out aDefinition: RawUtf8; out aToApprove: boolean;
-  aRunByAgents: PBoolean): boolean;
+  aRunByAgents: PBoolean; aAccess: PGraphAccess): boolean;
 var
   rec: TOrmGraph;
 begin
@@ -461,6 +492,11 @@ begin
       exit;
     if aRunByAgents <> nil then
       aRunByAgents^ := rec.RunByAgents;
+    if aAccess <> nil then
+    begin
+      aAccess^.Owner := rec.Owner;
+      aAccess^.Shared := rec.Shared;
+    end;
     if aDraft and
        (rec.Draft <> '') then
     begin
@@ -709,7 +745,8 @@ begin
 end;
 
 function TGraphRepositoryOrm.RunsFor(const aUser: RawUtf8;
-  aLimit: integer): TOrmGraphRunObjArray;
+  aLimit: integer; const aGraph: RawUtf8;
+  aAdmin: boolean): TOrmGraphRunObjArray;
 begin
   result := nil;
   if aLimit <= 0 then
@@ -717,9 +754,11 @@ begin
   // filtered here, so that the limit is the one of what the user sees
   // - "nocase" folds the ASCII letters only, as the names of the users do
   fOrm.RetrieveListObjArray(result, TOrmGraphRun,
-    'Graph not in (select Name from Graph where Owner<>'''' and Shared=0 ' +
-    'and Owner<>? collate nocase) order by RowID desc limit ?',
-    [aUser, aLimit]);
+    '(AgentScope is null or AgentScope='''' or AgentScope=? collate binary) ' +
+    'and (?='''' or Graph=?) and (?=1 or Graph not in ' +
+    '(select Name from Graph where Owner<>'''' and Shared=0 ' +
+    'and Owner<>? collate nocase)) order by RowID desc limit ?',
+    [AgentRunScope(aUser), aGraph, aGraph, ord(aAdmin), aUser, aLimit]);
 end;
 
 function TGraphRepositoryOrm.RunningRuns: TInt64DynArray;
@@ -861,6 +900,186 @@ begin
 end;
 
 
+{ TAgentVersionsOrm }
+
+const
+  /// what a new version writes of an agent which is already there
+  // - its owner and its name never change, nor what is published
+  AGENT_WRITTEN = 'Version,Approved,Description,UpdatedAt';
+  /// all a list of versions needs
+  AGENT_VERSION_LISTED = 'Agent,Number,SavedAt,Restored,Approved,ApprovedAt,' +
+    'WasPublished,PublishedAt,Description';
+  /// what a version is never changes: the store itself refuses it, whoever
+  // asks
+  AGENT_VERSION_FROZEN = 'create trigger if not exists AgentVersionFrozen ' +
+    'before update of Agent,Number,SavedAt,Restored,Description,Definition ' +
+    'on AgentVersion begin select raise(abort,''a version of an agent ' +
+    'never changes''); end';
+
+constructor TAgentVersionsOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fLock.Init;
+  fOrm := aOrm;
+end;
+
+destructor TAgentVersionsOrm.Destroy;
+begin
+  fLock.Done;
+  inherited Destroy;
+end;
+
+procedure TAgentVersionsOrm.Enter;
+begin
+  fLock.Lock;
+end;
+
+procedure TAgentVersionsOrm.Leave;
+begin
+  fLock.UnLock;
+end;
+
+function TAgentVersionsOrm.Current(const aOwner, aName: RawUtf8;
+  aAgent: TOrmAgent): boolean;
+var
+  key: RawUtf8;
+begin
+  key := AgentKey(aOwner, aName);
+  result := fOrm.Retrieve('Key=?', [], [key], aAgent);
+  // the key is what says whose agent it is: a row which does not say the
+  // same is given to nobody
+  if result and
+     ((aAgent.Key <> key) or
+      (AgentKey(aAgent.Owner, aAgent.Name) <> key)) then
+    EHarnessStore.RaiseUtf8('%: a stored agent is not the one of its key',
+      [self]);
+end;
+
+function TAgentVersionsOrm.Load(const aOwner, aName: RawUtf8;
+  aNumber: integer; aVersion: TOrmAgentVersion): boolean;
+var
+  key: RawUtf8;
+begin
+  key := AgentKey(aOwner, aName);
+  result := (aNumber > 0) and
+            fOrm.Retrieve('Agent=? and Number=?', [], [key, aNumber],
+              aVersion) and
+            (aVersion.Agent = key) and
+            (aVersion.Number = aNumber);
+end;
+
+function TAgentVersionsOrm.Agents(const aOwner: RawUtf8): TOrmAgentObjArray;
+var
+  key: RawUtf8;
+  i, n: PtrInt;
+begin
+  result := nil;
+  key := AgentOwnerKey(aOwner);
+  fOrm.RetrieveListObjArray(result, TOrmAgent, 'OwnerKey=? order by Name',
+    [key]);
+  // as Current: nothing of another user, whatever the store gave
+  n := 0;
+  for i := 0 to high(result) do
+    if (result[i].OwnerKey = key) and
+       (AgentOwnerKey(result[i].Owner) = key) then
+    begin
+      result[n] := result[i];
+      inc(n);
+    end
+    else
+      result[i].Free;
+  SetLength(result, n);
+end;
+
+function TAgentVersionsOrm.Versions(const aOwner,
+  aName: RawUtf8): TOrmAgentVersionObjArray;
+begin
+  result := nil;
+  fOrm.RetrieveListObjArray(result, TOrmAgentVersion,
+    'Agent=? order by Number desc', [AgentKey(aOwner, aName)],
+    AGENT_VERSION_LISTED);
+end;
+
+procedure TAgentVersionsOrm.Send(aBatch: TRestBatch; const aName: RawUtf8);
+begin
+  // a batch is one transaction, which waits for the ones of the other threads
+  if fOrm.BatchSend(aBatch) <> HTTP_SUCCESS then
+    EHarnessStore.RaiseUtf8('%: the agent [%] could not be stored', [self,
+      aName]);
+end;
+
+procedure TAgentVersionsOrm.Store(aAgent: TOrmAgent;
+  aVersion: TOrmAgentVersion);
+var
+  batch: TRestBatch;
+begin
+  if aAgent.Name = '' then
+    EHarnessStore.RaiseUtf8('%.Store: a name is required', [self]);
+  // what it is found by is computed here, never given
+  aAgent.Key := AgentKey(aAgent.Owner, aAgent.Name);
+  aAgent.OwnerKey := AgentOwnerKey(aAgent.Owner);
+  aAgent.UpdatedAt := UnixMSTimeUtc;
+  aAgent.Version := aAgent.Version + 1;
+  aAgent.Approved := false;
+  aAgent.Description := aVersion.Description;
+  aVersion.Agent := aAgent.Key;
+  aVersion.Number := aAgent.Version;
+  aVersion.SavedAt := aAgent.UpdatedAt;
+  // a new version is a draft, which nothing used yet
+  aVersion.Approved := false;
+  aVersion.ApprovedAt := 0;
+  aVersion.WasPublished := false;
+  aVersion.PublishedAt := 0;
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    if aAgent.IDValue = 0 then
+      batch.Add(aAgent, {senddata=}true)
+    else
+      batch.Update(aAgent, AGENT_WRITTEN);
+    // a number is never given twice for an agent: see its unique index
+    batch.Add(aVersion, {senddata=}true);
+    Send(batch, aAgent.Name);
+  finally
+    batch.Free;
+  end;
+end;
+
+procedure TAgentVersionsOrm.Approve(aAgent: TOrmAgent;
+  aVersion: TOrmAgentVersion);
+var
+  batch: TRestBatch;
+begin
+  aAgent.UpdatedAt := UnixMSTimeUtc;
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    batch.Update(aAgent, 'Approved,UpdatedAt');
+    batch.Update(aVersion, 'Approved,ApprovedAt');
+    Send(batch, aAgent.Name);
+  finally
+    batch.Free;
+  end;
+end;
+
+procedure TAgentVersionsOrm.Publish(aAgent: TOrmAgent;
+  aVersion: TOrmAgentVersion);
+var
+  batch: TRestBatch;
+begin
+  aAgent.UpdatedAt := UnixMSTimeUtc;
+  batch := TRestBatch.Create(fOrm, nil, 1000,
+    [boExtendedJson, boRollbackOnError]);
+  try
+    batch.Update(aAgent, 'PublishedVersion,UpdatedAt');
+    batch.Update(aVersion, 'WasPublished,PublishedAt');
+    Send(batch, aAgent.Name);
+  finally
+    batch.Free;
+  end;
+end;
+
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -874,7 +1093,8 @@ begin
   fRest := TRestServerDB.CreateSqlite3([
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
-    TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient], fn);
+    TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient,
+    TOrmAgent, TOrmAgentVersion], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
@@ -889,16 +1109,22 @@ begin
   fGraphs := TGraphRepositoryOrm.Create(fOrm);
   fVersions := TGraphVersionsOrm.Create(fOrm);
   fClients := TGraphClientsOrm.Create(fOrm);
+  fAgentVersions := TAgentVersionsOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   // PruneRuns asks which steps still name a session, for each run it forgets
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Session'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmAgentSession, ['ParentSession'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmGraphRun, ['Graph'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmGraphVersion, ['Graph', 'Number'], true);
+  fRest.Server.CreateSqlMultiIndex(TOrmAgent, ['OwnerKey'], false);
+  fRest.Server.CreateSqlMultiIndex(TOrmAgentVersion, ['Agent', 'Number'], true);
+  // what only guards more is not what a database fails to open for
+  fOrm.Execute(AGENT_VERSION_FROZEN);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fAgentVersions := nil;
   fClients := nil;
   fVersions := nil;
   fGraphs := nil;
