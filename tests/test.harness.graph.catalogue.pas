@@ -50,6 +50,7 @@ type
   published
     procedure InterruptedAgents;
     procedure PublishedAgents;
+    procedure StructuredAgents;
     /// agentRef and version: what an editor is told, and what is refused
     procedure AgentCatalogueFields;
     /// an agent of the catalogue which no launcher resolved asks nobody
@@ -137,6 +138,83 @@ begin
     registry.Free;
     stage.Free;
     db.Free;
+  end;
+end;
+
+procedure TTestGraphCatalogue.StructuredAgents;
+const
+  SCHEMA = '{"type":"object","properties":{"total":{"type":"number"}},' +
+           '"required":["total"]}';
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  stage: TAgentStage;
+  impl: TGraphService;
+  svc: IGraphService;
+  g: TGraphDef;
+  input, run: variant;
+  id: Int64;
+
+  procedure Execute(const aState: RawUtf8);
+  begin
+    svc.Save('invoice', g.ToVariant);
+    id := svc.Start('invoice', input, id);
+    Check(impl.WaitFor(id, 10000));
+    run := svc.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], aState, _Safe(run)^.U['error']);
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  stage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  fRegistry := TNodeRegistry.Create;
+  RegisterBaseNodes(fRegistry, nil, stage);
+  impl := TGraphService.Create(fDb, fRegistry);
+  svc := impl;
+  g := TGraphDef.Create;
+  try
+    svc.SaveAgentVersion('reader', _ObjFast(['model', 'published']), 0);
+    svc.ApproveAgentVersion('reader', 1);
+    svc.PublishAgent('reader', 1);
+    g.AddNode('t', 'trigger.manual');
+    g.AddNode('read', 'agent');
+    g.AddLink('t', 'out', 'read', 'in');
+    g.Nodes[1].Params := _ObjFast(['agentRef', 'reader', 'prompt', 'Read.',
+      'outputSchema', SCHEMA, 'maxRepairs', 1, 'outputRules',
+      '[{"path":"total","op":"gte","value":0}]']);
+    g.Nodes[1].Settings := _ObjFast(['retries', 2]);
+    script.Say('One.');
+    script.Say('{"total":-1}');
+    script.Say('{"total":1}');
+    id := 0;
+    Execute('completed');
+    CheckEqual(script.Count, 3);
+    CheckEqual(script.Request(2).Model, 'published');
+    CheckEqual(length(script.Request(2).Tools), 0);
+    Check(PosEx('"total":1', VariantSaveJson(run)) > 0);
+    Execute('completed');
+    CheckEqual(script.Count, 3, 'a successful validation is cached');
+    // Changing only a business rule must invalidate the result.
+    _Safe(g.Nodes[1].Params)^.U['outputRules'] :=
+      '[{"path":"total","op":"gte","value":5}]';
+    script.Say('One.');
+    script.Say('{"total":1}');
+    script.Say('{"total":2}');
+    Execute('failed');
+    CheckEqual(script.Count, 6, 'a failed repair must never replay the work');
+  finally
+    g.Free;
+    svc := nil;
+    fRegistry.Free;
+    fRegistry := nil;
+    stage.Free;
+    runner.Free;
+    fDb.Free;
+    fDb := nil;
   end;
 end;
 

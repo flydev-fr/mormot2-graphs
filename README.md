@@ -183,7 +183,7 @@ For example, the following parameters pin an `agent` node to a revision that was
 ```
 
 Omit `version` or set it to zero to follow the current publication. Both selectors are literal.
-The node supplies the prompt and input files. Its inline settings cannot override the definition,
+The node supplies the prompt, input files and optional output contract. Its inline settings cannot override the definition,
 enable a program or add MCP tools. File access defaults to read-only. Nodes without `agentRef`
 keep their inline settings.
 
@@ -198,6 +198,62 @@ have no catalogue management access. On a server, use a private graph owned by t
 Sharing the graph does not grant access to existing private runs. Start a new run when adding
 the first private reference to an inline graph. Subgraphs, failure handlers and unattended
 server triggers cannot select a private agent.
+
+## Structured agent results
+
+An `agent` node can give the next node a checked JSON object. Set **outputSchema** on
+the node, including when it uses a published agent. For a plain answer, leave the schema and rules empty with zero repairs.
+The contract belongs to the graph because it describes what the next step needs.
+
+For example, set `outputSchema` to this JSON text to require an invoice total.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "invoice": {
+      "type": "object",
+      "properties": { "total": { "type": "number" } },
+      "required": ["total"]
+    }
+  },
+  "required": ["invoice"]
+}
+```
+
+Set `outputRules` to the following JSON text to reject negative totals.
+
+```json
+[{"path":"invoice.total","op":"gte","value":0}]
+```
+
+This JSON Schema subset accepts `type`, `properties`, `required`, `additionalProperties`
+(boolean), `items`, scalar `enum`, `title` and `description`. Declare required fields in
+`properties`. Unknown keywords and duplicate names are rejected. Names are case-sensitive
+and cannot differ only by case. Write literal JSON, without templates. A rule follows
+a dotted path through declared objects. Use `eq` for scalar equality, `gte` and `lte`
+for numeric bounds, or `nonempty` without `value` for text, arrays or objects. Missing
+paths fail. Whole numbers must fit a signed 64-bit integer. Decimals use double precision.
+
+The limits are 32 KiB for the schema, 12 levels of nested schemas, 8 KiB for up to
+32 rules, and 256 KiB for the answer. Each JSON object can have up to 256 properties.
+
+The schema checks the shape of the result. A rule checks a condition on its data.
+Neither can verify that the total matches the source document. The next node can use
+`{{in.result.invoice.total}}`. The output keeps `answer`, `tree` and `session`.
+A successful check adds `result`, `validation.valid` and `validation.repairs`.
+
+The model first does its work, then formats the answer in a separate call without tools.
+`maxRepairs` allows 0 to 3 further calls without tools if the result fails a check.
+It defaults to zero. Allow at least two turns, plus a turn for each tool round and repair.
+They share the same deadline and budget. A structured node ignores whole-node retries
+so a rejected result cannot repeat a tool call. Explicitly running the node again
+can repeat its work. A change to the schema, rules or repair count invalidates the cache.
+
+Use the default provider, a configured provider or a model on this computer.
+External programs cannot guarantee a final call without tools and reject this option.
+The native CPU trial with Qwen3-4B-Instruct-2507 Q4_K_M extracted a total of 42 from a
+sample invoice in one finalization call. Scripted clients cover failed checks and repairs.
 
 ## Graphs of nodes
 
@@ -265,6 +321,7 @@ for a template its node replaces itself, `nfSecret` for the name of a secret. `I
 | `agent` with `provider` | the agent node may name its own provider of models instead of the one of the program: `openai compatible` (any such server, a model on this computer included: llama.cpp, Ollama) or `anthropic`, with `providerUrl` (empty for the official address) and `providerKey`, the name of a stored secret (empty for a server which asks none). The key is only given for the server it is kept for, and an address which is given follows `Reach`: a local one needs `local`, or its place in `Allowed`. Gemini is reached this way, at `https://generativelanguage.googleapis.com/v1beta/openai`: it was executed for real with `gemini-3.5-flash-lite` and a stored key, an answer without a tool and then a `write_file` followed by its answer. The second one needs a mormot2-ai which sends back the `extra_content` of a tool call (its local branch `gemini-tool-extra`); without it Gemini answers HTTP 400 to the result of the tool |
 | `agent` with `mcpUrl` | the agent node may also call tools of such a server: only the ones named in `mcpTools`, told to the model as `mcp_` followed by their name. What a tool says of itself is cut at 1,024 characters and what it answers at 48 KiB; a tool which fails answers `Error:` to the model. What a server says is read by the model: name only the tools of a server you trust, above all for an agent which may write files or run commands |
 | `agent` | a model working on a prompt, with stored files |
+| `agent` with `outputSchema` | [structured results](#structured-agent-results) with optional rules and bounded repairs without tools |
 | `agent` with `agentRef` | a published agent from the owner's catalogue, optionally pinned by `version` |
 | `condition`, `switch` | follow one output |
 | `compose`, `map`, `filter`, `merge` | build a value, one per item of a list, the items which match, one value from several links |

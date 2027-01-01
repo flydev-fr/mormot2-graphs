@@ -29,7 +29,10 @@ uses
   test.harness.graph.nodes,
   test.harness.graph.agents,
   test.harness.agent.version,
+  test.harness.agent.output,
+  test.harness.agent.finalize,
   test.harness.graph.catalogue,
+  test.harness.graph.contracts,
   test.harness.graph.mcp,
   test.harness.graph.service,
   test.harness.graph.version,
@@ -70,13 +73,13 @@ end;
 procedure THarnessTests.Agents;
 begin
   AddCase([TTestTools, TTestSession, TTestSessionTalk, TTestProcess,
-    TTestAgentVersion]);
+    TTestAgentVersion, TTestAgentOutput, TTestAgentFinalize]);
 end;
 
 procedure THarnessTests.Orchestration;
 begin
   AddCase([TTestFlow, TTestGraph, TTestGraphNodes, TTestGraphAgents,
-    TTestGraphCatalogue,
+    TTestGraphCatalogue, TTestGraphContracts,
     TTestGraphMcp, TTestGraphService, TTestGraphVersions, TTestGraphApproval,
     TTestGraphRuns, TTestGraphTriggers, TTestGraphSecrets, TTestGraphTokens,
     TTestGraphServer,

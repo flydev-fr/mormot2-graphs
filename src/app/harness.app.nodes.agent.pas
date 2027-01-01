@@ -14,6 +14,10 @@ unit harness.app.nodes.agent;
     prompt and its files: the definition which its launcher resolved decides
     of everything else. This unit reads no catalogue.
 
+    A node may ask for an answer which is a value of a given shape (its
+    output contract): it is the one of the node, with or without an agent of
+    the catalogue, and is written in the graph. Who checks it is the stage.
+
   *****************************************************************************
 }
 
@@ -32,11 +36,13 @@ uses
   mormot.ai.llm,
   mormot.ai.agent,
   harness.dom.bench,
+  harness.dom.agent.output,
   harness.dom.graph.value,
   harness.dom.graph.ports,
   harness.dom.graph.kinds,
   harness.app.tools,
   harness.app.flow,
+  harness.app.agent.validation,
   harness.app.stage;
 
 type
@@ -72,6 +78,8 @@ type
 
   /// agent
   // - its output is {"answer":"...","tree":"...","session":123}
+  // - with an output contract, also "result" (the value which was checked)
+  // and "validation":{"valid":true,"repairs":N}
   // - its "files" input is the hash of some stored files, or the output of
   // another agent
   TAgentNode = class(TNodeKind, IFieldChoices, INodeCheck, IAgentSetup)
@@ -141,6 +149,12 @@ const
   /// the parameter which pins one of its versions - 0 or none is the
   // published one
   AGENT_REF_VERSION = 'version';
+  /// the parameters of the output contract of an agent node: a JSON Schema
+  // and some rules, each as JSON written as a text, and how many times the
+  // model may correct its answer
+  AGENT_OUTPUT_SCHEMA = 'outputSchema';
+  AGENT_OUTPUT_RULES = 'outputRules';
+  AGENT_MAX_REPAIRS = 'maxRepairs';
 
 /// which agent of the catalogue the parameters of an agent node name
 // - aParams are the ones of the graph, or the ones a run received
@@ -154,6 +168,16 @@ const
 function AgentRefOf(const aParams: variant; out aName: RawUtf8;
   out aVersion: integer): RawUtf8;
 
+/// the output contract which the parameters of an agent node ask for
+// - aParams are the ones of the graph, or the ones a run received
+// - aPolicy.Schema is '' for a node which asks for none: its answer is then
+// a text, as it always was
+// - returns what is wrong, as the end of a sentence which begins with the
+// node, or '': a contract is written in the graph as a text, never made from
+// a template, and CheckAgentPolicy accepts it
+function AgentContractOf(const aParams: variant;
+  out aPolicy: TAgentOutputPolicy): RawUtf8;
+
 
 implementation
 
@@ -163,6 +187,12 @@ const
   INLINE_ONLY = AGENT_REF + '=';
   /// the turns of an agent of the catalogue which says nothing
   CATALOGUE_TURNS = 20;
+  /// what a node decides of its answer, with or without the catalogue
+  CONTRACT: array[0..2] of RawUtf8 = (
+    AGENT_OUTPUT_SCHEMA, AGENT_OUTPUT_RULES, AGENT_MAX_REPAIRS);
+  /// why a program has no output contract
+  NO_PROGRAM_CONTRACT = 'runs through a program, which gives no structured ' +
+    'output: an output schema needs a provider or a model of this computer';
 
 function AgentRefOf(const aParams: variant; out aName: RawUtf8;
   out aVersion: integer): RawUtf8;
@@ -216,6 +246,66 @@ begin
       'or more: 0 is the published one';
 end;
 
+function AgentContractOf(const aParams: variant;
+  out aPolicy: TAgentOutputPolicy): RawUtf8;
+var
+  why, txt: RawUtf8;
+  value: variant;
+
+  // JSON which the graph has as a text, and which no input may change
+  function Written(const aName, aWhat: RawUtf8): RawUtf8;
+  var
+    v: variant;
+  begin
+    result := '';
+    if (why <> '') or
+       not DocGet(aParams, aName, v) or
+       VarIsEmptyOrNull(v) then
+      exit;
+    if not VarIsStr(v) then
+    begin
+      FormatUtf8('gives its % as what is not a text: it is JSON written ' +
+        'as a text', [aWhat], why);
+      exit;
+    end;
+    result := TrimU(ValueText(v));
+    if PosEx('{{', result) = 0 then
+      exit;
+    result := '';
+    FormatUtf8('makes its % from a template: what is checked is written ' +
+      'in the graph, and no input chooses it', [aWhat], why);
+  end;
+
+begin
+  why := '';
+  aPolicy.MaxRepairs := 0;
+  aPolicy.Schema := Written(AGENT_OUTPUT_SCHEMA, 'output schema');
+  aPolicy.Rules := Written(AGENT_OUTPUT_RULES, 'output rules');
+  if why = '' then
+  begin
+    // a number of the graph, or its digit: no sign, no fraction, no template
+    txt := '';
+    if DocGet(aParams, AGENT_MAX_REPAIRS, value) then
+      txt := TrimU(ValueText(value));
+    if txt <> '' then
+      if (length(txt) = 1) and
+         (txt[1] >= '0') and
+         (ord(txt[1]) <= ord('0') + MAX_AGENT_REPAIRS) then
+        aPolicy.MaxRepairs := ord(txt[1]) - ord('0')
+      else
+        FormatUtf8('allows a number of repairs which is not a whole number ' +
+          'from 0 to %', [MAX_AGENT_REPAIRS], why);
+  end;
+  if why = '' then
+  begin
+    // the only judge of a schema and of its rules
+    txt := CheckAgentPolicy(aPolicy);
+    if txt <> '' then
+      FormatUtf8('has an output contract which is refused: %', [txt], why);
+  end;
+  result := why;
+end;
+
 
 { TAgentNode }
 
@@ -223,8 +313,9 @@ constructor TAgentNode.Create(aStage: TAgentStage);
 begin
   inherited Create('agent', 'Agent', 'A model working on a prompt', 'Agents',
     'avatar-default-symbolic', 'blue');
-  // an agent of the catalogue decides of all but the prompt: what the node
-  // had before it named one is kept, and only shown again without it
+  fInfo.Version := 2;
+  // The catalogue supplies the worker. The graph supplies its task.
+  // Inline settings stay available when the reference is cleared.
   When(AGENT_REF + '!=', [AGENT_REF_VERSION]);
   When(INLINE_ONLY, ['model', 'system', 'maxUsd', 'write', 'program',
     'mcpUrl']);
@@ -236,12 +327,19 @@ begin
   When(INLINE_ONLY + ' & program=the provider & provider=this computer',
     ['localModel', 'localDevice']);
   When(INLINE_ONLY + ' & mcpUrl!=', ['mcpCredential', 'mcpTools']);
+  // Keep the rules and repair count editable after the schema is cleared.
   Help([
     'A model works on the prompt, in turns, until it answers. Gives answer (its last text), tree (the files it wrote, when it may) and session.',
     '',
     'Prompt is what it is asked; {{in}} puts what the node receives in it. System prompt says how it should behave. Max turns and Max cost stop it.',
     '',
-    'With "Agent of the catalogue", the node runs as this agent of its user: its model, its system prompt or its harness, its provider, its limits and whether it writes files are the ones of its definition. The node then only gives the prompt and the files: nothing else it says is used, and it has no program and no tools of a server. Version is 0 for the published version, or the number of a version which was published. The name and the version are written in the graph, never made from {{..}}. An agent which was not published does not run.',
+    'Output schema asks for a JSON object in a separate turn without tools. Read it with {{in.result.total}}. The original answer stays in answer.',
+    'Use type, properties, required, items, enum and additionalProperties. Rules can check individual fields, for example [{"path":"total","op":"gte","value":0}].',
+    'Allow at least two turns for structured output. Each repair uses another turn without tools. A failed check stops the node even if retries are set.',
+    'Read validation.valid and validation.repairs to see the outcome.',
+    'Write the schema and rules as literal JSON text. External programs cannot use this option.',
+    '',
+    'With "Agent of the catalogue", the node runs as this agent of its user: its model, its system prompt or its harness, its provider, its limits and whether it writes files are the ones of its definition. The node then only gives the prompt, the files and its output schema, rules and repairs: nothing else it says is used, and it has no program and no tools of a server. Version is 0 for the published version, or the number of a version which was published. The name and the version are written in the graph, never made from {{..}}. An agent which was not published does not run.',
     '',
     'Without an agent of the catalogue, the node says everything itself:',
     '',
@@ -263,6 +361,12 @@ begin
   AddField('model', 'Model', nfLookup);
   AddField('system', 'System prompt', nfMultiline);
   AddField('prompt', 'Prompt', nfMultiline, '{{in}}');
+  // given as written: what is checked is never filled by a value
+  AddField(AGENT_OUTPUT_SCHEMA,
+    'Output schema (JSON)', nfRaw);
+  AddField(AGENT_OUTPUT_RULES, 'Output rules (JSON)', nfRaw);
+  AddField(AGENT_MAX_REPAIRS, 'Max repairs (0 to 3)',
+    nfNumber, '0');
   AddField('maxTurns', 'Max turns', nfNumber, '20');
   AddField('maxUsd', 'Max cost, USD', nfNumber, '0');
   AddField('write', 'May write files', nfBoolean, 'true');
@@ -489,7 +593,8 @@ end;
 
 function TAgentNode.Problems(const aParams: variant): TRawUtf8DynArray;
 var
-  prog, provider, ref, why: RawUtf8;
+  prog, provider, ref, why, refused: RawUtf8;
+  policy: TAgentOutputPolicy;
   version: integer;
   own, local: boolean;
 
@@ -500,6 +605,8 @@ var
 
 begin
   result := nil;
+  // a contract is never a template: all of it is sure before a run
+  refused := AgentContractOf(aParams, policy);
   why := AgentRefOf(aParams, ref, version);
   if (why <> '') or
      (ref <> '') then
@@ -510,11 +617,21 @@ begin
       AddRawUtf8(result, why);
     if not Has('prompt') then
       AddRawUtf8(result, 'has an empty prompt');
+    // but how it answers is what the node says
+    if refused <> '' then
+      AddRawUtf8(result, refused);
     exit;
   end;
+  if refused <> '' then
+    AddRawUtf8(result, refused);
+  if (policy.Schema <> '') and (ParamOf(aParams, 'maxTurns') = '1') then
+    AddRawUtf8(result, 'needs at least two turns for a structured answer');
   prog := ParamOf(aParams, 'program');
   if prog = 'the provider' then
     prog := '';
+  if (prog <> '') and
+     Has(AGENT_OUTPUT_SCHEMA) then
+    AddRawUtf8(result, NO_PROGRAM_CONTRACT);
   provider := ParamOf(aParams, 'provider');
   local := provider = 'this computer';
   own := (provider = 'openai compatible') or
@@ -571,6 +688,8 @@ var
   model, localModel, system, provider: RawUtf8;
   turns, timeout: Int64;
   usd: double;
+  said: variant;
+  i: PtrInt;
 begin
   aHarness := '';
   aSubAgents := false;
@@ -640,6 +759,11 @@ begin
     'providerKey', TrimU(d^.U['providerKey']),
     'localModel',  localModel,
     'localDevice', 'cpu']);
+  // how it answers is the contract of the node, as it was written: a
+  // definition says who works, the node what it needs from this work
+  for i := 0 to high(CONTRACT) do
+    if DocGet(aRun.Params, CONTRACT[i], said) then
+      _Safe(result)^.AddValue(CONTRACT[i], said);
 end;
 
 procedure TAgentNode.Execute(aRun: TNodeRun);
@@ -677,10 +801,11 @@ var
   def: TAgentStageDef;
   res: TAgentStageResult;
   files: variant;
-  tree, prompt, txt, server, tools, prog, kind, address, sent: RawUtf8;
+  tree, prompt, txt, server, tools, prog, kind, address, sent, why: RawUtf8;
   key: SpiUtf8;
   err: integer;
   cap, left: double;
+  structured: boolean;
 begin
   if not (aRun.Host is TFlowContext) then
     EGraph.RaiseUtf8('% needs a workflow step', [self]);
@@ -698,6 +823,16 @@ begin
      (TrimU(aRun.Param('account')) <> '') then
     EGraph.RaiseUtf8('Node [%] names the account of a program, and no ' +
       'program', [aRun.NodeId]);
+  // how it answers, before anything is asked, opened or paid: a contract
+  // which the validation did not see is refused here as well
+  why := AgentContractOf(aRun.Params, def.OutputPolicy);
+  if why <> '' then
+    EGraph.RaiseUtf8('Node [%] %', [aRun.NodeId, why]);
+  structured := def.OutputPolicy.Schema <> '';
+  // a program answers as it wants, and nobody here may ask it again
+  if structured and
+     (prog <> '') then
+    EGraph.RaiseUtf8('Node [%] %', [aRun.NodeId, NO_PROGRAM_CONTRACT]);
   // a model of this computer is its file
   if (def.Model = '') and
      (aRun.Param('provider') = 'this computer') then
@@ -708,6 +843,9 @@ begin
   if not aRun.ParamBool('write') then
     def.Rights := [wrRead];
   def.Limits.MaxTurns := aRun.ParamInt('maxTurns', 20);
+  if structured and (def.Limits.MaxTurns = 1) then
+    EGraph.RaiseUtf8('Node [%] needs at least two turns for a structured answer',
+      [aRun.NodeId]);
   txt := TrimU(aRun.Param('maxUsd'));
   def.Limits.MaxUsd := GetExtended(pointer(txt), err);
   if (txt = '') or
@@ -855,11 +993,8 @@ begin
       'session', res.Session]);
     exit;
   end;
-  res := fStage.Execute(TFlowContext(aRun.Host), def, prompt, tree);
-  aRun.Output := _ObjFast([
-    'answer', res.Answer,
-    'tree', res.Tree,
-    'session', res.Session]);
+  fStage.Execute(TFlowContext(aRun.Host), def, prompt, tree);
+  aRun.Output := TFlowContext(aRun.Host).Output;
 end;
 
 end.

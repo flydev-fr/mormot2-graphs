@@ -559,7 +559,7 @@ var
   given, blocker, pinned, onError, fresh, stamp: RawUtf8;
   failed: variant;
   changed: boolean;
-  decided: integer;
+  decided, kindVersion: integer;
   needed: array of boolean;
   pin: variant;
   i, n, node, err: PtrInt;
@@ -691,6 +691,7 @@ var
     const aInputs: variant): variant;
   var
     f, p: PtrInt;
+    structured: boolean;
     d: PDocVariantData;
     scope, value, expanded: variant;
   begin
@@ -702,12 +703,18 @@ var
         TDocVariantData(outputs).Values[p]);
     d^.AddValue('$run', aInput);
     result := _ObjFast([]);
+    structured := (aInfo.Id = 'agent') and
+      (TrimU(_Safe(aGraph.Nodes[aIndex].Params)^.U['outputSchema']) <> '');
     for f := 0 to high(aInfo.Fields) do
     begin
       // Old inline steps must keep the fingerprint they were paid for.
-      // A reference uses only the prompt and selectors from the graph.
       if aInfo.Id = 'agent' then
-        if aGraph.Nodes[aIndex].AgentStamp <> '' then
+        if AgentOutputField(aInfo.Fields[f].Name) then
+        begin
+          if not structured then
+            continue;
+        end
+        else if aGraph.Nodes[aIndex].AgentStamp <> '' then
         begin
           if (aInfo.Fields[f].Name <> 'agentRef') and
              (aInfo.Fields[f].Name <> 'version') and
@@ -914,11 +921,19 @@ begin
                    (PosEx('$run', ValueText(_Safe(objs[n].Params)^.Value[
                       objs[n].Kind.Info.Fields[err].Name])) > 0) then
                   given := VariantSaveJson(aInput);
+            kindVersion := objs[n].Kind.Info.Version;
+            if objs[n].Kind.Info.Id = 'agent' then
+              if _Safe(objs[n].Params)^.U['outputSchema'] <> '' then
+                // Only the tool-free finalization may be repeated.
+                objs[n].Attempts := 1
+              else if kindVersion = 2 then
+                // Version 2 changes only nodes with an output contract.
+                kindVersion := 1;
             steps[n] := FlowStep(aGraph.Nodes[ready[i]].Id,
               Fingerprint([aGraph.Nodes[ready[i]].Kind,
                 VariantSaveJson(objs[n].Params),
                 VariantSaveJson(objs[n].Inputs), given,
-                Int32ToUtf8(objs[n].Kind.Info.Version),
+                Int32ToUtf8(kindVersion),
                 Int32ToUtf8(ord(objs[n].Mode)), pinned, stamp, fresh]),
               objs[n].Run, objs[n].Attempts);
             inc(n);

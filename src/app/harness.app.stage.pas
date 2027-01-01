@@ -18,6 +18,7 @@ uses
   harness.dom.tree,
   harness.dom.store,
   harness.dom.agent,
+  harness.dom.agent.output,
   harness.dom.bench,
   harness.app.tools,
   harness.app.session,
@@ -52,6 +53,11 @@ type
     // - they have the files, the model, the limits and the Client of the
     // agent, and never its Tools
     AllowSubAgents: boolean;
+    /// the value the agent has to give once its work is done
+    // - nothing is asked, and nothing changes, with no Schema
+    // - it is asked to who answered the work, the Client included, with no
+    // tool: see TAgentRunner.RunStructured
+    OutputPolicy: TAgentOutputPolicy;
   end;
 
   /// result of TAgentStage.Execute
@@ -62,6 +68,9 @@ type
     Tree: RawUtf8;
     /// the stored TOrmAgentSession
     Session: TID;
+    /// the checked value of TAgentStageDef.OutputPolicy, and how many times
+    // it was asked again - no value if none was asked
+    Structured: TAgentOutputResult;
   end;
 
   /// executes agents from stored files to stored files
@@ -84,8 +93,12 @@ type
     // - the cost, the session and the output are set to aContext
     // - raise EAgentStage if the agent did not complete: the session and its
     // files are stored anyway
+    // - with an OutputPolicy, the output also has its "result" and
+    // "validation":{"valid":true,"repairs":N}, and an agent which gave no
+    // valid value did not complete
     // - raise EAgent before any request if wrRun is asked and nothing here
-    // runs a program, or if the harness of aDef is refused
+    // runs a program, if the harness of aDef is refused, or if its
+    // OutputPolicy is not valid
     function Execute(aContext: TFlowContext; const aDef: TAgentStageDef;
       const aPrompt, aTree: RawUtf8): TAgentStageResult;
     /// run a session of aProposer over the aTree files, from a workflow step
@@ -101,6 +114,7 @@ function AgentStageDef(const aName, aModel, aSystemPrompt: RawUtf8): TAgentStage
 
 /// step fingerprint of an agent, its prompt, and its files
 // - with a harness, also of its files and of what it may have
+// - with an OutputPolicy, also of its schema and of its rules
 function AgentFingerprint(const aDef: TAgentStageDef;
   const aPrompt, aTree: RawUtf8): RawUtf8;
 
@@ -131,6 +145,10 @@ begin
   if aDef.HarnessTree <> '' then
     result := Fingerprint([result, aDef.HarnessTree,
       UInt32ToUtf8(ord(aDef.AllowSubAgents)), AGENT_RUNTIME_PROMPT]);
+  // as one which gives no value: how many repairs it may have is a limit
+  if aDef.OutputPolicy.Schema <> '' then
+    result := Fingerprint([result, aDef.OutputPolicy.Schema,
+      aDef.OutputPolicy.Rules]);
 end;
 
 function AgentStageResult(const aOutput: variant): TAgentStageResult;
@@ -141,6 +159,9 @@ begin
   result.Answer := d^.U['answer'];
   result.Tree := d^.U['tree'];
   result.Session := d^.I['session'];
+  // both are only there when a value was asked
+  result.Structured.Value := d^.GetValueOrEmpty('result');
+  result.Structured.Repairs := d^.O['validation']^.I['repairs'];
 end;
 
 
@@ -204,9 +225,11 @@ var
   skills: TFileTree;
   agent: TAgent;
   session: TOrmAgentSession;
+  output: variant;
 begin
   agent := nil;
   session := nil;
+  result.Structured.Repairs := 0;
   if fRunner = nil then
     EAgentStage.RaiseU('No provider of models is set up');
   if (aDef.Client = nil) and
@@ -235,7 +258,10 @@ begin
       inputs.AllowSubAgents := aDef.AllowSubAgents;
     end;
     agent := fFactory.NewAgent(inputs, context);
-    session := fRunner.Run(agent, aPrompt, context.Cancel, context.Meter);
+    // the value is asked to the same agent, within its limits and the budget
+    // of the flow; with no schema this is Run
+    session := fRunner.RunStructured(agent, aPrompt, aDef.OutputPolicy,
+      result.Structured, context.Cancel, context.Meter);
     aContext.Usd := aContext.Usd + session.Usd;
     aContext.Priced := aContext.Priced and
                        session.Priced;
@@ -250,10 +276,19 @@ begin
     if session.Stop <> asCompleted then
       EAgentStage.RaiseUtf8('Agent % stopped: % %',
         [aDef.Name, ToText(session.Stop), session.Error]);
-    aContext.Output := _ObjFast([
+    output := _ObjFast([
       'answer', result.Answer,
       'tree', result.Tree,
       'session', result.Session]);
+    if aDef.OutputPolicy.Schema <> '' then
+    begin
+      // only a valid value comes here: any other one stopped the agent
+      TDocVariantData(output).AddValue('result', result.Structured.Value);
+      TDocVariantData(output).AddValue('validation', _ObjFast([
+        'valid', true,
+        'repairs', result.Structured.Repairs]));
+    end;
+    aContext.Output := output;
   finally
     session.Free;
     agent.Free;
@@ -287,6 +322,8 @@ begin
     end;
     result.Session := reply.Session;
     result.Answer := reply.Text;
+    // a proposer gives its text only: no value is asked to it
+    result.Structured.Repairs := 0;
     if aKeepFiles then
       result.Tree := fTrees.SaveTree(tree)
     else

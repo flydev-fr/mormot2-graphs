@@ -247,6 +247,9 @@ const
   /// the member of the input of a run which is the item a IPollTrigger found
   POLL_ITEM = 'item';
 
+/// These fields describe what the next node needs, even for a published agent.
+function AgentOutputField(const aName: RawUtf8): boolean;
+
 /// true if one of these ports has this name
 function HasPort(const aPorts: TNodePortDynArray; const aName: RawUtf8): boolean;
 
@@ -255,6 +258,13 @@ function ToVariant(const aCatalog: TNodeKindInfoDynArray): variant; overload;
 
 
 implementation
+
+function AgentOutputField(const aName: RawUtf8): boolean;
+begin
+  result := (aName = 'outputSchema') or
+            (aName = 'outputRules') or
+            (aName = 'maxRepairs');
+end;
 
 function HasPort(const aPorts: TNodePortDynArray; const aName: RawUtf8): boolean;
 var
