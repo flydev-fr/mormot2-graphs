@@ -29,7 +29,9 @@ uses
   harness.dom.graph.store,
   harness.dom.graph.version,
   harness.dom.client,
+  harness.dom.conversation,
   harness.infra.store.version,
+  harness.infra.store.conversation,
   harness.infra.store.client;
 
 type
@@ -178,6 +180,7 @@ type
     fClients: IGraphClients;
     fAgentVersions: IAgentVersions;
     fSwarmVersions: ISwarmVersions;
+    fConversations: IConversationStore;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -209,6 +212,9 @@ type
     /// the swarms of the users, each change with its version
     property SwarmVersions: ISwarmVersions
       read fSwarmVersions;
+    /// the conversations of the users, each with its items
+    property Conversations: IConversationStore
+      read fConversations;
   end;
 
 
@@ -1255,7 +1261,8 @@ begin
     TOrmFileBlob, TOrmTreeManifest, TOrmAgentSession,
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
     TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient,
-    TOrmAgent, TOrmAgentVersion, TOrmSwarm, TOrmSwarmVersion], fn);
+    TOrmAgent, TOrmAgentVersion, TOrmSwarm, TOrmSwarmVersion,
+    TOrmConversation, TOrmConversationItem], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
@@ -1272,6 +1279,7 @@ begin
   fClients := TGraphClientsOrm.Create(fOrm);
   fAgentVersions := TAgentVersionsOrm.Create(fOrm);
   fSwarmVersions := TSwarmVersionsOrm.Create(fOrm);
+  fConversations := TConversationStoreOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   // PruneRuns asks which steps still name a session, for each run it forgets
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Session'], false);
@@ -1285,10 +1293,19 @@ begin
   fRest.Server.CreateSqlMultiIndex(TOrmSwarm, ['OwnerKey'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmSwarmVersion, ['Swarm', 'Number'], true);
   fOrm.Execute(SWARM_VERSION_FROZEN);
+  fRest.Server.CreateSqlMultiIndex(TOrmConversation, ['Owner'], false);
+  // Interrupt asks which ones were running, each time a process starts
+  fRest.Server.CreateSqlMultiIndex(TOrmConversation, ['State'], false);
+  // a sequence is given once in a conversation, whoever writes: a second
+  // writer of the same revision stores nothing
+  fRest.Server.CreateSqlMultiIndex(TOrmConversationItem,
+    ['Conversation', 'Seq'], true);
+  fOrm.Execute(CONVERSATION_REQUEST_ONCE);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fConversations := nil;
   fSwarmVersions := nil;
   fAgentVersions := nil;
   fClients := nil;

@@ -99,6 +99,7 @@ type
       const aProcess: IProcessRunner = nil); reintroduce;
     destructor Destroy; override;
     /// whether an agent which names no provider of its own can run
+    property Runner: TAgentRunner read fRunner;
     function HasProvider: boolean;
     /// run an agent over the aTree files, from a workflow step
     // - the cost, the session and the output are set to aContext

@@ -325,6 +325,50 @@ accounting, cancellation and deadlines. Zero for `maxUsd` adds no team limit.
 Only the entry agent keeps file changes. Each child receives its own copy of
 the original input files and returns only its answer on success.
 
+## Persistent conversations
+
+A user with at least the operator role can speak to a published agent or team.
+Each conversation belongs to its creator, even when another user is an
+administrator. The local service has its own conversations. No MCP tool or
+agent gate can use the conversation methods. Rebuild the desktop and server
+together because the service interface changed.
+
+1. Call `ListConversations` to reopen a thread or
+   `CreateConversation('agent', 'helper', 0, '')` to start one. For a team use
+   `'swarm'` and an entry point (empty chooses the first). Zero selects the
+   current published version. The conversation keeps that version.
+2. Call `SendMessage(id, revision, request, text)` on an idle thread. Give each
+   message a new opaque identifier such as a UUID (up to 128 ASCII characters).
+   A retry with that identifier and the same text returns the accepted turn,
+   even at an old revision. Text is limited to 64 KiB. One turn runs at a time
+   per conversation, sharing service slots and the cost limit with graph runs.
+3. Poll `ConversationEvents(id, after, limit)` and
+   `ConversationItems(id, after, limit, first, second)` independently.
+   Start at zero, read 1 to 200 rows and pass each returned `cursor` to the
+   next call, including after a reconnect. Read on while `more` is true.
+   The header revision can be ahead of the page. Two empty names give the
+   common chat. Two member names select the tasks and answers between them
+   in either direction. A delegate only recalls its own work for that caller.
+4. `CancelTurn(id, turn, false)` asks the active call to stop. A provider may
+   take time to return. Use true to finish the current model round and its
+   tool calls. `CloseConversation(id, revision)` leaves an idle thread readable.
+
+Each event has a sequence number within its conversation. A delegated run
+carries its own `runId` and the `parentRunId` of the caller. The event feed
+includes delegates, tool progress, usage and the outcome. It carries no raw
+provider records. There is no token stream. On restart an unfinished turn
+becomes interrupted. A tool with an unknown outcome is reported to the model
+as such and the engine never repeats it during recovery.
+
+The journal stores complete protocol messages separately from the visible
+transcript. Protect the database and backups as sensitive data. This format
+is not encryption. It requires compatible mormot2-ai message records and
+rejects unreadable history. Each turn reads the journal and rebuilds a
+context of recent whole turns (a soft limit of 96 messages). Start a user
+message with `/decision ` to retain that decision beyond this window.
+Unresolved call groups also survive compaction. The stored history stays
+intact. Files in an agent workspace do not carry over to another turn.
+
 ## Structured agent results
 
 An `agent` node can give the next node a checked JSON object. Set **outputSchema** on

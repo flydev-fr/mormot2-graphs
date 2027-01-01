@@ -50,6 +50,10 @@ type
     fMaxRuns, fExecuting: integer;
     fOnWake: TOnGraphWake;
   public
+    /// Conversations and graph jobs share the service's execution slots.
+    function TrySlot: boolean;
+    procedure LeaveSlot;
+    function TurnLimit: double;
     /// a run which failed starts the graph its own one names for this
     // - aToApprove is true if an agent wrote the one which failed, and nobody
     // approved it since
@@ -496,6 +500,30 @@ begin
     'text', aText]));
 end;
 
+function TGraphJobHost.TrySlot: boolean;
+begin
+  fLock.Lock;
+  try
+    result := (fMaxRuns <= 0) or (fExecuting < fMaxRuns);
+    if result then
+      inc(fExecuting);
+  finally
+    fLock.UnLock;
+  end;
+end;
+
+procedure TGraphJobHost.LeaveSlot;
+begin
+  fLock.Lock;
+  dec(fExecuting);
+  fLock.UnLock;
+end;
+
+function TGraphJobHost.TurnLimit: double;
+begin
+  result := fMaxUsd;
+end;
+
 function TGraphJob.Queue: boolean;
 var
   told: boolean;
@@ -504,17 +532,8 @@ begin
   result := true;
   told := false;
   repeat
-    Service.fLock.Lock;
-    try
-      if (Service.fMaxRuns <= 0) or
-         (Service.fExecuting < Service.fMaxRuns) then
-      begin
-        inc(Service.fExecuting);
-        exit;
-      end;
-    finally
-      Service.fLock.UnLock;
-    end;
+    if Service.TrySlot then
+      exit;
     if not told then
       PushState('queued', '');
     told := true;
@@ -636,11 +655,7 @@ begin
         FormatUtf8('state not stored: %', [E.Message], error);
   end;
   if queued then
-  begin
-    Service.fLock.Lock;
-    dec(Service.fExecuting);
-    Service.fLock.UnLock;
-  end;
+    Service.LeaveSlot;
   // a failure may start another graph, but not the failure of this one
   // - before this run is finished: it is then never waited for by the one
   // which starts the other

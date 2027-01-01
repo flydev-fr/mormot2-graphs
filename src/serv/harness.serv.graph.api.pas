@@ -38,7 +38,7 @@ type
   /// draw, store, execute and follow graphs
   // - every method is thread-safe, and raises an exception on error
   IGraphService = interface(IInvokable)
-    ['{4D1B7C92-E35A-4F06-9B8D-62A0F7C51E38}']
+    ['{8A3E5D17-6C42-4B9F-A1D0-3F7E92C6B458}']
     /// the kinds of nodes, as an array of objects - see ToVariant()
     function Catalog: variant;
     /// what is wrong in a graph - returns nothing if it can be executed
@@ -341,6 +341,68 @@ type
     /// the last version of a swarm becomes the one which is executed
     // - raise EGraph if aVersion is not the last one
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
+    /// the conversations of the caller, last one first, as an array of
+    // objects with "id", "kind", "name", "version", "entry", "revision",
+    // "turn" and "state"
+    // - a conversation is the one of the user who began it, and of nobody
+    // else: an administrator does not see the ones of the others
+    // - "kind" is "agent" or "swarm", "name" and "version" what it talks to,
+    // and "entry" the name of the agent which answers
+    // - "revision" is the sequence number of its last event, "turn" its last
+    // turn, 0 before the first message, and "state" is "idle", "running"
+    // while a turn is executed, or "closed"
+    // - the server of the agents never calls this, nor any method below
+    function ListConversations: variant;
+    /// begin a conversation with a published agent or swarm of the caller,
+    // and returns it as ListConversations gives it
+    // - aKind is 'agent', with no aEntry, or 'swarm', with one of its entry
+    // points as aEntry, or '' for its first one
+    // - aVersion is one which was published, or 0 for the one which is now:
+    // the conversation keeps it, whatever is published later
+    // - raise EGraph if the caller has no such agent or swarm, published
+    function CreateConversation(const aKind, aName: RawUtf8; aVersion: integer;
+      const aEntry: RawUtf8): variant;
+    /// say something in a conversation, and returns it as ListConversations
+    // gives it, at once: the answer comes later, see ConversationEvents
+    // - prefix a decision with "/decision " to keep it during compaction
+    // - aRevision is the "revision" which was read: raise EGraph if the
+    // conversation is at another one, if it is closed, or if a turn is
+    // executed - there is one at a time
+    // - aRequest is an identifier which the caller makes for this message,
+    // and gives to no other one of this conversation: the same one given
+    // again, after an answer which was lost, starts nothing and returns the
+    // conversation as it is now
+    function SendMessage(aConversation: Int64; aRevision: Int64;
+      const aRequest, aText: RawUtf8): variant;
+    /// the messages of a conversation after a sequence number: what
+    // ListConversations gives of it, with "items", "cursor" and "more"
+    // - each of "items" has "seq", "turn", "kind", which is "user" or
+    // "assistant", "agentId", "callerAgentId", "toolCallId" and "payload",
+    // an object with its "text"
+    // - with no aFirst nor aSecond, they are what the user said and was
+    // answered; with two members of a swarm, what these two told each other
+    // - aLimit is from 1 to 200: "more" is true if some were left, and
+    // "cursor" is the aAfter of the next call - never "revision", which is
+    // the end of the conversation and not of what was read
+    // - raise EGraph if the caller has no such conversation
+    function ConversationItems(aConversation, aAfter: Int64; aLimit: integer;
+      const aFirst, aSecond: RawUtf8): variant;
+    /// all that happened in a conversation after a sequence number, as
+    // ConversationItems gives its messages
+    // - "kind" is also "tool.started", "tool.completed", "run.started",
+    // "run.completed", "run.failed", "run.cancelled", "run.interrupted" or
+    // "usage.updated", whatever the member of a swarm it comes from
+    function ConversationEvents(aConversation, aAfter: Int64;
+      aLimit: integer): variant;
+    /// stop the turn which a conversation executes: at once, or with
+    // aAfterTurn when its model answered what it is now asked
+    // - returns false if this turn is not executed any more
+    function CancelTurn(aConversation, aTurn: Int64;
+      aAfterTurn: boolean): boolean;
+    /// nothing is said any more in a conversation, which is still read
+    // - aRevision is the "revision" which was read: raise EGraph if the
+    // conversation is at another one, or if a turn is executed
+    procedure CloseConversation(aConversation, aRevision: Int64);
   end;
 
 

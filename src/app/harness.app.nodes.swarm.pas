@@ -70,6 +70,9 @@ type
     // INodeCheck methods
     /// what Execute would refuse, as far as the parameters tell it
     function Problems(const aParams: variant): TRawUtf8DynArray;
+    /// Use the same provider, workspace and delegation rules as a graph.
+    function Converse(aRun: TNodeRun; const aEntry, aPrompt: RawUtf8;
+      aJournal: TAgentJournal; aMaxUsd: double): TOrmAgentSession;
     /// set by who can reach providers - without it, a member which names
     // one fails
     property OnClient: TOnAgentClient
@@ -578,6 +581,32 @@ begin
     AddRawUtf8(result, why);
   if ParamOf(aParams, 'prompt') = '' then
     AddRawUtf8(result, 'has an empty prompt');
+end;
+
+function TSwarmNode.Converse(aRun: TNodeRun; const aEntry, aPrompt: RawUtf8;
+  aJournal: TAgentJournal; aMaxUsd: double): TOrmAgentSession;
+var
+  work: TSwarmWork;
+  root: TAgentStageDef;
+  agent: TAgent;
+begin
+  work := TSwarmWork.Create(self, aRun, aRun.NodeId, '');
+  try
+    root := work.Prepare(aEntry);
+    if (aMaxUsd > 0) and
+       ((root.Limits.MaxUsd <= 0) or (root.Limits.MaxUsd > aMaxUsd)) then
+      root.Limits.MaxUsd := aMaxUsd;
+    agent := fStage.NewMember(root, '', aRun.Cancel);
+    try
+      agent.Journal := aJournal;
+      work.Attach(agent, nil);
+      result := fStage.Runner.Run(agent, aPrompt, aRun.Cancel);
+    finally
+      agent.Free;
+    end;
+  finally
+    work.Free;
+  end;
 end;
 
 procedure TSwarmNode.Execute(aRun: TNodeRun);

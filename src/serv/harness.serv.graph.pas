@@ -13,6 +13,9 @@ unit harness.serv.graph;
     - harness.serv.graph.runs: the runs
     and of what is here: the stored graphs and their versions.
 
+    The conversations are those of harness.serv.conversation, which it owns.
+    The legacy assistant of a local program is not one of them.
+
   *****************************************************************************
 }
 
@@ -39,7 +42,8 @@ uses
   harness.infra.store.orm,
   harness.serv.graph.api,
   harness.serv.graph.job,
-  harness.serv.graph.runs;
+  harness.serv.graph.runs,
+  harness.serv.conversation;
 
 type
   /// who knows what the triggers of a graph say of themselves
@@ -64,6 +68,7 @@ type
     fOnTriggerStates: TOnTriggerStates;
     fConnected: TGraphAgents;
     fWriter: TGraphWriter;
+    fConversations: TConversationHub;
   public
     /// aDatabase and aRegistry are not owned
     // - the runs which the previous process left are stopped as interrupted
@@ -78,6 +83,10 @@ type
     // methods below have none
     property Writer: TGraphWriter
       read fWriter;
+    /// the conversations with the published agents and swarms, for who knows
+    // the user of each call: the methods below have none
+    property Conversations: TConversationHub
+      read fConversations;
     // IGraphService methods
     function Catalog: variant;
     function Validate(const aGraph: variant): TRawUtf8DynArray;
@@ -127,6 +136,19 @@ type
       aBase: integer): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
+    // the conversations of a program with no user: see Conversations
+    function ListConversations: variant;
+    function CreateConversation(const aKind, aName: RawUtf8; aVersion: integer;
+      const aEntry: RawUtf8): variant;
+    function SendMessage(aConversation: Int64; aRevision: Int64;
+      const aRequest, aText: RawUtf8): variant;
+    function ConversationItems(aConversation, aAfter: Int64; aLimit: integer;
+      const aFirst, aSecond: RawUtf8): variant;
+    function ConversationEvents(aConversation, aAfter: Int64;
+      aLimit: integer): variant;
+    function CancelTurn(aConversation, aTurn: Int64;
+      aAfterTurn: boolean): boolean;
+    procedure CloseConversation(aConversation, aRevision: Int64);
     /// set by who fires the triggers, and unset before it is freed
     property OnTriggerStates: TOnTriggerStates
       read fOnTriggerStates write fOnTriggerStates;
@@ -154,11 +176,18 @@ begin
   if aRegistry.Find('approval') = nil then
     aRegistry.Register(TApprovalNode.Create);
   OpenRuns;
+  // its turns are runs: the writers and the jobs have to be there first
+  fConversations := TConversationHub.Create(fDatabase.Conversations,
+    fAgentWriter, fSwarmWriter, fRegistry, fRunner, self);
 end;
 
 destructor TGraphService.Destroy;
 begin
+  // no turn begins any more, before the runs are waited for
+  if fConversations <> nil then
+    fConversations.Shutdown;
   CloseRuns;
+  fConversations.Free;
   fRunner.Free;
   fConsents.Free;
   fWriter.Free;
@@ -285,6 +314,50 @@ end;
 procedure TGraphService.PublishSwarm(const aName: RawUtf8; aVersion: integer);
 begin
   fSwarmWriter.PublishSwarm('', aName, aVersion);
+end;
+
+function TGraphService.ListConversations: variant;
+begin
+  result := fConversations.ListConversations('');
+end;
+
+function TGraphService.CreateConversation(const aKind, aName: RawUtf8;
+  aVersion: integer; const aEntry: RawUtf8): variant;
+begin
+  result := fConversations.CreateConversation('', aKind, aName, aVersion,
+    aEntry);
+end;
+
+function TGraphService.SendMessage(aConversation: Int64; aRevision: Int64;
+  const aRequest, aText: RawUtf8): variant;
+begin
+  result := fConversations.SendMessage('', aConversation, aRevision, aRequest,
+    aText);
+end;
+
+function TGraphService.ConversationItems(aConversation, aAfter: Int64;
+  aLimit: integer; const aFirst, aSecond: RawUtf8): variant;
+begin
+  result := fConversations.ConversationItems('', aConversation, aAfter, aLimit,
+    aFirst, aSecond);
+end;
+
+function TGraphService.ConversationEvents(aConversation, aAfter: Int64;
+  aLimit: integer): variant;
+begin
+  result := fConversations.ConversationEvents('', aConversation, aAfter,
+    aLimit);
+end;
+
+function TGraphService.CancelTurn(aConversation, aTurn: Int64;
+  aAfterTurn: boolean): boolean;
+begin
+  result := fConversations.CancelTurn('', aConversation, aTurn, aAfterTurn);
+end;
+
+procedure TGraphService.CloseConversation(aConversation, aRevision: Int64);
+begin
+  fConversations.CloseConversation('', aConversation, aRevision);
 end;
 
 function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;

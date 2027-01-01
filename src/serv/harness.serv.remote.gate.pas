@@ -34,6 +34,7 @@ uses
   harness.app.graph.version,
   harness.app.agent.version,
   harness.serv.graph,
+  harness.serv.conversation,
   harness.serv.graph.api;
 
 const
@@ -111,9 +112,10 @@ type
     function OwnerOf(const aUser: RawUtf8): RawUtf8;
     procedure NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: variant);
-    /// the user whose definitions of agents or swarms are asked for, with at
-    // least this role - raise EGraph for an agent, whatever the role of its
-    // user: no agent reads nor writes what an agent or a swarm is
+    /// the user whose definitions of agents or swarms, or whose conversations
+    // with them, are asked for, with at least this role - raise EGraph for an
+    // agent, whatever the role of its user: no agent reads nor writes what an
+    // agent or a swarm is, nor talks to one as its user does
     function NeedUser(aRole: TGraphRole; const aWhat: RawUtf8): RawUtf8;
   public
     constructor Create(aService: TGraphService;
@@ -194,6 +196,18 @@ type
       aBase: integer): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
+    function ListConversations: variant;
+    function CreateConversation(const aKind, aName: RawUtf8; aVersion: integer;
+      const aEntry: RawUtf8): variant;
+    function SendMessage(aConversation: Int64; aRevision: Int64;
+      const aRequest, aText: RawUtf8): variant;
+    function ConversationItems(aConversation, aAfter: Int64; aLimit: integer;
+      const aFirst, aSecond: RawUtf8): variant;
+    function ConversationEvents(aConversation, aAfter: Int64;
+      aLimit: integer): variant;
+    function CancelTurn(aConversation, aTurn: Int64;
+      aAfterTurn: boolean): boolean;
+    procedure CloseConversation(aConversation, aRevision: Int64);
   end;
 
   /// the service for one agent of a user, for the time of a call
@@ -245,7 +259,9 @@ const
     'AgentAddress,Agents,DisconnectAgent,LimitAgent,' +
     'ListAgentDefinitions,LoadAgent,ListAgentVersions,ValidateAgent,' +
     'ListSwarms,LoadSwarm,ValidateSwarm',
-    'Start,Decide,Stop,StartByAgent,StopByAgent',
+    'Start,Decide,Stop,StartByAgent,StopByAgent,' +
+    'ListConversations,CreateConversation,SendMessage,ConversationItems,' +
+    'ConversationEvents,CancelTurn,CloseConversation',
     'Save,Remove,Activate,Share,LetAgentsRun,Publish,Discard,StartDraft,StartUpTo,' +
     'FieldChoices,' +
     'SecretNames,SecretHosts,Credentials,' +
@@ -993,8 +1009,9 @@ var
 begin
   // before anything is asked of who its user is
   if fForAgents then
-    EGraph.RaiseU('The definitions of the agents and of their swarms are ' +
-      'not for an agent: only their user reads and writes them, in an editor');
+    EGraph.RaiseU('The definitions of the agents and of their swarms, and ' +
+      'the conversations with them, are not for an agent: only their user ' +
+      'reads and writes them, in an editor');
   Who(result, admin);
   NeedRole(result, admin, aRole, aWhat);
 end;
@@ -1084,6 +1101,61 @@ procedure TGraphGate.PublishSwarm(const aName: RawUtf8; aVersion: integer);
 begin
   fService.SwarmWriter.PublishSwarm(
     NeedUser(grEditor, 'publish a swarm'), aName, aVersion);
+end;
+
+// a conversation is the one of its user, and the hub knows no other one of
+// it: reading one shows what the agents of this user said and called, so it
+// asks for the same role as talking does
+
+function TGraphGate.ListConversations: variant;
+begin
+  result := fService.Conversations.ListConversations(
+    NeedUser(grOperator, 'read its conversations'));
+end;
+
+function TGraphGate.CreateConversation(const aKind, aName: RawUtf8;
+  aVersion: integer; const aEntry: RawUtf8): variant;
+begin
+  result := fService.Conversations.CreateConversation(
+    NeedUser(grOperator, 'begin a conversation'), aKind, aName, aVersion,
+    aEntry);
+end;
+
+function TGraphGate.SendMessage(aConversation: Int64; aRevision: Int64;
+  const aRequest, aText: RawUtf8): variant;
+begin
+  result := fService.Conversations.SendMessage(
+    NeedUser(grOperator, 'talk to an agent'), aConversation, aRevision,
+    aRequest, aText);
+end;
+
+function TGraphGate.ConversationItems(aConversation, aAfter: Int64;
+  aLimit: integer; const aFirst, aSecond: RawUtf8): variant;
+begin
+  result := fService.Conversations.ConversationItems(
+    NeedUser(grOperator, 'read its conversations'), aConversation, aAfter,
+    aLimit, aFirst, aSecond);
+end;
+
+function TGraphGate.ConversationEvents(aConversation, aAfter: Int64;
+  aLimit: integer): variant;
+begin
+  result := fService.Conversations.ConversationEvents(
+    NeedUser(grOperator, 'read its conversations'), aConversation, aAfter,
+    aLimit);
+end;
+
+function TGraphGate.CancelTurn(aConversation, aTurn: Int64;
+  aAfterTurn: boolean): boolean;
+begin
+  result := fService.Conversations.CancelTurn(
+    NeedUser(grOperator, 'stop a turn'), aConversation, aTurn, aAfterTurn);
+end;
+
+procedure TGraphGate.CloseConversation(aConversation, aRevision: Int64);
+begin
+  fService.Conversations.CloseConversation(
+    NeedUser(grOperator, 'close a conversation'), aConversation, aRevision);
 end;
 
 

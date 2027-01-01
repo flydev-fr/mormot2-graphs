@@ -117,6 +117,18 @@ type
       aBase: integer): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
+    function ListConversations: variant;
+    function CreateConversation(const aKind, aName: RawUtf8; aVersion: integer;
+      const aEntry: RawUtf8): variant;
+    function SendMessage(aConversation: Int64; aRevision: Int64;
+      const aRequest, aText: RawUtf8): variant;
+    function ConversationItems(aConversation, aAfter: Int64; aLimit: integer;
+      const aFirst, aSecond: RawUtf8): variant;
+    function ConversationEvents(aConversation, aAfter: Int64;
+      aLimit: integer): variant;
+    function CancelTurn(aConversation, aTurn: Int64;
+      aAfterTurn: boolean): boolean;
+    procedure CloseConversation(aConversation, aRevision: Int64);
   end;
 
   /// the IGraphService of a server
@@ -855,6 +867,88 @@ procedure TGraphProxy.PublishSwarm(const aName: RawUtf8; aVersion: integer);
 begin
   try
     fRemote.PublishSwarm(aName, aVersion);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListConversations: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListConversations;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CreateConversation(const aKind, aName: RawUtf8;
+  aVersion: integer; const aEntry: RawUtf8): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CreateConversation(aKind, aName, aVersion, aEntry);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SendMessage(aConversation: Int64; aRevision: Int64;
+  const aRequest, aText: RawUtf8): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.SendMessage(aConversation, aRevision, aRequest, aText);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ConversationItems(aConversation, aAfter: Int64;
+  aLimit: integer; const aFirst, aSecond: RawUtf8): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ConversationItems(aConversation, aAfter, aLimit, aFirst,
+      aSecond);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ConversationEvents(aConversation, aAfter: Int64;
+  aLimit: integer): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ConversationEvents(aConversation, aAfter, aLimit);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CancelTurn(aConversation, aTurn: Int64;
+  aAfterTurn: boolean): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.CancelTurn(aConversation, aTurn, aAfterTurn);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+procedure TGraphProxy.CloseConversation(aConversation, aRevision: Int64);
+begin
+  try
+    fRemote.CloseConversation(aConversation, aRevision);
   except
     on E: Exception do
       Fail(E);

@@ -75,6 +75,19 @@ type
   end;
 
   /// definition of an agent: model, instructions, tools and limits
+  /// A turn owns its journal. The runner may serve several turns at once.
+  TAgentJournal = class
+  public
+    function History(const aAgent, aCaller: RawUtf8): TLlmMessageDynArray; virtual; abstract;
+    procedure Message(const aAgent, aCaller: RawUtf8;
+      const aMessage: TLlmMessage); virtual; abstract;
+    procedure Calling(const aAgent, aCaller: RawUtf8;
+      const aCall: TLlmToolCall); virtual; abstract;
+    procedure EnterChild; virtual; abstract;
+    procedure LeaveChild; virtual; abstract;
+    function FinishRound: boolean; virtual; abstract;
+  end;
+
   TAgent = class
   protected
     fName, fSystemPrompt: RawUtf8;
@@ -92,6 +105,8 @@ type
     /// who it may delegate to during its run, when it owns no sub-agent
     // - an agent has one or the others, never both
     Delegation: IAgentDelegation;
+    Journal: TAgentJournal;
+    Caller: RawUtf8;
     /// aToolbox may be nil
     constructor Create(const aName, aModel, aSystemPrompt: RawUtf8;
       const aToolbox: ILlmToolbox);
@@ -690,8 +705,19 @@ begin
       CheckAgent(sub, (aBudget < NO_BUDGET) or
                       Shared(aMeter));
     name := sub.Name;
-    child := Execute(sub, nil, task, aCancel, aDeadline,
-      aBudget - aSession.Usd, aMeter, true);
+    if (run <> nil) and (aAgent.Journal <> nil) then
+    begin
+      sub.Journal := aAgent.Journal;
+      sub.Caller := aAgent.Name;
+      sub.Journal.EnterChild;
+    end;
+    try
+      child := Execute(sub, nil, task, aCancel, aDeadline,
+        aBudget - aSession.Usd, aMeter, true);
+    finally
+      if (run <> nil) and (aAgent.Journal <> nil) then
+        aAgent.Journal.LeaveChild;
+    end;
   finally
     if run <> nil then
       run.Leave(sub);
@@ -965,6 +991,7 @@ var
   req: TLlmChatRequest;
   resp: TLlmChatResponse;
   msg: TLlmMessage;
+  previous: TLlmMessageDynArray;
   start, own: Int64;
   i: PtrInt;
   session: TOrmAgentSession;
@@ -998,10 +1025,17 @@ begin
     session.Priced := true;
     if aAgent.SystemPrompt <> '' then
       session.AddMessage(LlmMessage(lrSystem, aAgent.SystemPrompt));
-    for i := 0 to high(aHistory) do
-      if aHistory[i].Role <> lrSystem then
-        session.AddMessage(aHistory[i]);
-    session.AddMessage(LlmMessage(lrUser, aPrompt));
+    if aAgent.Journal <> nil then
+      previous := aAgent.Journal.History(aAgent.Name, aAgent.Caller)
+    else
+      previous := aHistory;
+    for i := 0 to high(previous) do
+      if previous[i].Role <> lrSystem then
+        session.AddMessage(previous[i]);
+    msg := LlmMessage(lrUser, aPrompt);
+    if (aAgent.Journal <> nil) and aDelegated then
+      aAgent.Journal.Message(aAgent.Name, aAgent.Caller, msg);
+    session.AddMessage(msg);
     Notify(aeStart, aAgent.Name, '', aPrompt);
     while not Exhausted do
     begin
@@ -1032,10 +1066,22 @@ begin
         end;
       end;
       Charge(aAgent, session, resp, aBudget, aMeter);
+      if (aAgent.Journal <> nil) and IsCancelled(aCancel) then
+      begin
+        session.Stop := asCancelled;
+        break;
+      end;
       if resp.Content <> '' then
         session.Answer := resp.Content;
       msg := LlmMessage(lrAssistant, resp.Content);
       msg.ToolCalls := resp.ToolCalls;
+      if aAgent.Journal <> nil then
+      begin
+        msg.ProviderRaw := resp.ProviderRaw;
+        msg.ProviderRawKind := resp.ProviderRawKind;
+        msg.Reasoning := resp.Reasoning;
+        aAgent.Journal.Message(aAgent.Name, aAgent.Caller, msg);
+      end;
       session.AddMessage(msg);
       Notify(aeAnswer, aAgent.Name, '', resp.Content);
       if resp.ToolCalls = nil then
@@ -1064,6 +1110,10 @@ begin
           msg := LlmMessage(lrTool, 'Error: not executed')
         else
         begin
+          // A crash after this point leaves an open call, never a reason
+          // to repeat a side effect on the next connection.
+          if aAgent.Journal <> nil then
+            aAgent.Journal.Calling(aAgent.Name, aAgent.Caller, resp.ToolCalls[i]);
           msg := LlmMessage(lrTool, CallTool(aAgent, session,
             resp.ToolCalls[i], aCancel, aDeadline, aBudget, aMeter));
           // what a sub-agent spent may not be known
@@ -1071,8 +1121,14 @@ begin
         end;
         msg.ToolCallId := resp.ToolCalls[i].Id;
         msg.Name := resp.ToolCalls[i].Name;
+        if aAgent.Journal <> nil then
+          aAgent.Journal.Message(aAgent.Name, aAgent.Caller, msg);
         session.AddMessage(msg);
       end;
+      // Finish the whole batch so every tool request has its reply.
+      if (aAgent.Journal <> nil) and aAgent.Journal.FinishRound and
+         (session.Stop = asNone) then
+        session.Stop := asCancelled;
     end;
     // only a work which is done has a value to give
     if (aPolicy <> nil) and

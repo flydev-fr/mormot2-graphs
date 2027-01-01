@@ -38,6 +38,10 @@ uses
   test.harness.graph.swarmnode,
   test.harness.graph.swarmserver,
   test.harness.graph.toolgate,
+  test.harness.graph.conversations,
+  test.harness.graph.conversationserver,
+  test.harness.conversation.store,
+  test.harness.conversation,
   test.harness.graph.toolruns,
   test.harness.graph.toolpolicy,
   test.harness.agent.graphtool,
@@ -83,6 +87,7 @@ procedure THarnessTests.Agents;
 begin
   AddCase([TTestTools, TTestSession, TTestSessionTalk, TTestProcess,
     TTestSwarmVersion, TTestAgentDelegation,
+    TTestConversationStore, TTestConversation, TTestGraphConversations, TTestGraphConversationServer,
     TTestAgentVersion, TTestAgentOutput, TTestAgentFinalize]);
 end;
 
