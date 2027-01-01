@@ -330,6 +330,9 @@ begin
   else
     client := TSimpleHttpClient.Create;
   try
+    // A lost response can follow a successful tool call or token rotation.
+    // Only the caller knows whether the operation can safely be repeated.
+    include(client.Options^.RequestOptions, hcoNoRetryNonIdempotent);
     client.Options^.CreateTimeoutMS := fTimeoutMs;
     client.Options^.RedirectMax := 0;
     try

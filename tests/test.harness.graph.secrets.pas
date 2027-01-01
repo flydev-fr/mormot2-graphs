@@ -192,15 +192,18 @@ begin
       Check(PosEx('Authorization: Bearer at-2', http.Calls[6].Headers) > 0);
     // what the server of the tokens refuses is said, without the secrets
     http.TokenStatus := 400;
-    http.TokenBody := '{"error":"invalid_grant","error_description":"expired",' +
-      '"echo":"refresh-t0ken"}';
+    http.TokenBody := '{"error":"invalid_grant","error_description":' +
+      '"dEsc-77 is what a server writes","echo":"refresh-t0ken"}';
     http.Refuse := 1;
     id := svc.Start('oauth', input, 0);
     Check(impl.WaitFor(id, 10000));
     run := svc.Run(id);
     CheckEqual(_Safe(run)^.U['state'], 'failed');
-    Check(PosEx('returned 400 invalid_grant: expired', VariantSaveJson(run)) > 0,
+    Check(PosEx('returned 400 invalid_grant', VariantSaveJson(run)) > 0,
       VariantSaveJson(run));
+    // its code is one of the standard, and its sentence is never repeated
+    Check(PosEx('dEsc-77', VariantSaveJson(run)) = 0);
+    Check(PosEx('dEsc-77', VariantSaveJson(svc.Events(id, 0))) = 0);
     Check(PosEx('refresh-t0ken', VariantSaveJson(run)) = 0);
     svc.RemoveSecret('G_SECRET');
     svc.RemoveSecret('G_REFRESH');
@@ -767,7 +770,7 @@ begin
     // what it refuses is said, without what it sends back
     url := svc.ConsentUrl('gmail', 'http://127.0.0.1:5000/callback');
     http.TokenStatus := 400;
-    http.TokenBody := '{"error":"invalid_grant","echo":"client-s3cret"}';
+    http.TokenBody := '{"error":"invalid_grant","error_description":"client-s3cret"}';
     try
       svc.ConsentCode(Param(url, 'state'), 'code-4');
       Check(false, 'refused by the server');

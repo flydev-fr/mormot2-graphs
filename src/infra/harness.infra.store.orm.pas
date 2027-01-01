@@ -810,11 +810,8 @@ var
   runs: TOrmGraphRunObjArray;
   name: RawUtf8;
   i: PtrInt;
-  pruned: boolean;
-  left: Int64;
 begin
   result := 0;
-  pruned := false;
   if aKeep < 0 then
     aKeep := 0;
   runs := nil;
@@ -827,30 +824,37 @@ begin
         continue;
       // its journal, and the journals of the graphs it called
       FormatUtf8('graph/%/%', [aGraph, runs[i].IDValue], name);
-      // what its agents said, which nothing else shows
-      fOrm.ExecuteFmt('delete from AgentSession where RowID in (select Session ' +
-        'from FlowStep where Session<>0 and Flow in (select RowID from Flow ' +
-        'where Name=? or substr(Name,1,?)=?))', [],
-        [name, length(name) + 1, name + '/']);
-      pruned := true;
-      fOrm.ExecuteFmt('delete from FlowStep where Flow in (select RowID ' +
-        'from Flow where Name=? or substr(Name,1,?)=?)', [],
-        [name, length(name) + 1, name + '/']);
-      fOrm.ExecuteFmt('delete from Flow where Name=? or substr(Name,1,?)=?',
-        [], [name, length(name) + 1, name + '/']);
+      // A retained step may refer to a parent of the session being pruned.
+      // Walk up from each root first, then down only through unshared branches.
+      // UNION stops a cycle. The range includes only names starting with
+      // name + '/', even when the graph name has multibyte characters.
+      if not fOrm.ExecuteFmt('with recursive ' +
+        'gone(id) as (select RowID from Flow where Name=? or ' +
+          '(Name>=? and Name<?)), ' +
+        'roots(id) as (select Session from FlowStep where Session<>0 and ' +
+          'Flow in (select id from gone)), ' +
+        'parents(root,id) as (select id,id from roots union ' +
+          'select p.root,s.ParentSession from parents p join AgentSession s ' +
+          'on s.RowID=p.id where s.ParentSession<>0), ' +
+        'discard(id) as (select id from roots where id not in ' +
+          '(select root from parents p where exists (select 1 from FlowStep ' +
+          'where Session=p.id and Flow not in (select id from gone))) ' +
+          'union select s.RowID from discard d join AgentSession s ' +
+          'on s.ParentSession=d.id where not exists (select 1 from FlowStep ' +
+          'where Session=s.RowID and Flow not in (select id from gone))) ' +
+        'delete from AgentSession where RowID in (select id from discard)', [],
+        [name, name + '/', name + '0']) then
+        EHarnessStore.RaiseUtf8('Could not prune sessions of run %', [runs[i].IDValue]);
+      if not fOrm.ExecuteFmt('delete from FlowStep where Flow in (select RowID ' +
+        'from Flow where Name=? or (Name>=? and Name<?))', [],
+        [name, name + '/', name + '0']) then
+        EHarnessStore.RaiseUtf8('Could not prune steps of run %', [runs[i].IDValue]);
+      if not fOrm.ExecuteFmt('delete from Flow where Name=? or (Name>=? and Name<?)',
+        [], [name, name + '/', name + '0']) then
+        EHarnessStore.RaiseUtf8('Could not prune flows of run %', [runs[i].IDValue]);
       if fOrm.Delete(TOrmGraphRun, runs[i].IDValue) then
         inc(result);
     end;
-    // and what the agents they called said, whatever the depth
-    if pruned then
-      for i := 1 to 8 do
-      begin
-        left := fOrm.TableRowCount(TOrmAgentSession);
-        fOrm.ExecuteFmt('delete from AgentSession where ParentSession<>0 and ' +
-          'ParentSession not in (select RowID from AgentSession)', [], []);
-        if fOrm.TableRowCount(TOrmAgentSession) = left then
-          break;
-      end;
   finally
     ObjArrayClear(runs);
   end;
@@ -886,6 +890,8 @@ begin
   fVersions := TGraphVersionsOrm.Create(fOrm);
   fClients := TGraphClientsOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
+  // PruneRuns asks which steps still name a session, for each run it forgets
+  fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Session'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmAgentSession, ['ParentSession'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmGraphRun, ['Graph'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmGraphVersion, ['Graph', 'Number'], true);

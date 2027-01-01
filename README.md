@@ -216,7 +216,15 @@ A graph which is active has two writings: what was published, which its triggers
 
 Every change of what is written of a graph is kept as a version, in a table of its own (`TOrmGraphVersion`): its number, which grows for each graph, its time, its author (the user of the server, or nobody in a program without users), its `origin` (some words of who made the call: `editor` by default, `mcp:<client>`...) and the whole graph. A version is made when a graph is saved, published, discarded or restored, and when a graph with a draft stops being active; the graph and its version are stored together or not at all. A graph saved as it already is stays at its version, since an editor saves before each run. `Load` and `List` give the present number as `version`. `SaveVersion` and `PublishVersion` take the number which was read, and are refused if the graph changed since; `Save` and `Publish` still write whatever the version. `Versions` lists them, `LoadVersion` gives one, `RestoreVersion` writes one again as a new version (the draft of an active graph), `PruneVersions` forgets all but the last ones, and `Remove` removes them with their graph, but the last number: another graph of this name goes on after it, so that who read a version never writes on, nor approves, the one of another graph. A graph which was stored before there were versions is at version 0, and what it was is not kept when it is next written.
 
-The `error` output of a node gives `{"message":..,"node":..,"kind":..,"status":..,"attempt":..}`: `kind` says of which sort the failure is - `status` (a server answered an error, whose number is `status`), `credential`, `network`, `tool`, `agent`, `raised` (a `stop` node asked for it), `node` (what the node was given is not what it needs) or `internal` - so that what follows may choose what to do. The result of a failed node says it too, as `errorKind` and `errorStatus`; they are not stored: a failure read back from the journal of a previous execution has none.
+The `error` output gives `{"message":..,"node":..,"kind":..,"status":..,"attempt":..}`.
+The kind is `status` for an HTTP error, `credential`, `network`, `tool`, `agent`, `raised`
+(a `stop` node), `node` (invalid input) or `internal`. Preparation failures have attempt 0.
+
+Each attempt records `errorKind` and `errorStatus` in the journal. Earlier databases return
+an empty kind and status 0 for old failures. A retry can read `TFlowContext.PreviousErrorKind`
+and `PreviousErrorStatus`. Cancellation before the next attempt preserves the previous failure.
+Cancellation during retry preparation, a wait or an approval records `cancelled` with
+status 0. Cancellation does not follow the `error` output.
 
 Each node may have `settings`, whatever its kind: `retries` with `retryDelay` and `retryBackoff`,
 `onError` set to `continue` to follow its `error` output instead of failing, `disabled` to be as a
@@ -260,6 +268,19 @@ is asked when needed and kept in memory, asked again once if the server answers 
 at a time; when the server of the tokens gives another refresh token, it replaces the stored
 one, which the `oauth2` authentication from secrets can not do. The address of the tokens belongs
 to the credential, so only the called server is checked against its servers.
+
+`mcp.call`, tool discovery and agent tools share the OAuth token cache. Each request checks
+the credential's current host restrictions and renews expired tokens. Concurrent callers
+share a single renewal. On HTTP 401 the MCP client retries only the refused request, once,
+with a different token. It does not retry on 403, server errors or a lost response. Graph
+retry settings still apply separately. The HTTP transport also disables automatic retries
+after sending non-idempotent requests such as POST.
+
+Cached access tokens are tied to the stored credential and its allowed hosts. The built-in
+vault checks both under lock before saving a rotated refresh token. Custom stores can provide
+the same guarantee by implementing `ICredentialRenewal`. OAuth errors include the HTTP status
+and a recognized error code only, since a server's description may repeat sensitive data.
+
 The first refresh token of an `oauth2` credential comes from the consent of a user, when the
 credential has an `authUrl`: `ConsentUrl` gives the address to open in a browser, with a state
 and a PKCE challenge, and `ConsentCode` exchanges the code which comes back for a refresh token,
@@ -541,7 +562,12 @@ A manual restart uses the current graph and the permissions of the person restar
 A daily schedule which was missed by more than ten minutes waits for the next day, and the time
 of a schedule is the local time of the machine. The state of a run is stored at most five times
 a second while it runs: after a crash, the last nodes are known by their journal, and executed
-again only if they had not ended. `Prune` also forgets the runs of the graphs which were removed, and with each run the sessions of its agents, those of the agents they called included. The files which agents stored are kept: they are shared by their content, and nothing says yet which ones are no longer used.
+again only if they had not ended.
+
+`Prune` also removes runs of deleted graphs. Each removed run takes its subgraph journals and
+agent sessions with it, including delegated sessions at any depth. Sessions reachable from
+a retained step survive along with their descendants. Unrelated sessions and stored files
+are left alone.
 
 Checked: the tests on Windows and on Linux (WSL) with Free Pascal; `graphd` started on both,
 listening on `127.0.0.1` only, refusing a call without a session, stopping on Ctrl+C; a graph

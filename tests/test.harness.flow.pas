@@ -20,6 +20,7 @@ uses
   harness.dom.tree,
   harness.dom.agent,
   harness.dom.flow,
+  harness.dom.graph.value,
   harness.app.tools,
   harness.app.session,
   harness.app.flow,
@@ -49,6 +50,9 @@ type
     procedure OnNested(aContext: TFlowContext);
     procedure OnSameKey(aContext: TFlowContext);
     procedure OnAgent(aContext: TFlowContext);
+    procedure OnFailKind(aContext: TFlowContext);
+    procedure OnFailGraph(aContext: TFlowContext);
+    procedure OnFailThenCancel(aContext: TFlowContext);
     function StepCount(aFlow: TFlow): integer;
   published
     procedure Resume;
@@ -58,6 +62,7 @@ type
     procedure Interrupted;
     procedure Budget;
     procedure Cancellation;
+    procedure FailureKinds;
     procedure Nesting;
     procedure AgentSteps;
     procedure Ranking;
@@ -368,6 +373,148 @@ begin
     CheckEqual(fExecuted, 1);
   finally
     f.Free;
+  end;
+end;
+
+procedure TTestFlow.OnFailKind(aContext: TFlowContext);
+begin
+  inc(fExecuted);
+  Append(fSeen, ['[', aContext.PreviousErrorKind, ' ',
+    aContext.PreviousErrorStatus, ']']);
+  // said before it is known whether the step fails
+  aContext.ErrorKind := 'status';
+  aContext.ErrorStatus := 500 + aContext.Attempt;
+  if aContext.Attempt < 3 then
+    EFlow.RaiseUtf8('bad %', [aContext.Attempt]);
+  aContext.Output := 'good';
+end;
+
+procedure TTestFlow.OnFailGraph(aContext: TFlowContext);
+begin
+  EGraphFailure.RaiseKind('tool', 7, 'tool %', [aContext.Attempt]);
+end;
+
+procedure TTestFlow.OnFailThenCancel(aContext: TFlowContext);
+begin
+  inc(fExecuted);
+  aContext.ErrorKind := 'network';
+  aContext.Cancel.Cancel;
+  EFlow.RaiseU('down');
+end;
+
+procedure TTestFlow.FailureKinds;
+var
+  f: TFlow;
+  r: TFlowResult;
+  rec: TOrmFlowStep;
+  s: TOrmFlowStepObjArray;
+  fn: TFileName;
+  n: integer;
+begin
+  fn := TemporaryFileName;
+  FreeAndNil(fDb);
+  fDb := THarnessDatabase.Create(fn);
+  try
+    f := TFlow.Create(fDb.Flows, 'k', fCancel);
+    try
+      // the last attempt is the one which is told, and each one knows the
+      // one before it
+      r := f.TryStep('a', '', OnFailKind, 2);
+      Check(r.State = fsFailed);
+      CheckEqual(r.Error, 'bad 2');
+      CheckEqual(r.ErrorKind, 'status');
+      CheckEqual(r.ErrorStatus, 502);
+      CheckEqual(fSeen, '[ 0][status 501]');
+      // a failure which says nothing of its sort has none
+      r := f.TryStep('b', '', OnFailTwice);
+      Check(r.State = fsFailed);
+      CheckEqual(r.ErrorKind, '');
+      CheckEqual(r.ErrorStatus, 0);
+      // a failure of a node says it by itself
+      r := f.TryStep('c', '', OnFailGraph);
+      Check(r.State = fsFailed);
+      CheckEqual(r.Error, 'tool 1');
+      CheckEqual(r.ErrorKind, 'tool');
+      CheckEqual(r.ErrorStatus, 7);
+      // as written before the sort of a failure was kept
+      rec := TOrmFlowStep.Create;
+      try
+        rec.Flow := f.ID;
+        rec.Key := 'old';
+        rec.State := fsFailed;
+        rec.Error := 'before';
+        fDb.Flows.Save(rec);
+      finally
+        rec.Free;
+      end;
+    finally
+      f.Free;
+    end;
+    // as if the program was started again: the journal still says it
+    FreeAndNil(fDb);
+    fDb := THarnessDatabase.Create(fn);
+    f := TFlow.Create(fDb.Flows, 'k', fCancel);
+    try
+      s := fDb.Flows.Steps(f.ID);
+      CheckEqual(length(s), 5);
+      if length(s) = 5 then
+      begin
+        Check(s[0].State = fsFailed);
+        CheckEqual(s[0].ErrorKind, 'status');
+        CheckEqual(s[0].ErrorStatus, 501);
+        CheckEqual(s[1].ErrorKind, 'status');
+        CheckEqual(s[1].ErrorStatus, 502);
+        CheckEqual(s[2].Error, 'bad 1');
+        CheckEqual(s[2].ErrorKind, '');
+        CheckEqual(s[2].ErrorStatus, 0);
+        CheckEqual(s[3].ErrorKind, 'tool');
+        CheckEqual(s[3].ErrorStatus, 7);
+        Check(s[4].State = fsFailed);
+        CheckEqual(s[4].Error, 'before');
+        CheckEqual(s[4].ErrorKind, '');
+        CheckEqual(s[4].ErrorStatus, 0);
+      end;
+      ObjArrayClear(s);
+      // a step which completes keeps nothing of what it said, nor of the
+      // attempts before
+      fSeen := '';
+      r := f.TryStep('a', '', OnFailKind, 3);
+      Check(r.State = fsCompleted);
+      CheckEqual(r.ErrorKind, '');
+      CheckEqual(r.ErrorStatus, 0);
+      CheckEqual(fSeen, '[ 0][status 501][status 502]');
+      s := fDb.Flows.Steps(f.ID);
+      CheckEqual(length(s), 8);
+      if length(s) = 8 then
+      begin
+        Check(s[7].State = fsCompleted);
+        CheckEqual(s[7].ErrorKind, '');
+        CheckEqual(s[7].ErrorStatus, 0);
+        CheckEqual(s[6].ErrorStatus, 502);
+      end;
+      ObjArrayClear(s);
+      // cancelled between two attempts: what failed is still what is told
+      n := fExecuted;
+      r := f.TryStep('d', '', OnFailThenCancel, 3);
+      Check(r.State = fsFailed);
+      CheckEqual(r.Error, 'down');
+      CheckEqual(r.ErrorKind, 'network');
+      CheckEqual(r.Attempts, 1);
+      CheckEqual(fExecuted, n + 1, 'no attempt once cancelled');
+      // and what was never started has no sort, and is not in the journal
+      r := f.TryStep('e', '', OnFailThenCancel, 3);
+      Check(r.State = fsSkipped);
+      CheckEqual(r.Error, 'cancelled');
+      CheckEqual(r.ErrorKind, '');
+      CheckEqual(r.ErrorStatus, 0);
+      CheckEqual(fExecuted, n + 1);
+      CheckEqual(StepCount(f), 9);
+    finally
+      f.Free;
+    end;
+  finally
+    FreeAndNil(fDb);
+    DeleteFile(fn);
   end;
 end;
 

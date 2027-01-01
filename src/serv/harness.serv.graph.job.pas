@@ -404,7 +404,7 @@ begin
       if done then
         break;
       if Cancel.Cancelled then
-        EGraph.RaiseU('cancelled');
+        EGraphFailure.RaiseCancelled;
       if (stop <> 0) and
          (GetTickCount64 > stop) then
         EGraph.RaiseUtf8('No answer in % seconds', [aTimeoutSeconds]);

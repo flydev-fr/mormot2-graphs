@@ -355,7 +355,7 @@ begin
   if reply.Status = 401 then
   begin
     // the token was revoked before its time: once more with a new one
-    aAccess := fTokens.CredentialToken(aStore, aName, aFields, aAccess);
+    aAccess := fTokens.CredentialToken(aStore, aName, aFields, aAccess, GMAIL_API);
     call.Headers := head + #13#10'Authorization: Bearer ' + aAccess;
     fHttp.Call(call, reply);
   end;
@@ -382,7 +382,7 @@ begin
     EGraph.RaiseU('The Gmail node needs a credential');
   if _Safe(fields)^.U['kind'] <> 'oauth2' then
     EGraph.RaiseUtf8('The credential [%] is not an OAuth2 one', [name]);
-  access := fTokens.CredentialToken(aRun.Credentials, name, fields, '');
+  access := fTokens.CredentialToken(aRun.Credentials, name, fields, '', GMAIL_API);
   operation := aRun.Param('operation');
   if operation = 'send' then
   begin
@@ -453,7 +453,7 @@ begin
   end;
   if _Safe(aFields)^.U['kind'] <> 'oauth2' then
     EGraph.RaiseUtf8('The credential [%] is not an OAuth2 one', [aName]);
-  result := fTokens.CredentialToken(aStore, aName, aFields, '');
+  result := fTokens.CredentialToken(aStore, aName, aFields, '', GMAIL_API);
 end;
 
 function HtmlToText(const aHtml: RawUtf8): RawUtf8;

@@ -7,13 +7,16 @@ interface
 
 uses
   sysutils,
+  classes,
   mormot.core.base,
   mormot.core.os,
   mormot.core.unicode,
   mormot.core.text,
   mormot.core.variants,
+  mormot.net.sock,
   mormot.ai.llm.types,
   mormot.ai.llm,
+  mormot.ai.agent,
   harness.infra.http,
   harness.dom.graph,
   harness.dom.graph.value,
@@ -24,6 +27,8 @@ uses
   harness.app.stage,
   harness.app.graph,
   harness.app.nodes,
+  harness.app.nodes.http,
+  harness.app.mcp,
   mormot.ai.mcp,
   mormot.ai.mcp.server,
   harness.app.secrets,
@@ -39,10 +44,280 @@ type
   published
     procedure Mcp;
     procedure AgentTools;
+    procedure Renewal;
+    procedure ConcurrentRenewal;
+    procedure LostResponse;
   end;
 
 
 implementation
+
+type
+  /// consumes the POST and closes the socket before sending a response
+  TLostResponse = class(TThread)
+  public
+    Listener: TCrtSocket;
+    Received: integer;
+    procedure Execute; override;
+  end;
+
+procedure TLostResponse.Execute;
+var
+  peer: TCrtSocket;
+  line: RawUtf8;
+begin
+  while not Terminated do
+    if neRead in Listener.Sock.WaitFor(50, [neRead]) then
+    begin
+      peer := Listener.AcceptIncoming;
+      if peer = nil then
+        continue;
+      try
+        repeat
+          peer.SockRecvLn(line);
+        until line = '';
+        if peer.SockInRead(2) = '{}' then
+          inc(Received);
+      finally
+        peer.Free;
+      end;
+    end;
+end;
+
+procedure TTestGraphMcp.LostResponse;
+var
+  server: TLostResponse;
+  address: TNetAddr;
+  port: THttpPort;
+  call: THttpCall;
+  reply: THttpReply;
+begin
+  // A scripted IHttpPort would miss retries inside the HTTP client itself.
+  server := TLostResponse.Create(true);
+  port := THttpPort.Create(2000);
+  try
+    server.Listener := TCrtSocket.Bind('127.0.0.1:0', nlTcp, 2000);
+    Check(server.Listener.Sock.GetName(address) = nrOk);
+    port.Reach := hrLocal;
+    call.Method := 'POST';
+    call.Url := FormatUtf8('http://127.0.0.1:%/mcp', [address.Port]);
+    call.Body := '{}';
+    server.Start;
+    try
+      try
+        port.Call(call, reply);
+        Check(reply.Status >= 400);
+      except
+        on E: EHttpPort do
+          Check(true);
+      end;
+    finally
+      server.Terminate;
+      server.WaitFor;
+    end;
+    Check(server.FatalException = nil);
+    CheckEqual(server.Received, 1, 'a lost reply must not repeat a POST');
+  finally
+    port.Free;
+    server.Listener.Free;
+    server.Free;
+  end;
+end;
+
+const
+  /// the server of the tools of TRotatingHttp, and the credential it asks
+  ROTATING_URL = 'https://mcp.example.org/mcp';
+  ROTATING_CREDENTIAL = '{"kind":"oauth2",' +
+    '"tokenUrl":"https://auth.example.org/token","clientId":"me.apps",' +
+    '"refreshToken":"%"}';
+  /// how many agents call the server at once
+  ROTATING_CALLERS = 8;
+
+type
+  /// a scripted server of tools, with the server of its tokens
+  // - a refresh token is good once: each answer of /token gives the next one,
+  // and the access token which was good before is refused from then on
+  TRotatingHttp = class(TInterfacedObject, IHttpPort)
+  public
+    Safe: TLightLock;
+    /// how many tokens were given, and the ones which are good now
+    Serial: integer;
+    Refresh, Access: RawUtf8;
+    /// what expires_in says, and how long /token takes to answer
+    Life, SlowMs: integer;
+    /// the questions to /token, the ones with a refresh token which is not
+    // the good one, the 401 of the tools, and the calls of a tool which were
+    // done
+    Asked, Reused, Refused, Done: integer;
+    ChangeHosts: TStoredSecrets;
+    Pages: integer;
+    /// the next calls of a tool are done, then their answer is lost, or is a
+    // 502
+    Lose, Bad: integer;
+    /// what the tools answer whatever the token: 401 or 403
+    Deny: integer;
+    constructor Create;
+    /// the server forgets the access token it gave, before its time
+    procedure Expire;
+    // IHttpPort methods
+    procedure Call(const aCall: THttpCall; out aReply: THttpReply);
+    procedure CallPublic(const aCall: THttpCall; out aReply: THttpReply);
+  end;
+
+  /// an agent which calls its tool while the others do
+  TSendThread = class(TThread)
+  public
+    Tools: ILlmToolbox;
+    Said: RawUtf8;
+    procedure Execute; override;
+  end;
+
+
+{ TRotatingHttp }
+
+constructor TRotatingHttp.Create;
+begin
+  inherited Create;
+  Refresh := 'refresh-0';
+  Life := 3600;
+end;
+
+procedure TRotatingHttp.Expire;
+begin
+  Safe.Lock;
+  Access := '';
+  Safe.UnLock;
+end;
+
+procedure TRotatingHttp.CallPublic(const aCall: THttpCall;
+  out aReply: THttpReply);
+begin
+  Call(aCall, aReply);
+end;
+
+procedure TRotatingHttp.Call(const aCall: THttpCall; out aReply: THttpReply);
+var
+  lost: boolean;
+begin
+  aReply.Headers := 'Content-Type: application/json';
+  aReply.Body := '';
+  if PosEx('/token', aCall.Url) > 0 then
+  begin
+    // long enough for the other callers to be refused meanwhile
+    if SlowMs > 0 then
+      SleepHiRes(SlowMs);
+    Safe.Lock;
+    try
+      inc(Asked);
+      if PosEx('&refresh_token=' + Refresh + '&', aCall.Body) = 0 then
+      begin
+        inc(Reused);
+        aReply.Status := 400;
+        aReply.Body := '{"error":"invalid_grant"}';
+        exit;
+      end;
+      inc(Serial);
+      FormatUtf8('refresh-%', [Serial], Refresh);
+      FormatUtf8('tok-%', [Serial], Access);
+      aReply.Status := 200;
+      FormatUtf8('{"access_token":"%","expires_in":%,"refresh_token":"%"}',
+        [Access, Life, Refresh], aReply.Body);
+    finally
+      Safe.UnLock;
+    end;
+    exit;
+  end;
+  lost := false;
+  Safe.Lock;
+  try
+    if Deny <> 0 then
+    begin
+      inc(Refused);
+      aReply.Status := Deny;
+      exit;
+    end;
+    if (Access = '') or
+       (PosEx(#13#10'Authorization: Bearer ' + Access + #13#10,
+          #13#10 + aCall.Headers + #13#10) = 0) then
+    begin
+      inc(Refused);
+      aReply.Status := 401;
+      exit;
+    end;
+    aReply.Status := 200;
+    if (ChangeHosts <> nil) and (PosEx('"tools/list"', aCall.Body) > 0) then
+    begin
+      inc(Pages);
+      if Pages = 1 then
+      begin
+        ChangeHosts.PutCredential('tools', FormatUtf8(ROTATING_CREDENTIAL,
+          [Refresh]), '');
+        aReply.Body := '{"jsonrpc":"2.0","result":{"tools":[],"nextCursor":"more"}}';
+        exit;
+      end;
+    end;
+    if PosEx('"tools/list"', aCall.Body) > 0 then
+      aReply.Body := '{"jsonrpc":"2.0","result":{"tools":[{"name":"send",' +
+        '"description":"Sends a mail","inputSchema":{"type":"object",' +
+        '"properties":{}}}]}}'
+    else if PosEx('"tools/call"', aCall.Body) > 0 then
+    begin
+      inc(Done);
+      FormatUtf8('{"jsonrpc":"2.0","result":{"content":[{"type":"text",' +
+        '"text":"sent %"}]}}', [Done], aReply.Body);
+      if Lose > 0 then
+      begin
+        dec(Lose);
+        lost := true;
+      end
+      else if Bad > 0 then
+      begin
+        dec(Bad);
+        aReply.Status := 502;
+        aReply.Body := 'Bad Gateway';
+      end;
+    end
+    else
+      aReply.Body := '{"jsonrpc":"2.0","result":{}}';
+  finally
+    Safe.UnLock;
+  end;
+  if lost then
+    EGraphFailure.RaiseKind('network', 0, 'The server did not answer', []);
+end;
+
+/// what a tool answered, or how it failed
+function Send(const aTools: ILlmToolbox): RawUtf8;
+begin
+  try
+    result := aTools.Execute('mcp_send', '{}');
+  except
+    on E: Exception do
+      FormatUtf8('raised % %', [ClassNameShort(E)^, E.Message], result);
+  end;
+end;
+
+/// the refresh token which is stored now
+function StoredRefresh(const aStore: ICredentialStore): RawUtf8;
+var
+  json: SpiUtf8;
+  hosts: RawUtf8;
+  fields: variant;
+begin
+  result := '';
+  if not aStore.GetCredential('tools', json, hosts) then
+    exit;
+  fields := _Json(json, JSON_FAST);
+  result := _Safe(fields)^.U['refreshToken'];
+end;
+
+
+{ TSendThread }
+
+procedure TSendThread.Execute;
+begin
+  Said := Send(Tools);
+end;
 
 { TTestGraphMcp }
 
@@ -480,6 +755,221 @@ begin
     FreeAndNil(fDb);
     transport.Free;
     server.Free;
+  end;
+end;
+
+procedure TTestGraphMcp.Renewal;
+var
+  http: TRotatingHttp;
+  port: IHttpPort;
+  registry: TNodeRegistry;
+  tokens: THttpRequestNode;
+  mcp: TMcpNode;
+  vault: TStoredSecrets;
+  store: ICredentialStore;
+  tools: ILlmToolbox;
+  said: RawUtf8;
+  refused: integer;
+begin
+  fDb := THarnessDatabase.Create('');
+  registry := TNodeRegistry.Create;
+  http := TRotatingHttp.Create;
+  port := http;
+  // the registry owns both
+  tokens := THttpRequestNode.Create(port);
+  registry.Register(tokens);
+  mcp := TMcpNode.Create(port, tokens);
+  registry.Register(mcp);
+  vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+  store := vault;
+  try
+    vault.PutCredential('tools', FormatUtf8(ROTATING_CREDENTIAL, ['refresh-0']),
+      'mcp.example.org');
+    // the tools of an agent are its own for as long as it works
+    tools := mcp.Toolbox(store, ROTATING_URL, 'tools', 'send', MCP_MODERN);
+    CheckEqual(http.Asked, 1);
+    CheckEqual(Send(tools), 'sent 1');
+    CheckEqual(StoredRefresh(store), 'refresh-1');
+    // a token which its server forgot before its time: another one is asked,
+    // and the call is sent again
+    http.Expire;
+    CheckEqual(Send(tools), 'sent 2');
+    CheckEqual(http.Asked, 2);
+    CheckEqual(http.Reused, 0);
+    CheckEqual(StoredRefresh(store), 'refresh-2');
+    // a token whose time is over is not sent: another one is asked first
+    http.Life := 1;
+    http.Expire;
+    CheckEqual(Send(tools), 'sent 3');
+    http.Life := 3600;
+    refused := http.Refused;
+    SleepHiRes(1200);
+    CheckEqual(Send(tools), 'sent 4');
+    CheckEqual(http.Asked, 4);
+    CheckEqual(http.Refused, refused, 'asked before the server refused');
+    CheckEqual(http.Reused, 0);
+    CheckEqual(StoredRefresh(store), 'refresh-4');
+    // an answer which was lost says nothing of what the tool did: the call
+    // is not sent again
+    http.Lose := 1;
+    said := Send(tools);
+    Check(PosEx('raised', said) = 1, said);
+    CheckEqual(http.Done, 5, 'done once');
+    CheckEqual(http.Asked, 4);
+    http.Bad := 1;
+    said := Send(tools);
+    Check(PosEx('502', said) > 0, said);
+    CheckEqual(http.Done, 6, 'done once');
+    CheckEqual(http.Asked, 4);
+    // who is known and not allowed gets no other token
+    http.Deny := 403;
+    said := Send(tools);
+    Check(PosEx('raised EMcpRefused', said) = 1, said);
+    CheckEqual(http.Asked, 4);
+    // a server which refuses the new token too is not asked a third time
+    http.Deny := 401;
+    refused := http.Refused;
+    said := Send(tools);
+    Check(PosEx('raised EMcpRefused', said) = 1, said);
+    CheckEqual(http.Asked, 5);
+    CheckEqual(http.Refused, refused + 2);
+    Check(PosEx('tok-', said) = 0, 'no token in an error');
+    Check(PosEx('refresh-', said) = 0, 'no refresh token in an error');
+    CheckEqual(http.Done, 6);
+    http.Deny := 0;
+    CheckEqual(Send(tools), 'sent 7');
+    CheckEqual(http.Asked, 5);
+    // the server of the tokens does not know the refresh token any more
+    http.Refresh := 'refresh-lost';
+    http.Expire;
+    said := Send(tools);
+    Check(PosEx('invalid_grant', said) > 0, said);
+    Check(PosEx('tok-', said) = 0, 'no token in an error');
+    Check(PosEx('refresh-', said) = 0, 'no refresh token in an error');
+    CheckEqual(http.Done, 7);
+    // Neither a cached token nor a new token may go to the previous host.
+    http.Refresh := StoredRefresh(store);
+    vault.PutCredential('tools', FormatUtf8(ROTATING_CREDENTIAL,
+      [http.Refresh]), 'other.example.org');
+    refused := http.Refused;
+    said := Send(tools);
+    Check(PosEx('may not be sent', said) > 0, said);
+    CheckEqual(http.Refused, refused, 'no call with the cached token');
+    CheckEqual(http.Asked, 6, 'no refresh for a forbidden host');
+    Check(vault.RemoveCredential('tools'));
+    said := Send(tools);
+    Check(PosEx('unknown', said) > 0, said);
+    CheckEqual(http.Refused, refused);
+    CheckEqual(http.Asked, 6);
+    CheckEqual(http.Done, 7);
+    // Public discovery must stop if a credential loses its host restriction.
+    vault.PutCredential('tools', FormatUtf8(ROTATING_CREDENTIAL,
+      [http.Refresh]), 'mcp.example.org');
+    http.ChangeHosts := vault;
+    try
+      mcp.Choices('tool', _ObjFast(['url', ROTATING_URL, 'protocol', MCP_MODERN,
+        'public', true, 'credential', 'tools']), store);
+      Check(false, 'second page was allowed');
+    except
+      on E: EGraph do
+        Check(PosEx('kept for any server', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(http.Pages, 1);
+  finally
+    tools := nil;
+    store := nil;
+    registry.Free;
+    port := nil;
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraphMcp.ConcurrentRenewal;
+var
+  http: TRotatingHttp;
+  port: IHttpPort;
+  registry: TNodeRegistry;
+  tokens: THttpRequestNode;
+  mcp: TMcpNode;
+  vault: TStoredSecrets;
+  store: ICredentialStore;
+  tools: array[0..ROTATING_CALLERS - 1] of ILlmToolbox;
+  refused, i: integer;
+
+  // apart, so that nothing of it is left when the store is closed
+  procedure Connect;
+  var
+    c: PtrInt;
+  begin
+    for c := 0 to high(tools) do
+      tools[c] := mcp.Toolbox(store, ROTATING_URL, 'tools', 'send', MCP_MODERN);
+  end;
+
+  procedure AllAtOnce;
+  var
+    callers: array[0..ROTATING_CALLERS - 1] of TSendThread;
+    c: PtrInt;
+  begin
+    for c := 0 to high(callers) do
+    begin
+      callers[c] := TSendThread.Create({suspended=}true);
+      callers[c].Tools := tools[c];
+    end;
+    for c := 0 to high(callers) do
+      callers[c].Start;
+    for c := 0 to high(callers) do
+    begin
+      callers[c].WaitFor;
+      Check(PosEx('sent ', callers[c].Said) = 1, callers[c].Said);
+      callers[c].Free;
+    end;
+  end;
+
+begin
+  fDb := THarnessDatabase.Create('');
+  registry := TNodeRegistry.Create;
+  http := TRotatingHttp.Create;
+  port := http;
+  tokens := THttpRequestNode.Create(port);
+  registry.Register(tokens);
+  mcp := TMcpNode.Create(port, tokens);
+  registry.Register(mcp);
+  vault := TStoredSecrets.Create(fDb.Graphs, 'a master key long enough', nil);
+  store := vault;
+  try
+    vault.PutCredential('tools', FormatUtf8(ROTATING_CREDENTIAL, ['refresh-0']),
+      'mcp.example.org');
+    Connect;
+    CheckEqual(http.Asked, 1, 'one token for all');
+    http.SlowMs := 50;
+    // all are refused at once: one of them asks, with a refresh token which
+    // is good once, and the others send the token it was given
+    http.Expire;
+    AllAtOnce;
+    CheckEqual(http.Asked, 2, 'one of them asked');
+    CheckEqual(http.Reused, 0, 'a refresh token is used once');
+    CheckEqual(http.Done, ROTATING_CALLERS);
+    CheckEqual(StoredRefresh(store), 'refresh-2');
+    // the time of their token is over for all at once
+    http.Life := 1;
+    http.Expire;
+    CheckEqual(Send(tools[0]), FormatUtf8('sent %', [ROTATING_CALLERS + 1]));
+    http.Life := 3600;
+    refused := http.Refused;
+    SleepHiRes(1200);
+    AllAtOnce;
+    CheckEqual(http.Asked, 4, 'one of them asked');
+    CheckEqual(http.Reused, 0, 'a refresh token is used once');
+    CheckEqual(http.Refused, refused, 'asked before the server refused');
+    CheckEqual(http.Done, 2 * ROTATING_CALLERS + 1);
+    CheckEqual(StoredRefresh(store), 'refresh-4');
+  finally
+    for i := 0 to high(tools) do
+      tools[i] := nil;
+    store := nil;
+    registry.Free;
+    port := nil;
+    FreeAndNil(fDb);
   end;
 end;
 

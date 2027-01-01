@@ -175,7 +175,7 @@ begin
   try
     if (aRun.Cancel <> nil) and
        aRun.Cancel.Cancelled then
-      EGraph.RaiseU('cancelled');
+      EGraphFailure.RaiseCancelled;
     {$ifdef OSWINDOWS}
     wide := Utf8ToSynUnicode(StringToUtf8(name));
     if not PlaySoundW(pointer(wide), 0,
@@ -192,7 +192,7 @@ begin
          aRun.Cancel.Cancelled then
       begin
         PlaySoundW(nil, 0, 0);
-        EGraph.RaiseU('cancelled');
+        EGraphFailure.RaiseCancelled;
       end;
       SleepHiRes(20);
     end;

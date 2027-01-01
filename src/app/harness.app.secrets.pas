@@ -64,7 +64,8 @@ const
 
 type
   /// ISecretStore over the database, then over another store
-  TStoredSecrets = class(TInterfacedObject, ISecretStore, ICredentialStore)
+  TStoredSecrets = class(TInterfacedObject, ISecretStore, ICredentialStore,
+    ICredentialRenewal)
   protected
     fRepository: IGraphRepository;
     fFallback: ISecretStore;
@@ -111,6 +112,12 @@ type
       out aHosts: RawUtf8): boolean;
     function RenewCredential(const aName, aMember: RawUtf8;
       const aValue: SpiUtf8): boolean;
+    // ICredentialRenewal method
+    /// compare the stored JSON and allowed hosts before a rotation
+    // - false with nothing written if the credential was removed, or if a
+    // user edited it while the server was answering
+    function RenewCredentialIf(const aName, aMember, aHosts: RawUtf8;
+      const aExpected, aValue: SpiUtf8): boolean;
     /// store or replace a credential - raise EGraph if it can not be
     // - aFields is what CredentialFields() accepts, aHosts as for Put
     procedure PutCredential(const aName: RawUtf8; const aFields: SpiUtf8;
@@ -475,41 +482,41 @@ begin
     EGraph.RaiseU('The answer of the consent has no code');
   if not fVault.GetCredential(result, json, hosts) then
     EGraph.RaiseUtf8('The credential [%] is unknown', [result]);
-  fields := _Json(json, JSON_FAST);
-  FillZero(json);
-  doc := _Safe(fields);
-  form := FormatUtf8('grant_type=authorization_code&code=%&redirect_uri=%&' +
-    'client_id=%&code_verifier=%', [UrlEncode(aCode), UrlEncode(redirect),
-    UrlEncode(doc^.U['clientId']), verifier]);
-  if doc^.U['clientSecret'] <> '' then
-    form := form + '&client_secret=' + UrlEncode(doc^.U['clientSecret']);
-  call.Method := 'POST';
-  call.Url := doc^.U['tokenUrl'];
-  call.Headers := 'Content-Type: application/x-www-form-urlencoded'#13#10 +
-    'Accept: application/json';
-  call.Body := form;
-  fHttp.Call(call, reply);
-  answer := _Json(reply.Body, JSON_FAST);
-  doc := _Safe(answer);
-  if reply.Status <> 200 then
-  begin
-    // only what the standard says an error has: never the whole answer
-    said := doc^.U['error'];
-    if doc^.U['error_description'] <> '' then
-      said := said + ': ' + doc^.U['error_description'];
-    Utf8TruncateToLength(said, 200);
-    EGraph.RaiseUtf8('The server of the tokens returned % %',
-      [reply.Status, said]);
+  try
+    fields := _Json(json, JSON_FAST);
+    doc := _Safe(fields);
+    form := FormatUtf8('grant_type=authorization_code&code=%&redirect_uri=%&' +
+      'client_id=%&code_verifier=%', [UrlEncode(aCode), UrlEncode(redirect),
+      UrlEncode(doc^.U['clientId']), verifier]);
+    if doc^.U['clientSecret'] <> '' then
+      form := form + '&client_secret=' + UrlEncode(doc^.U['clientSecret']);
+    call.Method := 'POST';
+    call.Url := doc^.U['tokenUrl'];
+    call.Headers := 'Content-Type: application/x-www-form-urlencoded'#13#10 +
+      'Accept: application/json';
+    call.Body := form;
+    fHttp.Call(call, reply);
+    answer := _Json(reply.Body, JSON_FAST);
+    doc := _Safe(answer);
+    if reply.Status <> 200 then
+    begin
+      said := TokenErrorCode(doc^.U['error']);
+      EGraph.RaiseUtf8('The server of the tokens returned %%',
+        [reply.Status, said]);
+    end;
+    refresh := doc^.U['refresh_token'];
+    if (refresh = '') or
+       (PosExChar(#13, refresh) > 0) or
+       (PosExChar(#10, refresh) > 0) then
+      EGraph.RaiseUtf8('The server gave no refresh token for [%]: some ask for ' +
+        'more in the address of the consent, as access_type=offline&' +
+        'prompt=consent', [result]);
+    if not fVault.RenewCredentialIf(result, 'refreshToken', hosts, json, refresh) then
+      EGraph.RaiseUtf8('The credential [%] changed during consent', [result]);
+  finally
+    FillZero(json);
+    FillZero(refresh);
   end;
-  refresh := doc^.U['refresh_token'];
-  if (refresh = '') or
-     (PosExChar(#13, refresh) > 0) or
-     (PosExChar(#10, refresh) > 0) then
-    EGraph.RaiseUtf8('The server gave no refresh token for [%]: some ask for ' +
-      'more in the address of the consent, as access_type=offline&' +
-      'prompt=consent', [result]);
-  if not fVault.RenewCredential(result, 'refreshToken', refresh) then
-    EGraph.RaiseUtf8('The credential [%] is unknown', [result]);
 end;
 
 
@@ -823,6 +830,32 @@ begin
     fields := _Json(json, JSON_FAST);
     _Safe(fields)^.AddOrUpdateValue(aMember, RawUtf8(aValue));
     Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields), hosts);
+  finally
+    fSafe.UnLock;
+    FillZero(json);
+  end;
+end;
+
+function TStoredSecrets.RenewCredentialIf(const aName, aMember, aHosts: RawUtf8;
+  const aExpected, aValue: SpiUtf8): boolean;
+var
+  json: SpiUtf8;
+  hosts: RawUtf8;
+  fields: variant;
+begin
+  // compared and written as one: what a user stored in the meantime, or
+  // removed, is not undone by who read it before
+  fSafe.Lock;
+  try
+    result := GetCredential(aName, json, hosts) and
+              (hosts = aHosts) and
+              (json = aExpected);
+    if result then
+    begin
+      fields := _Json(json, JSON_FAST);
+      _Safe(fields)^.AddOrUpdateValue(aMember, RawUtf8(aValue));
+      Store(aName + SECRETS_CREDENTIAL, VariantSaveJson(fields), hosts);
+    end;
   finally
     fSafe.UnLock;
     FillZero(json);

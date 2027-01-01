@@ -16,6 +16,7 @@ uses
   mormot.core.variants,
   mormot.ai.llm,
   harness.dom.agent,
+  harness.dom.flow,
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.ports,
@@ -40,11 +41,19 @@ type
     fSlowRun: Int64;
     fSlowService: TGraphService;
     procedure SlowWake(aRun: Int64);
+    // what a run leaves in the store, written as the runner does
+    function StoredRun(const aGraph: RawUtf8): TID;
+    function StoredSession(aParent: TID): TID;
+    procedure StoredStep(const aFlow: RawUtf8; aSession: TID);
+    function Known(aSession: TID): boolean;
   published
     procedure Storage;
     procedure Service;
     procedure Drafts;
     procedure PruneSessions;
+    procedure PruneDeepSessions;
+    procedure PruneSharedSessions;
+    procedure PruneSubgraphs;
     procedure Trimming;
     procedure Hardening;
     procedure VoidResults;
@@ -555,6 +564,200 @@ begin
     stage.Free;
     runner.Free;
     FreeAndNil(fRegistry);
+    FreeAndNil(fDb);
+  end;
+end;
+
+function TTestGraphService.StoredRun(const aGraph: RawUtf8): TID;
+var
+  run: TOrmGraphRun;
+begin
+  run := TOrmGraphRun.Create;
+  try
+    run.Graph := aGraph;
+    run.State := grCompleted;
+    fDb.Graphs.SaveRun(run);
+    result := run.IDValue;
+  finally
+    run.Free;
+  end;
+end;
+
+function TTestGraphService.StoredSession(aParent: TID): TID;
+var
+  s: TOrmAgentSession;
+begin
+  s := TOrmAgentSession.Create;
+  try
+    s.ParentSession := aParent;
+    s.Agent := 'a';
+    result := fDb.Sessions.Save(s);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestGraphService.StoredStep(const aFlow: RawUtf8; aSession: TID);
+var
+  step: TOrmFlowStep;
+begin
+  step := TOrmFlowStep.Create;
+  try
+    step.Flow := fDb.Flows.Open(aFlow);
+    step.Key := 'a';
+    step.State := fsCompleted;
+    step.Session := aSession;
+    fDb.Flows.Save(step);
+  finally
+    step.Free;
+  end;
+end;
+
+function TTestGraphService.Known(aSession: TID): boolean;
+var
+  s: TOrmAgentSession;
+begin
+  s := fDb.Sessions.Load(aSession);
+  result := s <> nil;
+  s.Free;
+end;
+
+procedure TTestGraphService.PruneDeepSessions;
+const
+  DEPTH = 40;
+var
+  old, kept, called: TID;
+  deep: array[0..DEPTH - 1] of TID;
+  mine, child, lost, lostChild, chat: TID;
+  i: PtrInt;
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    old := StoredRun('deep');
+    kept := StoredRun('deep');
+    // an agent which called an agent which called an agent, and so on
+    deep[0] := StoredSession(0);
+    for i := 1 to high(deep) do
+      deep[i] := StoredSession(deep[i - 1]);
+    StoredStep(FormatUtf8('graph/deep/%', [old]), deep[0]);
+    // the agent of a graph which this run called
+    called := StoredSession(0);
+    StoredStep(FormatUtf8('graph/deep/%/sub', [old]), called);
+    mine := StoredSession(0);
+    child := StoredSession(mine);
+    StoredStep(FormatUtf8('graph/deep/%', [kept]), mine);
+    // what no run made: a session whose parent is not there, and a chat
+    lost := StoredSession(987654);
+    lostChild := StoredSession(lost);
+    chat := StoredSession(0);
+    CheckEqual(fDb.Graphs.PruneRuns('deep', 1), 1);
+    for i := 0 to high(deep) do
+      Check(not Known(deep[i]), 'forgotten at any depth');
+    Check(not Known(called), 'forgotten with the graph which was called');
+    Check(Known(mine), 'the run which is kept keeps its own');
+    Check(Known(child));
+    Check(Known(lost), 'not of a run');
+    Check(Known(lostChild));
+    Check(Known(chat));
+    CheckEqual(fDb.Orm.TableRowCount(TOrmAgentSession), 5);
+    CheckEqual(fDb.Graphs.PruneRuns('deep', 0), 1);
+    Check(not Known(mine));
+    Check(not Known(child));
+    Check(Known(lost));
+    Check(Known(lostChild));
+    Check(Known(chat));
+    CheckEqual(fDb.Orm.TableRowCount(TOrmAgentSession), 3);
+    CheckEqual(fDb.Orm.TableRowCount(TOrmFlowStep), 0);
+  finally
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraphService.PruneSharedSessions;
+var
+  old, kept, other: TID;
+  both, bothChild, bothGrand: TID;
+  parent, used, usedChild, unused, alone, twice: TID;
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    old := StoredRun('shared');
+    other := StoredRun('shared1');
+    kept := StoredRun('shared');
+    // a session which a step of the run which stays names too
+    both := StoredSession(0);
+    bothChild := StoredSession(both);
+    bothGrand := StoredSession(bothChild);
+    StoredStep(FormatUtf8('graph/shared/%', [old]), both);
+    StoredStep(FormatUtf8('graph/shared/%', [kept]), both);
+    // a session of the old run, one of its children being named elsewhere
+    parent := StoredSession(0);
+    used := StoredSession(parent);
+    usedChild := StoredSession(used);
+    unused := StoredSession(parent);
+    StoredStep(FormatUtf8('graph/shared/%', [old]), parent);
+    StoredStep('bench/one', used);
+    // only the old run names this one
+    alone := StoredSession(0);
+    StoredStep(FormatUtf8('graph/shared/%/sub', [old]), alone);
+    // and the run of a graph whose name begins alike names this one
+    twice := StoredSession(0);
+    StoredStep(FormatUtf8('graph/shared/%', [old]), twice);
+    StoredStep(FormatUtf8('graph/shared1/%', [other]), twice);
+    CheckEqual(fDb.Graphs.PruneRuns('shared', 1), 1);
+    Check(Known(both), 'a step which stays names it');
+    Check(Known(bothChild));
+    Check(Known(bothGrand));
+    Check(not Known(parent));
+    Check(not Known(unused));
+    Check(Known(used), 'a step of another flow names it');
+    Check(Known(usedChild));
+    Check(not Known(alone));
+    Check(Known(twice), 'the run of another graph names it');
+    // the last step which named them goes
+    CheckEqual(fDb.Graphs.PruneRuns('shared', 0), 1);
+    Check(not Known(both));
+    Check(not Known(bothChild));
+    Check(not Known(bothGrand));
+    Check(Known(used));
+    Check(Known(usedChild));
+    Check(Known(twice));
+    CheckEqual(fDb.Graphs.PruneRuns('shared1', 0), 1);
+    Check(not Known(twice));
+    CheckEqual(fDb.Orm.TableRowCount(TOrmAgentSession), 2);
+    CheckEqual(fDb.Orm.TableRowCount(TOrmFlowStep), 1);
+  finally
+    FreeAndNil(fDb);
+  end;
+end;
+
+procedure TTestGraphService.PruneSubgraphs;
+const
+  GRAPH_NAME: RawUtf8 = 'caf'#$c3#$a9;
+var
+  old, kept, parent, child, leaf, called: TID;
+begin
+  fDb := THarnessDatabase.Create('');
+  try
+    old := StoredRun(GRAPH_NAME);
+    kept := StoredRun(GRAPH_NAME);
+    parent := StoredSession(0);
+    child := StoredSession(parent);
+    leaf := StoredSession(child);
+    called := StoredSession(0);
+    StoredStep(FormatUtf8('graph/%/%', [GRAPH_NAME, kept]), parent);
+    StoredStep(FormatUtf8('graph/%/%', [GRAPH_NAME, old]), child);
+    StoredStep(FormatUtf8('graph/%/%/sub', [GRAPH_NAME, old]), called);
+    CheckEqual(fDb.Graphs.PruneRuns(GRAPH_NAME, 1), 1);
+    Check(Known(parent));
+    Check(Known(child), 'the remaining step still reaches its child');
+    Check(Known(leaf));
+    Check(not Known(called), 'the subgraph belongs to the old run');
+    CheckEqual(fDb.Orm.TableRowCount(TOrmFlowStep), 1);
+    CheckEqual(fDb.Graphs.PruneRuns(GRAPH_NAME, 0), 1);
+    CheckEqual(fDb.Orm.TableRowCount(TOrmAgentSession), 0);
+    CheckEqual(fDb.Orm.TableRowCount(TOrmFlowStep), 0);
+  finally
     FreeAndNil(fDb);
   end;
 end;

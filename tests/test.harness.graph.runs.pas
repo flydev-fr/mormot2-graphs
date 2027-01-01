@@ -133,7 +133,10 @@ begin
     Check(Asked(other));
     svc.Stop(other);
     Check(impl.WaitFor(other, 10000));
-    CheckEqual(_Safe(svc.Run(other))^.U['state'], 'stopped');
+    run := svc.Run(other);
+    CheckEqual(_Safe(run)^.U['state'], 'stopped');
+    CheckEqual(Node('ask')^.U['errorKind'], 'cancelled');
+    CheckEqual(Node('ask')^.I['errorStatus'], 0);
     // an answer which does not come
     g.Nodes[1].Params := _JsonFast('{"message":"?","timeout":1}');
     svc.Save('ask', g.ToVariant);

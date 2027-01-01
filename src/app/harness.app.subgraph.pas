@@ -383,7 +383,7 @@ begin
       begin
         if (aRun.Cancel <> nil) and
            aRun.Cancel.Cancelled then
-          EGraph.RaiseU('cancelled');
+          EGraphFailure.RaiseCancelled;
         if follow <> nil then
           follow.Item := i;
         TDocVariantData(aRun.Output).AddItem(RunOne(aRun, def, name,

@@ -61,6 +61,17 @@ type
   /// the server answered 401 or 403
   EMcpRefused = class(EGraph);
 
+  /// says who calls a server, when what says it does not last
+  // - the token of an oauth2 credential expires while its tools are called
+  IMcpCaller = interface
+    ['{3B8E5D17-9C42-4A6F-B0D3-7E1F2A6C8D95}']
+    /// the whole header line which is good now
+    // - aRefused is the line which the server has just refused, if any:
+    // another one is then asked
+    // - raise an exception if there is none to give
+    function Line(const aRefused: SpiUtf8): SpiUtf8;
+  end;
+
   /// one conversation with a server
   // - not thread-safe: one per execution of a node
   TMcpClient = class
@@ -68,6 +79,7 @@ type
     fHttp: IHttpPort;
     fUrl, fProtocol, fSession, fVersion: RawUtf8;
     fAuth: SpiUtf8;
+    fCaller: IMcpCaller;
     fModern: boolean;
     fId: integer;
     function Post(const aMethod, aName: RawUtf8; const aParams: variant;
@@ -75,8 +87,13 @@ type
   public
     /// aAuthLine is a whole header line, or ''
     // - aProtocol is MCP_MODERN, MCP_LEGACY, or '' to find out
+    // - aCaller is asked the line of each request instead, and another one
+    // when the server answers 401: the request is then sent once more, since
+    // a server does nothing of what it refuses. Nothing else is sent twice:
+    // a lost answer or a 5xx does not say whether a tool did its work
     constructor Create(const aHttp: IHttpPort; const aUrl: RawUtf8;
-      const aAuthLine: SpiUtf8; const aProtocol: RawUtf8 = ''); reintroduce;
+      const aAuthLine: SpiUtf8; const aProtocol: RawUtf8 = '';
+      const aCaller: IMcpCaller = nil); reintroduce;
     /// find which revision the server speaks, with its handshake if it has one
     procedure Open;
     /// the result of a request - raise EGraph with what the server says of
@@ -134,8 +151,10 @@ type
   protected
     fHttp: IHttpPort;
     fTokens: THttpRequestNode;
+    /// the header line of a credential, and who gives the next ones when it
+    // is an oauth2 one - nil for a line which lasts
     function AuthLine(const aStore: ICredentialStore; const aName, aUrl: RawUtf8;
-      out aKind: RawUtf8; out aFields: variant; out aAccess: SpiUtf8): SpiUtf8;
+      out aCaller: IMcpCaller; aRestricted: boolean = false): SpiUtf8;
   public
     /// aTokens is not owned: it asks and keeps the tokens of the credentials
     constructor Create(const aHttp: IHttpPort;
@@ -246,12 +265,14 @@ end;
 { TMcpClient }
 
 constructor TMcpClient.Create(const aHttp: IHttpPort; const aUrl: RawUtf8;
-  const aAuthLine: SpiUtf8; const aProtocol: RawUtf8);
+  const aAuthLine: SpiUtf8; const aProtocol: RawUtf8;
+  const aCaller: IMcpCaller);
 begin
   inherited Create;
   fHttp := aHttp;
   fUrl := aUrl;
   fAuth := aAuthLine;
+  fCaller := aCaller;
   fProtocol := aProtocol;
   fModern := aProtocol = MCP_MODERN;
 end;
@@ -263,11 +284,16 @@ var
   reply: THttpReply;
   params, message, answer: variant;
   doc, source: PDocVariantData;
-  session: RawUtf8;
+  session, bare: RawUtf8;
+  again: SpiUtf8;
   i: PtrInt;
 begin
   SetVariantNull(result);
   aError := '';
+  // before anything is counted: a token whose time is over is not sent, and
+  // another one is asked, by one caller at a time
+  if fCaller <> nil then
+    fAuth := fCaller.Line('');
   // a copy: what the caller gave is not changed
   params := _ObjFast([]);
   source := _Safe(aParams);
@@ -311,9 +337,24 @@ begin
     if fSession <> '' then
       call.Headers := call.Headers + #13#10'Mcp-Session-Id: ' + fSession;
   end;
+  bare := call.Headers;
   if fAuth <> '' then
-    call.Headers := call.Headers + #13#10 + fAuth;
+    call.Headers := bare + #13#10 + fAuth;
   fHttp.Call(call, reply);
+  if (reply.Status = 401) and
+     (fCaller <> nil) then
+  begin
+    // its server forgot the token before its time, and did nothing of what
+    // was asked: once more with another one. A 403 knows who calls, and what
+    // raises says nothing of what was done: neither is sent again
+    again := fCaller.Line(fAuth);
+    if again <> fAuth then
+    begin
+      fAuth := again;
+      call.Headers := bare + #13#10 + fAuth;
+      fHttp.Call(call, reply);
+    end;
+  end;
   if (reply.Status = 401) or
      (reply.Status = 403) then
     raise EMcpRefused.CreateUtf8('The MCP server refused the caller (%)',
@@ -437,10 +478,12 @@ begin
   call.Url := fUrl;
   call.Body := '';
   call.Headers := 'Mcp-Session-Id: ' + fSession;
-  if fAuth <> '' then
-    call.Headers := call.Headers + #13#10 + fAuth;
   fSession := '';
   try
+    if fCaller <> nil then
+      fAuth := fCaller.Line('');
+    if fAuth <> '' then
+      call.Headers := call.Headers + #13#10 + fAuth;
     fHttp.Call(call, reply);
   except
     // a server which forgets its sessions by itself is enough
@@ -588,17 +631,65 @@ begin
   Required(['url']);
 end;
 
+type
+  /// an oauth2 credential, for as long as the tools of its server are called
+  // - its tokens are the ones of THttpRequestNode: kept for every node until
+  // their time is over, and asked by one caller at a time, since a refresh
+  // token which its server replaces is good once
+  // - not thread-safe, as the TMcpClient it is for
+  TMcpCredential = class(TInterfacedObject, IMcpCaller)
+  protected
+    fTokens: THttpRequestNode;
+    fStore: ICredentialStore;
+    fName, fUrl: RawUtf8;
+    fRestricted: boolean;
+  public
+    constructor Create(aTokens: THttpRequestNode; const aStore: ICredentialStore;
+      const aName, aUrl: RawUtf8; aRestricted: boolean); reintroduce;
+    // IMcpCaller methods
+    function Line(const aRefused: SpiUtf8): SpiUtf8;
+  end;
+
+const
+  BEARER_LINE = 'Authorization: Bearer ';
+
+constructor TMcpCredential.Create(aTokens: THttpRequestNode;
+  const aStore: ICredentialStore; const aName, aUrl: RawUtf8; aRestricted: boolean);
+begin
+  inherited Create;
+  fTokens := aTokens;
+  fStore := aStore;
+  fName := aName;
+  fUrl := aUrl;
+  fRestricted := aRestricted;
+end;
+
+function TMcpCredential.Line(const aRefused: SpiUtf8): SpiUtf8;
+var
+  access, stale: SpiUtf8;
+begin
+  // The credential can be revoked while a toolbox still has a valid token.
+  stale := copy(aRefused, length(BEARER_LINE) + 1, MaxInt);
+  try
+    access := fTokens.CredentialToken(fStore, fName, Null, stale, fUrl, fRestricted);
+    result := BEARER_LINE + access;
+  finally
+    FillZero(stale);
+    FillZero(access);
+  end;
+end;
+
 function TMcpNode.AuthLine(const aStore: ICredentialStore;
-  const aName, aUrl: RawUtf8; out aKind: RawUtf8; out aFields: variant;
-  out aAccess: SpiUtf8): SpiUtf8;
+  const aName, aUrl: RawUtf8; out aCaller: IMcpCaller;
+  aRestricted: boolean): SpiUtf8;
 var
   json: SpiUtf8;
-  hosts, header: RawUtf8;
+  hosts, header, kind: RawUtf8;
+  fields: variant;
   i: PtrInt;
 begin
   result := '';
-  aKind := '';
-  aAccess := '';
+  aCaller := nil;
   if aName = '' then
     exit;
   if (aStore = nil) or
@@ -606,29 +697,28 @@ begin
     EGraphFailure.RaiseKind('credential', 0,
       'The credential [%] is unknown', [aName]);
   try
-    KeptFor('credential', aName, hosts, aUrl);
-    aFields := _Json(json, JSON_FAST);
+    CheckCredentialHost(aName, hosts, aUrl, aRestricted);
+    fields := _Json(json, JSON_FAST);
   finally
     FillZero(json);
   end;
-  aKind := _Safe(aFields)^.U['kind'];
-  if aKind = 'bearer' then
-    result := 'Authorization: Bearer ' + _Safe(aFields)^.U['token']
-  else if aKind = 'basic' then
+  kind := _Safe(fields)^.U['kind'];
+  if kind = 'bearer' then
+    result := BEARER_LINE + _Safe(fields)^.U['token']
+  else if kind = 'basic' then
     result := 'Authorization: Basic ' + BinToBase64(
-      _Safe(aFields)^.U['user'] + ':' + _Safe(aFields)^.U['password'])
-  else if aKind = 'header' then
+      _Safe(fields)^.U['user'] + ':' + _Safe(fields)^.U['password'])
+  else if kind = 'header' then
   begin
-    header := _Safe(aFields)^.U['header'];
+    header := _Safe(fields)^.U['header'];
     for i := 1 to length(header) do
       if not (header[i] in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_']) then
         EGraph.RaiseUtf8('[%] is not the name of a header', [header]);
-    result := header + ': ' + _Safe(aFields)^.U['value'];
+    result := header + ': ' + _Safe(fields)^.U['value'];
   end
-  else if aKind = 'oauth2' then
+  else if kind = 'oauth2' then
   begin
-    aAccess := fTokens.CredentialToken(aStore, aName, aFields, '');
-    result := 'Authorization: Bearer ' + aAccess;
+    aCaller := TMcpCredential.Create(fTokens, aStore, aName, aUrl, aRestricted);
   end
   else
     EGraph.RaiseUtf8('The credential [%] has an unknown kind', [aName]);
@@ -657,12 +747,14 @@ end;
 function TMcpNode.Choices(const aField: RawUtf8; const aParams: variant;
   const aCredentials: ICredentialStore): variant;
 var
-  url, name, kind, protocol, hosts: RawUtf8;
-  line, access, json: SpiUtf8;
+  url, name, protocol: RawUtf8;
+  line: SpiUtf8;
+  restricted: boolean;
   port: IHttpPort;
-  fields, list: variant;
+  caller: IMcpCaller;
+  list: variant;
   tools, item: PDocVariantData;
-  attempt, i: PtrInt;
+  i: PtrInt;
   client: TMcpClient;
 begin
   TDocVariant.NewFast(result, dvArray);
@@ -682,43 +774,18 @@ begin
   port := fHttp;
   // asked by who is no user: only a public address, and no credential which
   // is kept for any server
-  if _Safe(aParams)^.B['public'] then
-  begin
+  restricted := _Safe(aParams)^.B['public'];
+  if restricted then
     port := TPublicPort.Create(fHttp);
-    if (name <> '') and
-       (aCredentials <> nil) and
-       aCredentials.GetCredential(name, json, hosts) then
-    begin
-      FillZero(json);
-      if hosts = '' then
-        EGraph.RaiseUtf8('The credential [%] is kept for any server: only ' +
-          'a user sends it to an address. Ask the user for the names of ' +
-          'the tools', [name]);
-    end;
-  end;
-  line := AuthLine(aCredentials, name, url, kind, fields, access);
-  for attempt := 1 to 2 do
-  begin
-    client := TMcpClient.Create(port, url, line, protocol);
-    try
-      try
-        client.Open;
-        list := client.Tools;
-        client.Close;
-        break;
-      except
-        on EMcpRefused do
-        begin
-          if (attempt = 2) or
-             (kind <> 'oauth2') then
-            raise;
-          access := fTokens.CredentialToken(aCredentials, name, fields, access);
-          line := 'Authorization: Bearer ' + access;
-        end;
-      end;
-    finally
-      client.Free;
-    end;
+  line := AuthLine(aCredentials, name, url, caller, restricted);
+  // a token which is refused is asked again by the client, once
+  client := TMcpClient.Create(port, url, line, protocol, caller);
+  try
+    client.Open;
+    list := client.Tools;
+    client.Close;
+  finally
+    client.Free;
   end;
   tools := _Safe(list);
   for i := 0 to tools^.Count - 1 do
@@ -733,9 +800,8 @@ end;
 function TMcpNode.Toolbox(const aStore: ICredentialStore;
   const aUrl, aCredential, aTools, aProtocol: RawUtf8): ILlmToolbox;
 var
-  kind: RawUtf8;
-  line, access: SpiUtf8;
-  fields: variant;
+  line: SpiUtf8;
+  caller: IMcpCaller;
   names: TRawUtf8DynArray;
   n, i: PtrInt;
 begin
@@ -753,18 +819,21 @@ begin
   SetLength(names, n);
   if n = 0 then
     EGraph.RaiseU('Say which tools of the server the agent may call');
-  line := AuthLine(aStore, aCredential, aUrl, kind, fields, access);
+  line := AuthLine(aStore, aCredential, aUrl, caller);
+  // an agent may work for longer than a token lasts: each of its calls
+  // sends the one which is good then
   result := TMcpToolbox.Create(
-    TMcpClient.Create(fHttp, aUrl, line, aProtocol), names);
+    TMcpClient.Create(fHttp, aUrl, line, aProtocol, caller), names);
 end;
 
 procedure TMcpNode.Execute(aRun: TNodeRun);
 var
-  url, name, kind, tool, protocol, text: RawUtf8;
-  line, access: SpiUtf8;
-  fields, arguments, answer, list, one: variant;
+  url, name, tool, protocol, text: RawUtf8;
+  line: SpiUtf8;
+  caller: IMcpCaller;
+  arguments, answer, list, one: variant;
   content, tools, item: PDocVariantData;
-  attempt, i: PtrInt;
+  i: PtrInt;
   client: TMcpClient;
 begin
   url := TrimU(aRun.Param('url'));
@@ -794,71 +863,56 @@ begin
   end;
   // who calls: a credential which may be sent to this server, or nobody
   name := TrimU(aRun.Param('credential'));
-  line := AuthLine(aRun.Credentials, name, url, kind, fields, access);
-  for attempt := 1 to 2 do
-  begin
-    client := TMcpClient.Create(fHttp, url, line, protocol);
-    try
-      try
-        client.Open;
-        if aRun.Param('operation') = 'list' then
-        begin
-          list := client.Tools;
-          tools := _Safe(list);
-          TDocVariant.NewFast(answer, dvArray);
-          for i := 0 to tools^.Count - 1 do
-          begin
-            item := _Safe(tools^.Values[i]);
-            one := _ObjFast([
-              'name', item^.U['name'],
-              'description', item^.U['description']]);
-            if item^.GetValueIndex('inputSchema') >= 0 then
-              _Safe(one)^.AddValue('inputSchema', Member(item, 'inputSchema'));
-            _Safe(answer)^.AddItem(one);
-          end;
-          aRun.Output := _ObjFast([
-            'count', tools^.Count,
-            'tools', answer]);
-        end
-        else
-        begin
-          answer := client.Call(tool, arguments);
-          if _Safe(answer)^.U['resultType'] = 'input_required' then
-            EGraph.RaiseUtf8('The tool [%] asks for more, which a graph can ' +
-              'not give', [tool]);
-          content := _Safe(answer)^.A['content'];
-          text := McpText(answer);
-          if _Safe(answer)^.B['isError'] then
-          begin
-            Utf8TruncateToLength(text, 300);
-            EGraphFailure.RaiseKind('tool', 0, 'The tool [%] failed: %',
-              [tool, text]);
-          end;
-          one := _ObjFast(['text', text]);
-          _Safe(one)^.AddValue('content', variant(content^));
-          if _Safe(answer)^.GetValueIndex('structuredContent') >= 0 then
-            _Safe(one)^.AddValue('structured',
-              Member(_Safe(answer), 'structuredContent'));
-          aRun.Output := one;
-        end;
-        client.Close;
-        break;
-      except
-        on EMcpRefused do
-        begin
-          // a token which was revoked before its time: once more with a new
-          // one
-          if (attempt = 2) or
-             (kind <> 'oauth2') then
-            raise;
-          access := fTokens.CredentialToken(aRun.Credentials, name, fields,
-            access);
-          line := 'Authorization: Bearer ' + access;
-        end;
+  line := AuthLine(aRun.Credentials, name, url, caller);
+  // a token which was revoked before its time is asked again by the client,
+  // once, for the request which was refused: what was answered before is not
+  // asked again
+  client := TMcpClient.Create(fHttp, url, line, protocol, caller);
+  try
+    client.Open;
+    if aRun.Param('operation') = 'list' then
+    begin
+      list := client.Tools;
+      tools := _Safe(list);
+      TDocVariant.NewFast(answer, dvArray);
+      for i := 0 to tools^.Count - 1 do
+      begin
+        item := _Safe(tools^.Values[i]);
+        one := _ObjFast([
+          'name', item^.U['name'],
+          'description', item^.U['description']]);
+        if item^.GetValueIndex('inputSchema') >= 0 then
+          _Safe(one)^.AddValue('inputSchema', Member(item, 'inputSchema'));
+        _Safe(answer)^.AddItem(one);
       end;
-    finally
-      client.Free;
+      aRun.Output := _ObjFast([
+        'count', tools^.Count,
+        'tools', answer]);
+    end
+    else
+    begin
+      answer := client.Call(tool, arguments);
+      if _Safe(answer)^.U['resultType'] = 'input_required' then
+        EGraph.RaiseUtf8('The tool [%] asks for more, which a graph can ' +
+          'not give', [tool]);
+      content := _Safe(answer)^.A['content'];
+      text := McpText(answer);
+      if _Safe(answer)^.B['isError'] then
+      begin
+        Utf8TruncateToLength(text, 300);
+        EGraphFailure.RaiseKind('tool', 0, 'The tool [%] failed: %',
+          [tool, text]);
+      end;
+      one := _ObjFast(['text', text]);
+      _Safe(one)^.AddValue('content', variant(content^));
+      if _Safe(answer)^.GetValueIndex('structuredContent') >= 0 then
+        _Safe(one)^.AddValue('structured',
+          Member(_Safe(answer), 'structuredContent'));
+      aRun.Output := one;
     end;
+    client.Close;
+  finally
+    client.Free;
   end;
 end;
 

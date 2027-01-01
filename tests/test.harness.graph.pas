@@ -10,8 +10,10 @@ uses
   mormot.core.base,
   mormot.core.unicode,
   mormot.core.text,
+  mormot.core.data,
   mormot.core.variants,
   harness.dom.agent,
+  harness.dom.flow,
   harness.dom.graph,
   harness.dom.graph.value,
   harness.app.flow,
@@ -25,6 +27,12 @@ uses
 type
   /// the runner of the graphs, their templates and their validation
   TTestGraph = class(TGraphTest)
+  protected
+    fCancel: ICancelToken;
+    /// 1 on failure, 2 at the next attempt, 3 after the trigger
+    fCancelAt: integer;
+    fSaid: RawUtf8;
+    procedure OnNode(const aNode: TGraphNodeResult);
   published
     procedure Templates;
     procedure Conditions;
@@ -35,6 +43,7 @@ type
     procedure NodeSettings;
     procedure SubGraphs;
     procedure FailureKinds;
+    procedure FailureJournal;
     procedure Review;
   end;
 
@@ -699,6 +708,194 @@ begin
       g.Free;
     end;
   finally
+    Close;
+  end;
+end;
+
+procedure TTestGraph.OnNode(const aNode: TGraphNodeResult);
+begin
+  if (fCancelAt = 3) and (aNode.Id = 't') and (aNode.State = gnCompleted) then
+    fCancel.Cancel;
+  if aNode.Id <> 'h' then
+    exit;
+  Append(fSaid, [ToText(aNode.State), ' ', aNode.Attempt, ' ', aNode.ErrorKind,
+    ' ', aNode.ErrorStatus, ';']);
+  if fCancel = nil then
+    exit;
+  if ((fCancelAt = 1) and
+      (aNode.State = gnFailed)) or
+     ((fCancelAt = 2) and
+      (aNode.State = gnRunning) and
+      (aNode.Attempt = 2)) then
+    fCancel.Cancel;
+end;
+
+procedure TTestGraph.FailureJournal;
+var
+  g: TGraphDef;
+  r, j: TGraphNodeResultDynArray;
+  steps: TOrmFlowStepObjArray;
+  rec: TOrmFlowStep;
+  before, i, n: integer;
+
+  function Exec(const aFlow, aParams, aSettings: RawUtf8): TGraphNodeResultDynArray;
+  var
+    f: TFlow;
+    input: variant;
+  begin
+    g.Nodes[1].Params := _JsonFast(aParams);
+    g.Nodes[1].Settings := _JsonFast(aSettings);
+    fSaid := '';
+    f := TFlow.Create(fDb.Flows, aFlow, fCancel);
+    try
+      result := fRunner.Execute(g, f, input, OnNode);
+    finally
+      f.Free;
+    end;
+    // what the journal says once the run is over
+    j := JournalNodes(fDb.Flows, fDb.Flows.Open(aFlow));
+  end;
+
+begin
+  Open;
+  try
+    g := TGraphDef.Create;
+    try
+      g.AddNode('t', 'trigger.manual');
+      g.AddNode('h', 'http.request', '{"url":"https://example.test/a"}');
+      g.AddNode('k', 'test.echo',
+        '{"text":"{{in.kind}} {{in.status}} {{in.attempt}} {{in.node}}"}');
+      g.AddLink('t', 'out', 'h', 'in');
+      g.AddLink('h', 'error', 'k', 'in');
+      fHttp.Status := 404;
+      fHttp.Body := 'nothing here';
+      // each attempt is told with the sort of its failure, as it happens
+      r := Exec('j1', '{"url":"https://example.test/a"}',
+        '{"onError":"continue","retries":1,"retryDelay":0}');
+      CheckEqual(_Safe(Find(r, 'k').Output)^.U['text'], 'status 404 2 h');
+      CheckEqual(fSaid, 'running 1  0;failed 1 status 404;running 2  0;' +
+        'failed 2 status 404;completed 2 status 404;');
+      // and the journal keeps it: a failure which continues stays a failure
+      Check(Find(j, 'h').State = gnFailed);
+      CheckEqual(Find(j, 'h').ErrorKind, 'status');
+      CheckEqual(Find(j, 'h').ErrorStatus, 404);
+      CheckEqual(Find(j, 'h').Attempt, 2);
+      Check(PosEx('"errorKind":"status","errorStatus":404',
+        VariantSaveJson(ToVariant(Find(j, 'h')))) > 0);
+      Check(Find(j, 'k').State = gnCompleted);
+      CheckEqual(Find(j, 'k').ErrorKind, '');
+      steps := fDb.Flows.Steps(fDb.Flows.Open('j1'));
+      n := 0;
+      for i := 0 to high(steps) do
+        if steps[i].Key = 'h' then
+        begin
+          inc(n);
+          CheckEqual(steps[i].ErrorKind, 'status');
+          CheckEqual(steps[i].ErrorStatus, 404);
+        end
+        else
+          CheckEqual(steps[i].ErrorKind, '');
+      CheckEqual(n, 2, 'every attempt');
+      ObjArrayClear(steps);
+      // cancelled after a failure: no other attempt, its error output is not
+      // followed, and what failed is still what is told
+      fCancel := TCancelToken.Create;
+      fCancelAt := 1;
+      before := length(fHttp.Calls);
+      r := Exec('j2', '{"url":"https://example.test/a"}',
+        '{"onError":"continue","retries":2,"retryDelay":0}');
+      CheckEqual(length(fHttp.Calls), before + 1);
+      Check(Find(r, 'h').State = gnFailed);
+      Check(PosEx('returned 404', Find(r, 'h').Error) > 0);
+      CheckEqual(Find(r, 'h').ErrorKind, 'status');
+      CheckEqual(Find(r, 'h').ErrorStatus, 404);
+      CheckEqual(Find(r, 'h').Attempt, 1);
+      Check(Find(r, 'k').State = gnBlocked);
+      CheckEqual(Find(r, 'k').ErrorKind, '');
+      CheckEqual(Find(j, 'h').ErrorKind, 'status');
+      CheckEqual(Find(j, 'h').ErrorStatus, 404);
+      CheckEqual(length(j), 2, 'k was not started');
+      // cancelled while it waits for its next attempt: this attempt did not
+      // call the server, and does not say what the one before said
+      fCancel := TCancelToken.Create;
+      fCancelAt := 2;
+      before := length(fHttp.Calls);
+      r := Exec('j3', '{"url":"https://example.test/a"}',
+        '{"onError":"continue","retries":2,"retryDelay":30}');
+      CheckEqual(length(fHttp.Calls), before + 1);
+      Check(Find(r, 'h').State = gnFailed);
+      CheckEqual(Find(r, 'h').Error, 'cancelled');
+      CheckEqual(Find(r, 'h').ErrorKind, 'cancelled');
+      CheckEqual(Find(r, 'h').ErrorStatus, 0);
+      CheckEqual(Find(r, 'h').Attempt, 2);
+      Check(Find(r, 'k').State = gnBlocked);
+      CheckEqual(fSaid, 'running 1  0;failed 1 status 404;running 2  0;' +
+        'failed 2 cancelled 0;');
+      Check(Find(j, 'h').State = gnFailed);
+      CheckEqual(Find(j, 'h').Error, 'cancelled');
+      CheckEqual(Find(j, 'h').ErrorKind, 'cancelled');
+      CheckEqual(Find(j, 'h').ErrorStatus, 0);
+      // The running event may cancel even a retry without a delay.
+      fCancel := TCancelToken.Create;
+      before := length(fHttp.Calls);
+      r := Exec('immediate', '{"url":"https://example.test/a"}',
+        '{"onError":"continue","retries":2,"retryDelay":0}');
+      CheckEqual(length(fHttp.Calls), before + 1);
+      CheckEqual(Find(r, 'h').ErrorKind, 'cancelled');
+      CheckEqual(Find(r, 'h').ErrorStatus, 0);
+      // a cancelled run starts nothing: nothing failed, nothing is written
+      r := Exec('j4', '{"url":"https://example.test/a"}',
+        '{"onError":"continue"}');
+      Check(Find(r, 'h').State = gnBlocked);
+      CheckEqual(Find(r, 't').Error, 'cancelled');
+      CheckEqual(Find(r, 't').ErrorKind, '');
+      CheckEqual(Find(r, 'h').ErrorKind, '');
+      CheckEqual(length(j), 0);
+      fCancel := TCancelToken.Create;
+      fCancelAt := 3;
+      r := Exec('preparation', '{"url":"https://example.test/{{in.missing}}"}',
+        '{"onError":"continue"}');
+      Check(Find(r, 'h').Route <> 'error');
+      Check(Find(r, 'k').State = gnBlocked);
+      fCancel := nil;
+      fCancelAt := 0;
+      // what could not be prepared is a failure as another
+      before := length(fHttp.Calls);
+      r := Exec('j5', '{"url":"https://example.test/{{in.missing}}"}',
+        '{"onError":"continue"}');
+      CheckEqual(length(fHttp.Calls), before);
+      CheckEqual(Find(r, 'h').Route, 'error');
+      CheckEqual(Find(r, 'h').ErrorKind, 'node');
+      CheckEqual(Find(r, 'h').ErrorStatus, 0);
+      CheckEqual(_Safe(Find(r, 'k').Output)^.U['text'], 'node 0 0 h');
+      g.Links[1].SourcePort := 'out';
+      r := Exec('j6', '{"url":"https://example.test/{{in.missing}}"}', '{}');
+      Check(Find(r, 'h').State = gnFailed);
+      CheckEqual(Find(r, 'h').ErrorKind, 'node');
+      CheckEqual(Find(r, 'h').ErrorStatus, 0);
+      // a failure which was stored before its sort was kept has none
+      rec := TOrmFlowStep.Create;
+      try
+        rec.Flow := fDb.Flows.Open('j7');
+        rec.Key := 'h';
+        rec.Attempt := 1;
+        rec.State := fsFailed;
+        rec.Error := 'before';
+        fDb.Flows.Save(rec);
+      finally
+        rec.Free;
+      end;
+      j := JournalNodes(fDb.Flows, fDb.Flows.Open('j7'));
+      Check(Find(j, 'h').State = gnFailed);
+      CheckEqual(Find(j, 'h').Error, 'before');
+      CheckEqual(Find(j, 'h').ErrorKind, '');
+      CheckEqual(Find(j, 'h').ErrorStatus, 0);
+    finally
+      g.Free;
+    end;
+  finally
+    fCancel := nil;
+    fCancelAt := 0;
     Close;
   end;
 end;

@@ -7,6 +7,7 @@ unit harness.dom.graph.ports;
 
     - IHttpPort and IMailPort: outgoing requests and mails
     - ISecretStore and ICredentialStore: what is secret, asked by its name
+    - ICredentialRenewal: a member of a credential replaced if it did not change
     - UrlServer, HostAllowed, KeptFor: where a secret may be sent
 
   *****************************************************************************
@@ -43,6 +44,20 @@ type
     // its server has just replaced
     function RenewCredential(const aName, aMember: RawUtf8;
       const aValue: SpiUtf8): boolean;
+  end;
+
+  /// what a store of credentials may also know: replace a member only if the credential
+  // and its allowed hosts still match the snapshot used for the request
+  // - a store has it or not: one which only is an ICredentialStore is asked
+  // RenewCredential, as before
+  ICredentialRenewal = interface
+    ['{B3F2A6D1-94C7-4E58-A1D3-7F60C2E985AB}']
+    /// as RenewCredential, but nothing is written and false is returned if
+    // the stored JSON differs from aExpected or its hosts differ from aHosts
+    // - for a refresh token which its server replaced while a user was
+    // storing another one, or removing the credential
+    function RenewCredentialIf(const aName, aMember, aHosts: RawUtf8;
+      const aExpected, aValue: SpiUtf8): boolean;
   end;
 
   /// an outgoing HTTP request
@@ -103,7 +118,43 @@ function HostAllowed(const aHost, aPort: RawUtf8;
   const aAllowed: TRawUtf8DynArray): boolean;
 
 
+/// a public tool lookup may only use credentials bound to specific hosts
+procedure CheckCredentialHost(const aName, aHosts, aUrl: RawUtf8; aRestricted: boolean);
+
+/// only known OAuth error codes are safe to include in a failure
+function TokenErrorCode(const aCode: RawUtf8): RawUtf8;
+
 implementation
+
+const
+  /// what a server of tokens may say of a refusal: the codes of RFC 6749,
+  // which are the only words of its answer an error repeats
+  TOKEN_ERRORS: array[0..8] of RawUtf8 = (
+    'invalid_request', 'invalid_client', 'invalid_grant',
+    'unauthorized_client', 'unsupported_grant_type', 'invalid_scope',
+    'access_denied', 'server_error', 'temporarily_unavailable');
+
+function TokenErrorCode(const aCode: RawUtf8): RawUtf8;
+var
+  i: PtrInt;
+begin
+  result := '';
+  for i := 0 to high(TOKEN_ERRORS) do
+    if TOKEN_ERRORS[i] = aCode then
+    begin
+      result := ' ' + TOKEN_ERRORS[i];
+      exit;
+    end;
+end;
+
+procedure CheckCredentialHost(const aName, aHosts, aUrl: RawUtf8; aRestricted: boolean);
+begin
+  if aRestricted and (aHosts = '') then
+    EGraph.RaiseUtf8('The credential [%] is kept for any server: only ' +
+      'a user sends it to an address. Ask the user for the names of ' +
+      'the tools', [aName]);
+  KeptFor('credential', aName, aHosts, aUrl);
+end;
 
 function UrlServer(const aUrl: RawUtf8; out aHost, aPort: RawUtf8): boolean;
 var

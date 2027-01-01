@@ -37,6 +37,7 @@ type
   // - "credential": a credential or a token could not be had
   // - "tool": a tool or a program said that it failed
   // - "raised": the graph itself asked for a failure
+  // - "cancelled": a running attempt was stopped by its caller
   // - other failures are "network" (a server could not be reached, or may
   // not be), "agent", "node" (what the node was given is not what it needs)
   // or "internal"
@@ -47,6 +48,7 @@ type
   public
     class procedure RaiseKind(const aKind: RawUtf8; aStatus: integer;
       const aFormat: RawUtf8; const aArgs: array of const);
+    class procedure RaiseCancelled;
     property Kind: RawUtf8
       read fKind;
     property Status: integer
@@ -417,6 +419,11 @@ end;
 
 
 { EGraphFailure }
+
+class procedure EGraphFailure.RaiseCancelled;
+begin
+  RaiseKind('cancelled', 0, 'cancelled', []);
+end;
 
 class procedure EGraphFailure.RaiseKind(const aKind: RawUtf8; aStatus: integer;
   const aFormat: RawUtf8; const aArgs: array of const);

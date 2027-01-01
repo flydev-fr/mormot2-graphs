@@ -62,8 +62,11 @@ type
     Route: RawUtf8;
     /// why it failed or was skipped
     Error: RawUtf8;
-    /// of which sort the failure is: see EGraphFailure - '' if it was not
-    // executed this time
+    /// of which sort the failure is: see EGraphFailure, or "cancelled" for
+    // an attempt stopped by its caller
+    // - kept by the journal with each attempt, so that it is read back
+    // - '' if the node did not fail, if it was not started, or if its failure
+    // was stored before this was kept
     ErrorKind: RawUtf8;
     /// the number of the error a server answered, or 0
     ErrorStatus: integer;
@@ -271,6 +274,8 @@ begin
   aNode.Id := aStep.Key;
   aNode.Resumed := false;
   aNode.Error := aStep.Error;
+  aNode.ErrorKind := aStep.ErrorKind;
+  aNode.ErrorStatus := aStep.ErrorStatus;
   aNode.Usd := aStep.Usd;
   aNode.Priced := aStep.Priced;
   aNode.Session := aStep.Session;
@@ -343,9 +348,6 @@ type
     Attempts: integer;
     DelayMs: Int64;
     Backoff: double;
-    /// of the last attempt which failed
-    FailKind: RawUtf8;
-    FailStatus: integer;
     procedure Run(aContext: TFlowContext);
   end;
 
@@ -445,9 +447,11 @@ begin
     wait := GetTickCount64 + wait;
     while GetTickCount64 < wait do
     begin
+      // the node was not executed: this attempt says nothing of the one
+      // before, whose failure stays in the journal
       if (aContext.Cancel <> nil) and
          aContext.Cancel.Cancelled then
-        EGraph.RaiseU('cancelled');
+        EGraphFailure.RaiseCancelled;
       SleepHiRes(10);
     end;
   end;
@@ -475,11 +479,15 @@ begin
       // a failure stays a failure in the journal, so that the next
       // execution tries again: its error output is followed by the runner
       try
+        // The running notification or the last sleep may have cancelled us.
+        if (run.Cancel <> nil) and run.Cancel.Cancelled then
+          EGraphFailure.RaiseCancelled;
         Kind.Execute(run);
       except
         on E: Exception do
         begin
-          FailureOf(E, FailKind, FailStatus);
+          // the journal keeps its sort with this attempt
+          FailureOf(E, aContext.ErrorKind, aContext.ErrorStatus);
           raise;
         end;
       end;
@@ -852,14 +860,20 @@ begin
                 with exec.Results[ready[i]] do
                 begin
                   Error := StringToUtf8(E.Message);
-                  if objs[n].OnErrorContinue then
+                  FailureOf(E, ErrorKind, ErrorStatus);
+                  if objs[n].OnErrorContinue and
+                     not ((aFlow.Cancel <> nil) and aFlow.Cancel.Cancelled) then
                   begin
-                    // what could not be prepared is a failure as another
+                    // what could not be prepared is a failure as another,
+                    // of a node which had no attempt
                     State := gnCompleted;
                     Route := ERROR_PORT;
                     Output := _ObjFast([
                       'message', Error,
-                      'node', Id]);
+                      'node', Id,
+                      'kind', ErrorKind,
+                      'status', ErrorStatus,
+                      'attempt', 0]);
                     TDocVariantData(outputs).AddValue('$' + Id, Output);
                   end
                   else
@@ -914,8 +928,9 @@ begin
                   State := gnBlocked;
               else
                 State := gnFailed;
-                ErrorKind := objs[i].FailKind;
-                ErrorStatus := objs[i].FailStatus;
+                // of its last attempt, as its journal has it
+                ErrorKind := flowResults[i].ErrorKind;
+                ErrorStatus := flowResults[i].ErrorStatus;
                 if objs[i].OnErrorContinue and
                    not ((aFlow.Cancel <> nil) and
                         aFlow.Cancel.Cancelled) then

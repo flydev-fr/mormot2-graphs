@@ -30,6 +30,7 @@ uses
   mormot.core.threads,
   mormot.orm.core,
   harness.dom.agent,
+  harness.dom.graph.value,
   harness.dom.flow;
 
 const
@@ -44,8 +45,8 @@ type
   TFlowContext = class
   protected
     fFlow: TFlow;
-    fKey, fPreviousError: RawUtf8;
-    fIndex, fAttempt: integer;
+    fKey, fPreviousError, fPreviousErrorKind: RawUtf8;
+    fIndex, fAttempt, fPreviousErrorStatus: integer;
     fCancel: ICancelToken;
     fHeld: double;
     fStep: TID;
@@ -59,6 +60,11 @@ type
     Priced: boolean;
     /// optional TOrmAgentSession identifier
     Session: TID;
+    /// of which sort the failure is, to be set before the exception is raised
+    // - only kept if the step fails; an EGraphFailure says it by itself
+    ErrorKind: RawUtf8;
+    /// the number which comes with ErrorKind, e.g. what a server answered
+    ErrorStatus: integer;
     property Flow: TFlow
       read fFlow;
     property Key: RawUtf8
@@ -72,6 +78,12 @@ type
     /// why the previous attempt failed, e.g. to be given to the model
     property PreviousError: RawUtf8
       read fPreviousError;
+    /// of which sort the failure of the previous attempt was, if it said so
+    property PreviousErrorKind: RawUtf8
+      read fPreviousErrorKind;
+    /// the number which came with PreviousErrorKind, or 0
+    property PreviousErrorStatus: integer
+      read fPreviousErrorStatus;
     /// may be nil
     property Cancel: ICancelToken
       read fCancel;
@@ -104,6 +116,11 @@ type
     State: TFlowState;
     Output: variant;
     Error: RawUtf8;
+    /// of which sort the failure of the last attempt is, if it said so - ''
+    // for a step which completed or was not executed
+    ErrorKind: RawUtf8;
+    /// the number which comes with ErrorKind, or 0
+    ErrorStatus: integer;
     /// true if the step was not executed, thanks to the journal
     Resumed: boolean;
     /// cost of the attempts of this call, or of the resumed one
@@ -471,8 +488,8 @@ function TFlow.DoStep(const aStep: TFlowStep; aIndex: integer): TFlowResult;
 var
   rec: TOrmFlowStep;
   ctx: TFlowContext;
-  reason, previous: RawUtf8;
-  attempt: integer;
+  reason, previous, previousKind: RawUtf8;
+  attempt, previousStatus: integer;
   start: Int64;
 begin
   Finalize(result);
@@ -499,6 +516,8 @@ begin
     result.State := fsSkipped;
     result.Priced := true;
     previous := '';
+    previousKind := '';
+    previousStatus := 0;
     attempt := 0;
     repeat
       inc(attempt);
@@ -517,6 +536,8 @@ begin
         ctx.fIndex := aIndex;
         ctx.fAttempt := attempt;
         ctx.fPreviousError := previous;
+        ctx.fPreviousErrorKind := previousKind;
+        ctx.fPreviousErrorStatus := previousStatus;
         ctx.fCancel := fCancel;
         ctx.Priced := true;
         rec.Flow := fID;
@@ -542,6 +563,17 @@ begin
             rec.Error := StringToUtf8(E.Message);
             if rec.Error = '' then
               rec.Error := ClassNameShort(E)^;
+            // what the step said of its failure, or what the failure says
+            if ctx.ErrorKind <> '' then
+            begin
+              rec.ErrorKind := ctx.ErrorKind;
+              rec.ErrorStatus := ctx.ErrorStatus;
+            end
+            else if E is EGraphFailure then
+            begin
+              rec.ErrorKind := EGraphFailure(E).Kind;
+              rec.ErrorStatus := EGraphFailure(E).Status;
+            end;
           end;
         end;
         rec.ElapsedMs := GetTickCount64 - start;
@@ -558,8 +590,12 @@ begin
                          ctx.Priced;
         result.State := rec.State;
         result.Error := rec.Error;
+        result.ErrorKind := rec.ErrorKind;
+        result.ErrorStatus := rec.ErrorStatus;
         result.Output := rec.Output;
         previous := rec.Error;
+        previousKind := rec.ErrorKind;
+        previousStatus := rec.ErrorStatus;
       finally
         ctx.Free;
         rec.Free;

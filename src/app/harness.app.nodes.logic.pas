@@ -259,7 +259,7 @@ begin
   begin
     if (aRun.Cancel <> nil) and
        aRun.Cancel.Cancelled then
-      EGraph.RaiseU('cancelled');
+      EGraphFailure.RaiseCancelled;
     SleepHiRes(10);
   end;
   aRun.Input('in', aRun.Output);

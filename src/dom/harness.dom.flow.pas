@@ -54,9 +54,9 @@ type
   TOrmFlowStep = class(TOrm)
   protected
     fFlow: TID;
-    fKey, fFingerprint, fError: RawUtf8;
+    fKey, fFingerprint, fError, fErrorKind: RawUtf8;
     fState: TFlowState;
-    fAttempt: integer;
+    fAttempt, fErrorStatus: integer;
     fOutput: variant;
     fUsd: double;
     fPriced: boolean;
@@ -84,6 +84,15 @@ type
       read fOutput write fOutput;
     property Error: RawUtf8
       read fError write fError;
+    /// of which sort the failure of this attempt is, as its step said it
+    // - '' if it did not fail, if its step did not say, and for an attempt
+    // which was stored before this was kept
+    property ErrorKind: RawUtf8 index 32
+      read fErrorKind write fErrorKind;
+    /// the number which comes with ErrorKind, e.g. what a server answered - 0
+    // if there is none
+    property ErrorStatus: integer
+      read fErrorStatus write fErrorStatus;
     /// cost of this attempt, even if it failed
     property Usd: double
       read fUsd write fUsd;
