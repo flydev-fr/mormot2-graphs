@@ -523,6 +523,9 @@ begin
     begin
       aAccess^.Owner := rec.Owner;
       aAccess^.Shared := rec.Shared;
+      aAccess^.GraphId := rec.IDValue;
+      aAccess^.Version := rec.Version;
+      aAccess^.HasDraft := rec.Draft <> '';
     end;
     if aDraft and
        (rec.Draft <> '') then

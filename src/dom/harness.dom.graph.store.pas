@@ -26,6 +26,10 @@ type
   TGraphAccess = record
     Owner: RawUtf8;
     Shared: boolean;
+    /// Read together with the live definition and its execution permissions.
+    GraphId: Int64;
+    Version: integer;
+    HasDraft: boolean;
   end;
   PGraphAccess = ^TGraphAccess;
 

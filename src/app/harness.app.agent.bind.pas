@@ -14,6 +14,8 @@ uses
   harness.dom.graph,
   harness.dom.graph.value,
   harness.dom.graph.store,
+  harness.dom.graph.kinds,
+  harness.app.graph.toolpolicy,
   harness.dom.agent.version,
   harness.app.agent.version,
   harness.app.swarm,
@@ -28,7 +30,73 @@ procedure BindAgents(aWriter: TAgentWriter; aSwarms: TSwarmWriter;
   const aAccess: TGraphAccess; const aUser: RawUtf8;
   aAllowed, aRecover: boolean; aRun: TOrmGraphRun);
 
+/// A tool is granted only for this execution and this user's private run.
+procedure BindAgentTools(const aGraphs: IGraphRepository; aRegistry: TNodeRegistry;
+  aGraph: TGraphDef; const aAccess: TGraphAccess; const aUser: RawUtf8;
+  aAllowed, aRecover: boolean; aRun: TOrmGraphRun);
+
 implementation
+
+procedure BindAgentTools(const aGraphs: IGraphRepository; aRegistry: TNodeRegistry;
+  aGraph: TGraphDef; const aAccess: TGraphAccess; const aUser: RawUtf8;
+  aAllowed, aRecover: boolean; aRun: TOrmGraphRun);
+var
+  i, j: PtrInt;
+  pins, tools, row, refs: variant;
+  why, scope, stamp: RawUtf8;
+  history, prior, tool: PDocVariantData;
+begin
+  scope := AgentRunScope(aUser);
+  for i := 0 to high(aGraph.Nodes) do
+    with aGraph.Nodes[i] do
+    begin
+      if not IdemPropNameU(Kind, 'agent') then
+        continue;
+      why := GraphToolPins(Params, pins);
+      if why <> '' then
+        EGraph.RaiseUtf8('Node [%] %', [Id, why]);
+      if _Safe(pins)^.Count = 0 then
+        continue;
+      if not aAllowed or aAccess.Shared or
+         (AgentRunScope(aAccess.Owner) <> scope) or
+         ((aRun.IDValue <> 0) and (aRun.AgentScope <> scope)) then
+        EGraph.RaiseU('Graph tools require a private run started by its owner');
+      tools := BindGraphTools(aGraphs, aRegistry, aUser, pins);
+      // A restart reads the user from the folded scope. The node stamp
+      // must stay the same even if the configured name had capitals.
+      GraphToolBinding := _ObjFast(['user', copy(scope, 2, MaxInt), 'tools', tools]);
+      stamp := Fingerprint([VariantSaveJson(tools)]);
+      row := aRun.AgentVersions;
+      if not _Safe(row)^.IsArray then
+        TDocVariant.NewFast(row, dvArray);
+      history := _Safe(row);
+      if aRecover then
+      begin
+        j := history^.Count - 1;
+        while j >= 0 do
+        begin
+          prior := _Safe(history^.Values[j]);
+          if (prior^.I['execution'] = aRun.Execution) and
+             (prior^.U['node'] = Id) and (prior^.U['kind'] = 'graphTools') then
+            break;
+          dec(j);
+        end;
+        if (j < 0) or (prior^.U['stamp'] <> stamp) then
+          EGraph.RaiseU('The graph tools changed while this run was interrupted');
+      end;
+      TDocVariant.NewFast(refs, dvArray);
+      for j := 0 to _Safe(tools)^.Count - 1 do
+      begin
+        tool := _Safe(_Safe(tools)^.Values[j]);
+        _Safe(refs)^.AddItem(_ObjFast(['graph', tool^.U['graph'],
+          'version', tool^.I['version'], 'name', tool^.U['name']]));
+      end;
+      history^.AddItem(_ObjFast(['execution', aRun.Execution + 1,
+        'node', Id, 'kind', 'graphTools', 'tools', refs, 'stamp', stamp]));
+      aRun.AgentScope := scope;
+      aRun.AgentVersions := row;
+    end;
+end;
 
 procedure BindAgents(aWriter: TAgentWriter; aSwarms: TSwarmWriter;
   aGraph: TGraphDef;

@@ -179,6 +179,9 @@ function ToText(aState: TGraphNodeState): RawUtf8; overload;
 
 implementation
 
+uses
+  harness.app.graph.toolpolicy;
+
 const
   NODE_TXT: array[TGraphNodeState] of RawUtf8 = (
     'pending', 'running', 'completed', 'failed', 'skipped', 'blocked');
@@ -462,6 +465,8 @@ begin
     run.Params := DetachedCopy(Params);
     if Owner.Graph.Nodes[Index].AgentStamp <> '' then
       run.AgentDefinition := DetachedCopy(Owner.Graph.Nodes[Index].AgentDefinition);
+    if _Safe(Owner.Graph.Nodes[Index].GraphToolBinding)^.IsObject then
+      run.GraphToolBinding := DetachedCopy(Owner.Graph.Nodes[Index].GraphToolBinding);
     run.Inputs := DetachedCopy(Inputs);
     run.RunInput := DetachedCopy(Owner.Input);
     run.Cancel := aContext.Cancel;
@@ -707,6 +712,17 @@ var
       (TrimU(_Safe(aGraph.Nodes[aIndex].Params)^.U['outputSchema']) <> '');
     for f := 0 to high(aInfo.Fields) do
     begin
+      // A graph capability is literal. Only the binding made by the
+      // service can supply it. Do not expand a name from the input.
+      if (aInfo.Id = 'agent') and (aInfo.Fields[f].Name = 'graphTools') then
+      begin
+        if not _Safe(aGraph.Nodes[aIndex].GraphToolBinding)^.IsObject and
+           ((GraphToolPins(aGraph.Nodes[aIndex].Params, value) <> '') or
+            (_Safe(value)^.Count <> 0)) then
+          EGraph.RaiseU('Graph tools require a private run started by its owner');
+        VarClear(value);
+        continue;
+      end;
       // Old inline steps must keep the fingerprint they were paid for.
       if aInfo.Id = 'agent' then
         if AgentOutputField(aInfo.Fields[f].Name) then
@@ -879,6 +895,9 @@ begin
               stamp := objs[n].Kind.Stamp(objs[n].Params);
               if aGraph.Nodes[ready[i]].AgentStamp <> '' then
                 stamp := Fingerprint([stamp, aGraph.Nodes[ready[i]].AgentStamp]);
+              if _Safe(aGraph.Nodes[ready[i]].GraphToolBinding)^.IsObject then
+                stamp := Fingerprint([stamp,
+                  VariantSaveJson(aGraph.Nodes[ready[i]].GraphToolBinding)]);
             except
               on E: Exception do
               begin

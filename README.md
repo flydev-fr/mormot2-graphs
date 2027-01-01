@@ -199,6 +199,68 @@ Sharing the graph does not grant access to existing private runs. Start a new ru
 the first private reference to an inline graph. Subgraphs, failure handlers and unattended
 server triggers cannot select a private agent.
 
+## Graphs as agent tools
+
+An inline `agent` node can call a graph synchronously. The model sees the
+published tool name, description and input schema. The caller chooses the
+graph and version before the run. The model supplies only the arguments.
+
+1. Save a graph such as `lookup` with a manual trigger. Its input is the JSON
+   object supplied by the model. End with a node that returns the public
+   result, for example a `compose` node returning `{"total":7309}`.
+2. Publish the contract in the graph's `settings.graphTool`, as shown below.
+   Use the [structured result](#structured-agent-results) schema subset and
+   close the input and output objects with `additionalProperties: false`.
+3. Save the graph, publish any draft and approve any agent changes. Enable
+   `LetAgentsRun('lookup', true)` as a user. Read the current version from
+   `Load('lookup')`.
+4. In a separate private graph, set **Graph tools** on an inline provider
+   agent to `[{"graph":"lookup","version":1}]`, replacing 1 with the
+   version you read. Start it as its owner.
+
+```json
+{
+  "graphTool": {
+    "name": "lookup_invoice",
+    "description": "Look up the total for an invoice by its integer id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"id": {"type": "integer"}},
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {"total": {"type": "integer"}},
+      "required": ["total"],
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+A node can list up to 16 graphs. Tool names begin with a lowercase ASCII
+letter and use lowercase letters, digits and underscores, up to 48 characters.
+Each attempt allows up to 64 calls, with at most 64 KiB each for arguments
+and result. These limits apply alongside the model turn and spending limits.
+
+The service checks the target before starting and again at each call. A
+different version, a pending draft, revoked permission or lost access blocks
+the call. Update the pin after reviewing a change. The target must belong to
+the caller or be shared. The tool cannot call another graph, agent or team.
+The target cannot use MCP or a failure handler. A graph tool cannot be combined with a program, an MCP server or a catalogue
+reference on the same node. An agent starting a graph through MCP cannot
+obtain these tools. Its existing `run_graph` tool remains asynchronous.
+
+Each call runs inside the calling step, including with `MaxRuns = 1`. It
+shares cancellation, the flow budget and the host restrictions on secrets.
+Child events identify the parent and graph. Only the user can answer an
+approval on the parent run. On retry, the same call in the same position
+with the same arguments can reuse completed steps in its journal. The
+usual cache settings of the child steps still apply. A new run starts
+a separate journal. Validate the public result carefully. A tool whose
+output fails validation may already have performed its actions.
+
 ## Teams of agents
 
 A `swarm` is a private, versioned team. A graph starts one entry point. Each member

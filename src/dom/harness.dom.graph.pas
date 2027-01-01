@@ -43,6 +43,8 @@ type
     Params: variant;
     /// bound by the launcher, never read from or written to graph JSON
     AgentDefinition: variant;
+    /// Tools admitted at launch. Never read from, or written to, graph JSON.
+    GraphToolBinding: variant;
     AgentStamp: RawUtf8;
     /// where an editor draws it: never read by the execution
     Layout: variant;

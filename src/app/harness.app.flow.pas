@@ -52,6 +52,8 @@ type
     fStep: TID;
     fFingerprint: RawUtf8;
   public
+    /// Optional limit of this attempt, shared by a model and its tools.
+    MaxUsd: double;
     /// the JSON result to be stored
     Output: variant;
     /// cost of this execution - kept even if the step failed
@@ -65,6 +67,7 @@ type
     ErrorKind: RawUtf8;
     /// the number which comes with ErrorKind, e.g. what a server answered
     ErrorStatus: integer;
+    function LeftUsd: double;
     property Flow: TFlow
       read fFlow;
     property Key: RawUtf8
@@ -347,6 +350,25 @@ function TFlowContext.InterruptedSince: Int64;
 begin
   result := fFlow.fRepository.InterruptedSince(fFlow.fID, fKey, fFingerprint,
     fStep);
+end;
+
+function TFlowContext.LeftUsd: double;
+var
+  left: double;
+begin
+  result := fFlow.LeftUsd;
+  if MaxUsd <= 0 then
+    exit;
+  fFlow.fSafe.Lock;
+  try
+    left := MaxUsd - fHeld;
+  finally
+    fFlow.fSafe.UnLock;
+  end;
+  if left <= MaxUsd * 1e-15 then
+    left := 0;
+  if left < result then
+    result := left;
 end;
 
 procedure TFlowContext.Spending(aUsd: double);

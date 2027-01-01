@@ -594,6 +594,11 @@ begin
     BindAgents(fAgentWriter, fSwarmWriter, job.Graph, access, aUser,
       (aCaller = gcUser) and ((aUser <> '') or not fRemote),
       aSame, rec);
+    BindAgentTools(fDatabase.Graphs, fRegistry, job.Graph, access, aUser,
+      (aCaller = gcUser) and (aOrigin = '') and not job.ToApprove and
+      ((aUser <> '') or not fRemote) and
+      (_Safe(aInput)^.GetValueIndex(TRIGGER_MEMBER) < 0) and
+      (_Safe(rec.Input)^.GetValueIndex(TRIGGER_MEMBER) < 0), aSame, rec);
     job.Target := aNode;
     fLock.Lock;
     try

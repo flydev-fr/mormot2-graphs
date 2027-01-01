@@ -85,6 +85,7 @@ type
   TAgentNode = class(TNodeKind, IFieldChoices, INodeCheck, IAgentSetup)
   protected
     fStage: TAgentStage;
+    fRegistry: TNodeRegistry;
     fHttp: IHttpPort;
     fDefaultKind, fDefaultUrl, fDefaultKeyEnv: RawUtf8;
     fOnProgramState: TOnAgentProgramState;
@@ -127,6 +128,7 @@ type
     // which names a server fails
     property OnTools: TOnAgentTools
       read fOnTools write fOnTools;
+    property Registry: TNodeRegistry read fRegistry write fRegistry;
     property OnChoices: TOnAgentChoices
       read fOnChoices write fOnChoices;
     /// set by who can run programs - without it, an agent which names one
@@ -180,6 +182,10 @@ function AgentContractOf(const aParams: variant;
 
 
 implementation
+
+uses
+  harness.app.graph.toolpolicy,
+  harness.app.agent.graphtool;
 
 const
   PROGRAMS: array[0..2] of RawUtf8 = ('claude', 'codex', 'agy');
@@ -319,7 +325,7 @@ begin
   When(AGENT_REF + '!=', [AGENT_REF_VERSION]);
   When(INLINE_ONLY, ['model', 'system', 'maxUsd', 'write', 'program',
     'mcpUrl']);
-  When(INLINE_ONLY + ' & program=the provider', ['provider', 'maxTurns']);
+  When(INLINE_ONLY + ' & program=the provider', ['provider', 'maxTurns', 'graphTools']);
   When(INLINE_ONLY + ' & program=claude|codex|agy', ['account']);
   When(INLINE_ONLY +
     ' & program=the provider & provider=openai compatible|anthropic',
@@ -346,6 +352,8 @@ begin
     'Where the model runs: "the provider" calls an API with the Provider, its address and the name of the stored secret which has its key; a program of this computer; or a model file of this computer.',
     '',
     'Model is the name its provider gives it. A provider has no default model: the graph is refused without one. Which providers have a key here, and which models they have, is only known by the user: ask for the name of the model, never invent one. A program (claude, codex, agy) uses its own model when none is named.',
+    '',
+    'Graph tools names the graphs this model may call, for example [{"graph":"lookup","version":1}]. Each needs a published tool contract and permission to run for agents. The graph runs as part of this step. Use a private graph without a program or an MCP server.',
     '',
     'With the address of a MCP server, "Tools it may call" is needed too: the names of its tools, separated by commas. The agent only gets these.',
     '',
@@ -380,6 +388,7 @@ begin
   AddField('localModel', 'File of the model', nfLookup);
   AddField('localDevice', 'Computes on', nfChoice, 'cpu',
     'cpu,gpu');
+  AddField('graphTools', 'Graph tools (JSON list of graphs and versions)', nfRaw);
   AddField('mcpUrl', 'Tools: address of a MCP server', nfUrl);
   AddField('mcpCredential', 'Credential of this server', nfCredential);
   AddField('mcpTools', 'Tools it may call', nfLookups);
@@ -597,6 +606,7 @@ var
   policy: TAgentOutputPolicy;
   version: integer;
   own, local: boolean;
+  pins: variant;
 
   function Has(const aName: RawUtf8): boolean;
   begin
@@ -607,7 +617,14 @@ begin
   result := nil;
   // a contract is never a template: all of it is sure before a run
   refused := AgentContractOf(aParams, policy);
+  why := GraphToolPins(aParams, pins);
+  if why <> '' then
+    AddRawUtf8(result, why);
   why := AgentRefOf(aParams, ref, version);
+  if (_Safe(pins)^.Count > 0) and
+     ((ref <> '') or Has('mcpUrl') or
+      (Has('program') and (ParamOf(aParams, 'program') <> 'the provider'))) then
+    AddRawUtf8(result, 'needs an inline provider without MCP for graph tools');
   if (why <> '') or
      (ref <> '') then
   begin
@@ -872,6 +889,14 @@ begin
     if TrimU(aRun.Param('mcpCredential')) <> '' then
       EGraph.RaiseUtf8('Node [%]: a program can not be given the credential ' +
         'of a server of tools', [aRun.NodeId]);
+  end;
+  if _Safe(aRun.GraphToolBinding)^.IsObject then
+  begin
+    if (prog <> '') or (TrimU(aRun.Param('mcpUrl')) <> '') or
+       (fRegistry = nil) then
+      EGraph.RaiseU('Graph tools require an inline provider without MCP');
+    TFlowContext(aRun.Host).MaxUsd := def.Limits.MaxUsd;
+    def.Tools := GraphToolbox(aRun, fRegistry);
   end;
   // the tools of a server: only the ones which are named
   server := TrimU(aRun.Param('mcpUrl'));

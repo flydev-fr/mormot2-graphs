@@ -512,15 +512,18 @@ begin
     owner := user
   else
   begin
-    // A new graph with private references belongs to its author, even
-    // when an administrator creates it.
+    // The first save of a caller or tool fixes its owner even for admins.
+    if _Safe(aGraph)^.O['settings']^.O['graphTool']^.IsObject then
+      owner := user;
     nodes := _Safe(aGraph)^.A['nodes'];
     for i := 0 to nodes^.Count - 1 do
     begin
       node := _Safe(nodes^.Values[i]);
       if IdemPropNameU(node^.U['kind'], 'swarm') or
          (IdemPropNameU(node^.U['kind'], 'agent') and
-          (TrimU(node^.O['params']^.U['agentRef']) <> '')) then
+          ((TrimU(node^.O['params']^.U['agentRef']) <> '') or
+           ((TrimU(node^.O['params']^.U['graphTools']) <> '') or
+            (node^.O['params']^.A['graphTools']^.Count > 0)))) then
         owner := user;
     end;
   end;
@@ -622,6 +625,8 @@ end;
 
 procedure TGraphGate.LetAgentsRun(const aName: RawUtf8; aAllowed: boolean);
 begin
+  if fForAgents then
+    EGraph.RaiseU('Only a user can let agents run a graph');
   Need(aName);
   fService.LetAgentsRun(aName, aAllowed);
 end;
@@ -705,6 +710,8 @@ end;
 function TGraphGate.StartDraft(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin
+  if fForAgents then
+    EGraph.RaiseU('An agent starts a graph with StartByAgent');
   if aRun <> 0 then
     NeedRun(aRun);
   result := fService.StartAs(Need(aName), aName, aInput, aRun, '', true);
@@ -718,6 +725,8 @@ end;
 function TGraphGate.Start(const aName: RawUtf8; const aInput: variant;
   aRun: Int64): Int64;
 begin
+  if fForAgents then
+    EGraph.RaiseU('An agent starts a graph with StartByAgent');
   if aRun <> 0 then
     NeedRun(aRun);
   result := fService.StartAs(Need(aName), aName, aInput, aRun, '', false);
@@ -726,6 +735,8 @@ end;
 function TGraphGate.StartUpTo(const aName: RawUtf8; const aInput: variant;
   aRun: Int64; const aNode: RawUtf8): Int64;
 begin
+  if fForAgents then
+    EGraph.RaiseU('An agent starts a graph with StartByAgent');
   if aRun <> 0 then
     NeedRun(aRun);
   result := fService.StartAs(Need(aName), aName, aInput, aRun, aNode, true);
@@ -750,6 +761,8 @@ end;
 procedure TGraphGate.Decide(aRun: Int64; const aNode: RawUtf8;
   aApproved: boolean; const aNote: RawUtf8);
 begin
+  if fForAgents then
+    EGraph.RaiseU('Only a user can answer an approval');
   NeedRun(aRun);
   fService.Decide(aRun, aNode, aApproved, aNote);
 end;

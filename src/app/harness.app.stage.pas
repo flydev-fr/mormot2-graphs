@@ -234,7 +234,7 @@ end;
 
 function TStepMeter.Left: double;
 begin
-  result := fContext.Flow.LeftUsd;
+  result := fContext.LeftUsd;
 end;
 
 function TAgentStage.HasProvider: boolean;

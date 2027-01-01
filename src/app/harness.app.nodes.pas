@@ -79,6 +79,7 @@ begin
   if aStage <> nil then
   begin
     agent := TAgentNode.Create(aStage);
+    agent.Registry := aRegistry;
     agent.OnProgram := aPrograms;
     agent.OnClient := aClients;
     agent.OnModels := aModels;

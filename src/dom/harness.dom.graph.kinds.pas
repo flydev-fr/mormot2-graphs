@@ -98,6 +98,8 @@ type
     NodeId: RawUtf8;
     /// approved catalogue content, separate from the graph's parameters
     AgentDefinition: variant;
+    /// Tools admitted at launch. Never read from, or written to, graph JSON.
+    GraphToolBinding: variant;
     /// object with one value per parameter, templates being replaced
     Params: variant;
     /// object with one value per input port which received something

@@ -67,6 +67,10 @@ type
       const aFlows: IFlowRepository; aRegistry: TNodeRegistry); reintroduce;
     procedure Execute(aRun: TNodeRun); override;
     function Stamp(const aParams: variant): RawUtf8; override;
+    property Graphs: IGraphRepository read fGraphs;
+    /// Execute the exact definition just admitted by the tool policy.
+    function RunTool(aRun: TNodeRun; aDef: TGraphDef;
+      const aGraph, aCallKey: RawUtf8; const aInput: variant): variant;
   end;
 
 
@@ -248,7 +252,7 @@ var
   final: boolean;
   given: variant;
   parent: TFlow;
-  left: double;
+  left, limit: double;
 begin
   // what started the caller is not what starts this graph
   given := DetachedCopy(aInput);
@@ -260,7 +264,7 @@ begin
     runner.Secrets := aRun.Secrets;
     // what is left of the budget of the caller is the budget of this graph
     parent := TFlowContext(aRun.Host).Flow;
-    left := parent.LeftUsd;
+    left := TFlowContext(aRun.Host).LeftUsd;
     // what is spent here is told to the caller as it comes
     flow.Outer := TFlowContext(aRun.Host);
     if left < NO_FLOW_LIMIT then
@@ -270,6 +274,12 @@ begin
           [aGraph, parent.MaxUsd]);
       // its own limit counts what its previous executions cost
       flow.MaxUsd := flow.SpentUsd + left;
+    end;
+    if _Safe(aRun.GraphToolBinding)^.IsObject then
+    begin
+      limit := GetExtended(pointer(_Safe(aDef.Settings)^.U[GRAPH_MAX_USD]));
+      if (limit > 0) and ((flow.MaxUsd <= 0) or (limit < flow.MaxUsd)) then
+        flow.MaxUsd := limit;
     end;
     if aFollow = nil then
       results := runner.Execute(aDef, flow, given)
@@ -315,6 +325,34 @@ begin
   finally
     flow.Free;
     runner.Free;
+  end;
+end;
+
+function TSubGraphNode.RunTool(aRun: TNodeRun; aDef: TGraphDef;
+  const aGraph, aCallKey: RawUtf8; const aInput: variant): variant;
+var
+  owner: TObject;
+  id, journal: RawUtf8;
+  follow: TSubFollower;
+begin
+  if not (aRun.Host is TFlowContext) or
+     not CurrentGraphNode(owner, id) or
+     not (owner is TGraphOwner) or
+     TGraphOwner(owner).ToApprove or
+     (owner is TSubFollower) or (id <> aRun.NodeId) then
+    EGraph.RaiseU('A graph tool needs an approved parent run');
+  follow := TSubFollower.Create;
+  try
+    follow.Owner := TGraphOwner(owner);
+    follow.Graph := aGraph;
+    follow.Item := -1;
+    // Two calls to the same graph must not answer each other's questions.
+    follow.Parent := FormatUtf8('%/%/%', [id, aGraph, aCallKey]);
+    journal := FormatUtf8('%/%/@tool/%',
+      [TFlowContext(aRun.Host).Flow.Name, id, aCallKey]);
+    result := RunOne(aRun, aDef, aGraph, journal, aInput, follow);
+  finally
+    follow.Free;
   end;
 end;
 
