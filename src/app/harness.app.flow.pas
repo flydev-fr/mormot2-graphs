@@ -429,6 +429,9 @@ begin
   fSafe.Lock;
   try
     result := fMaxUsd - fSpent - fHeld;
+    // A rounding remainder must not authorize one more request.
+    if (result > 0) and (result <= fMaxUsd * 1e-15) then
+      result := 0;
   finally
     fSafe.UnLock;
   end;

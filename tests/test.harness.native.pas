@@ -18,11 +18,15 @@ uses
   mormot.ai.llm,
   mormot.ai.llm.types,
   mormot.ai.llm.sse,
+  mormot.ai.agent,
   harness.dom.tree,
   harness.dom.agent,
   harness.dom.surface,
   harness.dom.bench,
+  harness.app.tools,
   harness.app.session,
+  harness.app.agent.context,
+  harness.app.agent.factory,
   harness.app.native,
   harness.app.improve.result,
   harness.app.report,
@@ -47,6 +51,17 @@ type
     function Config: TLlmProviderConfig;
   end;
 
+  /// a tool which is not one of the files
+  TOneTool = class(TInterfacedObject, ILlmToolbox)
+  protected
+    fTools: TLlmToolDynArray;
+  public
+    Calls: integer;
+    constructor Create(const aName: RawUtf8);
+    function List: TLlmToolDynArray;
+    function Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+  end;
+
   TTestNative = class(TSynTestCase)
   protected
     fConfig: THarnessConfig;
@@ -55,12 +70,17 @@ type
     procedure Refused(const aJson: RawUtf8);
   published
     procedure HarnessAgent;
+    procedure AgentFactory;
     procedure Trajectory;
     procedure Verdicts;
     procedure Configuration;
     procedure WholeLoop;
     procedure PythonSyntax;
   end;
+
+/// a harness with an always-on text, a skill and a sub-agent - result is
+// owned by the caller
+function NewTestHarness: TFileTree;
 
 
 implementation
@@ -171,21 +191,175 @@ begin
   FreeAndNil(fConfig);
 end;
 
+function NewTestHarness: TFileTree;
+begin
+  result := TFileTree.Create;
+  result.Write('systemprompt.md', 'You are a clerk.');
+  result.Write('skills/sum/SKILL.md',
+    '---'#10'name: sum'#10'description: adds numbers'#10'---'#10'SECRET BODY');
+  result.Write('sub_agents/bob/AGENT.md',
+    '---'#10'mode: subagent'#10'description: reads a lot'#10'---'#10'Read.');
+end;
+
+
+{ TOneTool }
+
+constructor TOneTool.Create(const aName: RawUtf8);
+begin
+  inherited Create;
+  SetLength(fTools, 1);
+  fTools[0].Name := aName;
+  fTools[0].Description := 'Looks something up.';
+  fTools[0].ParametersJson := '{"type":"object","properties":{}}';
+end;
+
+function TOneTool.List: TLlmToolDynArray;
+begin
+  result := fTools;
+end;
+
+function TOneTool.Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+begin
+  inc(Calls);
+  result := 'found';
+end;
+
+
+procedure TTestNative.AgentFactory;
+var
+  tree: TFileTree;
+  factory: TAgentFactory;
+  context: IAgentExecutionContext;
+  inputs: TAgentInputs;
+  client: ILlmClient;
+  a, sub: TAgent;
+  limits: TAgentLimits;
+  tools: TLlmToolDynArray;
+  body: RawByteString;
+begin
+  FillCharFast(limits, SizeOf(limits), 0);
+  limits.MaxTurns := 7;
+  tree := NewTestHarness;
+  factory := TAgentFactory.Create;
+  try
+    // a harness has no sub-agent unless they are allowed
+    inputs := AgentInputs('w', 'm');
+    inputs.Harness := tree;
+    context := factory.NewContext([wrRead], limits, nil);
+    try
+      factory.NewAgent(inputs, context).Free;
+      Check(false, 'should raise');
+    except
+      on E: Exception do
+        Check(E.InheritsFrom(EAgent));
+    end;
+    CheckEqual(context.Workspace.Count, 0, 'a refusal leaves no files');
+    // the same text as anywhere else, and only the agent has what was added
+    inputs.AllowSubAgents := true;
+    inputs.Tools := TOneTool.Create('lookup');
+    client := TScriptedClient.Create;
+    inputs.Client := client;
+    context.Workspace.Write('in', 'x');
+    a := factory.NewAgent(inputs, context);
+    try
+      CheckEqual(a.SystemPrompt, HarnessPrompt(tree));
+      CheckEqual(a.Limits.MaxTurns, 7);
+      Check(a.Client = client);
+      tools := a.Tools;
+      CheckEqual(length(tools), 5, 'the files, what was added, the sub-agents');
+      if length(tools) = 5 then
+      begin
+        CheckEqual(tools[0].Name, 'list_files');
+        CheckEqual(tools[3].Name, 'lookup');
+        CheckEqual(tools[4].Name, DELEGATE_TOOL);
+      end;
+      sub := a.SubAgent('bob');
+      Check(sub <> nil);
+      if sub <> nil then
+      begin
+        Check(sub.Client = client, 'answered by the same one');
+        CheckEqual(sub.Limits.MaxTurns, 7);
+        CheckEqual(sub.Model, 'm');
+        tools := sub.Tools;
+        CheckEqual(length(tools), 3, 'only the files');
+      end;
+      // the harness is beside the files, and is not the one which was given
+      Check(context.Workspace.Exists('skills/sum/SKILL.md'));
+      context.Workspace.Write('systemprompt.md', 'changed');
+      Check(tree.Read('systemprompt.md', body));
+      Check(body = 'You are a clerk.');
+      context.Unmount;
+      CheckEqual(RawUtf8ArrayToCsv(context.Workspace.Paths), 'in');
+    finally
+      a.Free;
+    end;
+    // a file of the work is never replaced: nothing is copied
+    context := factory.NewContext([wrRead], limits, nil);
+    context.Workspace.Write('systemprompt.md', 'mine');
+    try
+      context.Mount(tree);
+      Check(false, 'should raise');
+    except
+      on E: Exception do
+        Check(E.InheritsFrom(EAgent));
+    end;
+    CheckEqual(context.Workspace.Count, 1);
+    // nor one which only differs by its case
+    context := factory.NewContext([wrRead], limits, nil);
+    context.Workspace.Write('SKILLS/note.md', 'mine');
+    try
+      context.Mount(tree);
+      Check(false, 'should raise');
+    except
+      on E: Exception do
+        Check(E.InheritsFrom(EFileTree));
+    end;
+    CheckEqual(context.Workspace.Count, 1);
+    // commands need something which runs them
+    context := nil;
+    try
+      context := factory.NewContext([wrRead, wrRun], limits, nil);
+      Check(false, 'should raise');
+    except
+      on E: Exception do
+        Check(E.InheritsFrom(EAgent));
+    end;
+    // a harness is all its agent is told
+    inputs.SystemPrompt := 'And this.';
+    try
+      TAgentFactory.Build(inputs, nil, limits).Free;
+      Check(false, 'should raise');
+    except
+      on E: Exception do
+        Check(E.InheritsFrom(EAgent));
+    end;
+    // with no harness, nothing is added to what was written
+    inputs := AgentInputs('w', 'm');
+    inputs.SystemPrompt := 'Just this.';
+    a := TAgentFactory.Build(inputs, nil, limits);
+    try
+      CheckEqual(a.SystemPrompt, 'Just this.');
+      CheckEqual(length(a.Tools), 0);
+    finally
+      a.Free;
+    end;
+  finally
+    factory.Free;
+    tree.Free;
+  end;
+end;
+
 procedure TTestNative.HarnessAgent;
 var
   tree: TFileTree;
   a: TAgent;
   tools: TLlmToolDynArray;
 begin
-  tree := TFileTree.Create;
+  tree := NewTestHarness;
   try
-    tree.Write('systemprompt.md', 'You are a clerk.');
-    tree.Write('skills/sum/SKILL.md',
-      '---'#10'name: sum'#10'description: adds numbers'#10'---'#10'SECRET BODY');
-    tree.Write('sub_agents/bob/AGENT.md',
-      '---'#10'mode: subagent'#10'description: reads a lot'#10'---'#10'Read.');
     a := CreateHarnessAgent(tree, nil, AgentOptions('m'));
     try
+      CheckEqual(a.SystemPrompt, HarnessPrompt(tree));
       Check(StartWithExact(a.SystemPrompt, 'You are a clerk.'));
       Check(PosEx('- sum (skills/sum/SKILL.md): adds numbers', a.SystemPrompt) > 0);
       Check(PosEx('SECRET BODY', a.SystemPrompt) = 0, 'on demand');

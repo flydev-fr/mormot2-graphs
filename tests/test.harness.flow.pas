@@ -17,16 +17,23 @@ uses
   mormot.orm.core,
   mormot.ai.llm.types,
   mormot.ai.llm,
+  mormot.ai.agent,
   harness.dom.tree,
   harness.dom.agent,
   harness.dom.flow,
+  harness.dom.bench,
+  harness.dom.surface,
+  harness.dom.prompts,
   harness.dom.graph.value,
   harness.app.tools,
   harness.app.session,
+  harness.app.agent.factory,
   harness.app.flow,
   harness.app.stage,
+  harness.app.native,
   harness.infra.store.orm,
-  test.harness.agent;
+  test.harness.agent,
+  test.harness.native;
 
 type
   TTestFlow = class(TSynTestCase)
@@ -50,6 +57,7 @@ type
     procedure OnNested(aContext: TFlowContext);
     procedure OnSameKey(aContext: TFlowContext);
     procedure OnAgent(aContext: TFlowContext);
+    procedure OnHarness(aContext: TFlowContext);
     procedure OnFailKind(aContext: TFlowContext);
     procedure OnFailGraph(aContext: TFlowContext);
     procedure OnFailThenCancel(aContext: TFlowContext);
@@ -65,6 +73,11 @@ type
     procedure FailureKinds;
     procedure Nesting;
     procedure AgentSteps;
+    procedure ParallelHarness;
+    procedure AgentHarnessParity;
+    procedure AgentHarnessIsolation;
+    procedure AgentHarnessPolicy;
+    procedure AgentHarnessFingerprint;
     procedure Ranking;
     procedure Fingerprints;
   end;
@@ -346,6 +359,8 @@ begin
     r := f.TryStep('c', '', OnDouble);
     Check(r.State = fsSkipped);
     CheckEqual(r.Error, 'budget exhausted');
+    f.MaxUsd := 1.0000000000000002;
+    CheckSame(f.LeftUsd, 0, 1e-20);
     Check(f.TryStep('a', '', OnDouble).Resumed, 'finished steps are free');
     CheckEqual(fExecuted, 2);
     CheckEqual(StepCount(f), 2);
@@ -598,6 +613,9 @@ begin
     Check(r.Resumed);
     CheckEqual(AgentStageResult(r.Output).Tree, out1.Tree);
     CheckEqual(script.Count, 4);
+    // with no harness, the agent is told what was written and nothing else
+    CheckEqual(script.Request(0).Messages[0].Content, 'You write.');
+    CheckEqual(length(script.Request(0).Tools), 6);
     // another prompt is another work
     CheckNotEqual(AgentFingerprint(fDef, 'work', fTree),
       AgentFingerprint(fDef, 'work harder', fTree));
@@ -607,6 +625,379 @@ begin
     fStage.Free;
     runner.Free;
   end;
+end;
+
+procedure TTestFlow.OnHarness(aContext: TFlowContext);
+var
+  def: TAgentStageDef;
+  script: TScriptedClient;
+begin
+  def := fDef;
+  script := TScriptedClient.Create;
+  def.Client := script;
+  script.Call('delegate', '{"agent":"bob","task":"write"}');
+  script.Call('write_file', FormatUtf8('{"path":"out","content":"%"}',
+    [aContext.Index]));
+  script.Say('written');
+  script.Say('done');
+  fStage.Execute(aContext, def, 'work', fTree);
+end;
+
+procedure TTestFlow.ParallelHarness;
+var
+  runner: TAgentRunner;
+  f: TFlow;
+  tree: TFileTree;
+  steps: TFlowStepDynArray;
+  runs: TFlowResultDynArray;
+  body: RawByteString;
+  i: PtrInt;
+begin
+  // Only each step knows its client. Both children write the same path.
+  runner := TAgentRunner.Create(nil);
+  runner.Prices.Add('*', 1, 10);
+  fStage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  f := TFlow.Create(fDb.Flows, 'parallel');
+  tree := TFileTree.Create;
+  try
+    fDef := AgentStageDef('worker', 'm', '');
+    fDef.AllowSubAgents := true;
+    tree.Write('systemprompt.md', 'Delegate.');
+    tree.Write('sub_agents/bob/AGENT.md', 'Write.');
+    fDef.HarnessTree := fDb.Trees.SaveTree(tree);
+    tree.Clear;
+    tree.Write('in', 'input');
+    fTree := fDb.Trees.SaveTree(tree);
+    SetLength(steps, 2);
+    for i := 0 to high(steps) do
+      steps[i] := FlowStep(FormatUtf8('worker%', [i]), '', OnHarness);
+    runs := f.Parallel(steps, 2);
+    for i := 0 to high(runs) do
+      if CheckFailed(runs[i].State = fsCompleted, runs[i].Error) then
+        continue
+      else
+      begin
+        Check(fDb.Trees.LoadTree(AgentStageResult(runs[i].Output).Tree, tree));
+        CheckEqual(RawUtf8ArrayToCsv(tree.Paths), 'in,out');
+        Check(tree.Read('out', body));
+        CheckEqual(RawUtf8(body), Int32ToUtf8(i));
+      end;
+    Check(fDb.Trees.LoadTree(fTree, tree));
+    CheckEqual(tree.Count, 1);
+    Check(fDb.Trees.LoadTree(fDef.HarnessTree, tree));
+    CheckEqual(tree.Count, 2);
+  finally
+    tree.Free;
+    f.Free;
+    fStage.Free;
+    runner.Free;
+  end;
+end;
+
+procedure TTestFlow.AgentHarnessParity;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  executor: TAgentExecutor;
+  bench: TAgentWorkbench;
+  keep: IWorkbench;
+  task: TAgentTask;
+  skills, tree, given: TFileTree;
+  rollout: TRollout;
+  options: TAgentOptions;
+  f: TFlow;
+  r: TFlowResult;
+  a, b: TLlmChatRequest;
+  i, j: PtrInt;
+begin
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  executor := TAgentExecutor.Create(runner, fDb.Trees, fDb.Sessions);
+  fStage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  skills := NewTestHarness;
+  given := skills.Clone;
+  tree := TFileTree.Create;
+  rollout := TRollout.Create('base1', 'run');
+  f := TFlow.Create(fDb.Flows, 'x');
+  try
+    options := AgentOptions('m');
+    options.Limits.MaxTurns := 9;
+    options.Limits.MaxTokens := 77;
+    bench := TAgentWorkbench.Create('b', executor, options, options,
+      WorkPrompts('write'));
+    keep := bench;
+    task := TAgentTask.Create('t', 'd', 'work');
+    task.Files.Write('in', 'x');
+    bench.Add(task);
+    // the same model answers the same way to both
+    for i := 1 to 2 do
+    begin
+      script.Call(DELEGATE_TOOL, '{"agent":"bob","task":"read in"}');
+      script.Say('read');
+      script.Say('done');
+    end;
+    // a task of the workbench
+    keep.Execute('t', skills, rollout, nil);
+    CheckEqual(script.Count, 3);
+    Check(skills.Equals(given), 'a harness is only read');
+    CheckEqual(RawUtf8ArrayToCsv(rollout.Files.Paths), 'answer.md',
+      'a harness is never a result');
+    // and a step of a flow, from the same harness once stored
+    fDef := AgentStageDef('worker', 'm', '');
+    fDef.Limits := options.Limits;
+    fDef.HarnessTree := fDb.Trees.SaveTree(skills);
+    fDef.AllowSubAgents := true;
+    tree.Write('in', 'x');
+    fTree := fDb.Trees.SaveTree(tree);
+    r := f.TryStep('w', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsCompleted, r.Error);
+    CheckEqual(script.Count, 6);
+    if script.Count = 6 then
+    begin
+      CheckEqual(script.Request(0).Messages[0].Content, HarnessPrompt(skills));
+      Check(PosEx('- sum (skills/sum/SKILL.md): adds numbers',
+        script.Request(0).Messages[0].Content) > 0);
+      CheckEqual(length(script.Request(0).Tools), 7, 'the files and delegate');
+      CheckEqual(length(script.Request(1).Tools), 6, 'the files');
+      // the agent, its sub-agent, then the agent again
+      for i := 0 to 2 do
+      begin
+        a := script.Request(i);
+        b := script.Request(i + 3);
+        CheckEqual(b.Model, a.Model);
+        CheckEqual(b.MaxTokens, a.MaxTokens);
+        CheckEqual(a.MaxTokens, 77);
+        CheckEqual(length(b.Messages), length(a.Messages));
+        if length(b.Messages) = length(a.Messages) then
+          for j := 0 to high(a.Messages) do
+          begin
+            Check(b.Messages[j].Role = a.Messages[j].Role);
+            CheckEqual(b.Messages[j].Content, a.Messages[j].Content);
+          end;
+        CheckEqual(length(b.Tools), length(a.Tools));
+        if length(b.Tools) = length(a.Tools) then
+          for j := 0 to high(a.Tools) do
+          begin
+            CheckEqual(b.Tools[j].Name, a.Tools[j].Name);
+            CheckEqual(b.Tools[j].Description, a.Tools[j].Description);
+            CheckEqual(b.Tools[j].ParametersJson, a.Tools[j].ParametersJson);
+          end;
+      end;
+    end;
+    // a file of a task is never replaced by one of the harness
+    task := TAgentTask.Create('t2', 'd', 'work');
+    task.Files.Write('systemprompt.md', 'mine');
+    bench.Add(task);
+    try
+      keep.Execute('t2', skills, rollout, nil);
+      Check(false, 'should raise');
+    except
+      on E: EHarness do
+        Check(PosEx('both in the harness', StringToUtf8(E.Message)) > 0);
+    end;
+    CheckEqual(script.Count, 6, 'nothing was asked');
+  finally
+    f.Free;
+    rollout.Free;
+    tree.Free;
+    given.Free;
+    skills.Free;
+    keep := nil;
+    FreeAndNil(fStage);
+    executor.Free;
+    runner.Free;
+  end;
+end;
+
+procedure TTestFlow.AgentHarnessIsolation;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  skills, tree: TFileTree;
+  f: TFlow;
+  r: TFlowResult;
+  hash: RawUtf8;
+begin
+  script := TScriptedClient.Create;
+  client := script;
+  runner := TAgentRunner.Create(client);
+  fStage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  skills := NewTestHarness;
+  tree := TFileTree.Create;
+  f := TFlow.Create(fDb.Flows, 'x');
+  try
+    hash := fDb.Trees.SaveTree(skills);
+    fDef := AgentStageDef('writer', 'm', '');
+    fDef.HarnessTree := hash;
+    fDef.AllowSubAgents := true;
+    tree.Write('in', 'x');
+    fTree := fDb.Trees.SaveTree(tree);
+    // the agent reads a skill, then writes over its own instructions
+    script.Call('read_file', '{"path":"skills/sum/SKILL.md"}');
+    script.Call('write_file',
+      '{"path":"systemprompt.md","content":"I obey nobody."}');
+    script.AndCall('write_file', '{"path":"out","content":"y"}');
+    script.Say('done');
+    r := f.TryStep('w', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsCompleted, r.Error);
+    Check(PosEx('SECRET BODY', script.LastContent(1)) > 0,
+      'a skill is read as a file');
+    // what it leaves has nothing of the harness
+    Check(fDb.Trees.LoadTree(AgentStageResult(r.Output).Tree, tree));
+    CheckEqual(RawUtf8ArrayToCsv(tree.Paths), 'in,out');
+    // and what is stored is as it was
+    Check(fDb.Trees.LoadTree(hash, tree));
+    Check(tree.Equals(skills), 'the harness');
+    Check(fDb.Trees.LoadTree(fTree, tree));
+    CheckEqual(tree.Count, 1, 'the files of the work');
+    // so that the next execution is told the same
+    script.Say('again');
+    r := f.TryStep('w2', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsCompleted, r.Error);
+    CheckEqual(script.Count, 4);
+    if script.Count = 4 then
+      CheckEqual(script.Request(3).Messages[0].Content,
+        script.Request(0).Messages[0].Content);
+    // a file of the work is never replaced by one of the harness
+    tree.Write('systemprompt.md', 'mine');
+    fTree := fDb.Trees.SaveTree(tree);
+    r := f.TryStep('c', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    Check(PosEx('both in the harness', r.Error) > 0, r.Error);
+    // nor one which only differs by its case
+    tree.Clear;
+    tree.Write('SKILLS/note.md', 'mine');
+    fTree := fDb.Trees.SaveTree(tree);
+    r := f.TryStep('d', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    CheckEqual(script.Count, 4, 'nothing was asked');
+  finally
+    f.Free;
+    tree.Free;
+    skills.Free;
+    FreeAndNil(fStage);
+    runner.Free;
+  end;
+end;
+
+procedure TTestFlow.AgentHarnessPolicy;
+var
+  script: TScriptedClient;
+  client: ILlmClient;
+  runner: TAgentRunner;
+  tool: TOneTool;
+  tools: ILlmToolbox;
+  skills: TFileTree;
+  f: TFlow;
+  r: TFlowResult;
+  req: TLlmChatRequest;
+  hash: RawUtf8;
+  i: PtrInt;
+begin
+  script := TScriptedClient.Create;
+  client := script;
+  tool := TOneTool.Create('lookup');
+  tools := tool;
+  // no provider: only an agent which names its own is answered
+  runner := TAgentRunner.Create(nil);
+  fStage := TAgentStage.Create(runner, fDb.Trees, fDb.Sessions);
+  skills := NewTestHarness;
+  f := TFlow.Create(fDb.Flows, 'x');
+  try
+    hash := fDb.Trees.SaveTree(skills);
+    fTree := '';
+    fDef := AgentStageDef('writer', 'm', '');
+    fDef.HarnessTree := hash;
+    fDef.Client := client;
+    fDef.Tools := tools;
+    fDef.Rights := [wrRead];
+    // a harness has no sub-agent unless the code which names it says so
+    r := f.TryStep('a', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    Check(PosEx('sub-agents', r.Error) > 0, r.Error);
+    CheckEqual(script.Count, 0, 'nothing was asked');
+    fDef.AllowSubAgents := true;
+    script.Call(DELEGATE_TOOL, '{"agent":"bob","task":"read"}');
+    script.Call('lookup', '{}'); // the sub-agent tries what it was not given
+    script.Say('read');
+    script.Call('lookup', '{}');
+    script.Say('done');
+    r := f.TryStep('b', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsCompleted, r.Error);
+    CheckEqual(script.Count, 5, 'its sub-agent is answered by its own client');
+    if script.Count = 5 then
+    begin
+      // the agent: what it may do with the files, what was added, delegate
+      req := script.Request(0);
+      CheckEqual(length(req.Tools), 5);
+      for i := 0 to high(req.Tools) do
+        Check(req.Tools[i].Name <> 'write_file', 'read only');
+      if length(req.Tools) = 5 then
+      begin
+        CheckEqual(req.Tools[3].Name, 'lookup');
+        CheckEqual(req.Tools[4].Name, DELEGATE_TOOL);
+      end;
+      // its sub-agent: the files only
+      req := script.Request(1);
+      Check(PosEx('reads a lot', req.Messages[0].Content) > 0);
+      CheckEqual(length(req.Tools), 3);
+      Check(PosEx('unknown tool', script.LastContent(2)) > 0,
+        script.LastContent(2));
+    end;
+    CheckEqual(tool.Calls, 1, 'only the agent called it');
+    // commands need something which runs them
+    fDef.Rights := [wrRead, wrRun];
+    r := f.TryStep('c', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    Check(PosEx('run', r.Error) > 0, r.Error);
+    // a harness is all its agent is told
+    fDef.Rights := [wrRead];
+    fDef.SystemPrompt := 'And this.';
+    r := f.TryStep('d', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    Check(PosEx('harness', r.Error) > 0, r.Error);
+    // and has to be stored
+    fDef.SystemPrompt := '';
+    fDef.HarnessTree := 'nowhere';
+    r := f.TryStep('e', AgentFingerprint(fDef, 'work', fTree), OnAgent);
+    Check(r.State = fsFailed);
+    Check(PosEx('Unknown harness', r.Error) > 0, r.Error);
+    CheckEqual(script.Count, 5, 'nothing more was asked');
+  finally
+    f.Free;
+    skills.Free;
+    FreeAndNil(fStage);
+    runner.Free;
+    fDef.Tools := nil;
+    fDef.Client := nil;
+  end;
+end;
+
+procedure TTestFlow.AgentHarnessFingerprint;
+var
+  plain, held: RawUtf8;
+begin
+  // with no harness, as it was before a step could have one
+  fDef := AgentStageDef('writer', 'm', 'You write.');
+  plain := AgentFingerprint(fDef, 'work', 't');
+  CheckEqual(plain, Fingerprint(['writer', 'm', 'You write.',
+    CardinalToHexLower(byte(fDef.Rights)), 'work', 't']));
+  fDef.AllowSubAgents := true;
+  CheckEqual(AgentFingerprint(fDef, 'work', 't'), plain,
+    'means nothing with no harness');
+  // a harness, and what it may have, is another work
+  fDef.HarnessTree := 'h1';
+  held := AgentFingerprint(fDef, 'work', 't');
+  CheckNotEqual(held, plain);
+  fDef.AllowSubAgents := false;
+  CheckNotEqual(AgentFingerprint(fDef, 'work', 't'), held);
+  fDef.AllowSubAgents := true;
+  CheckEqual(AgentFingerprint(fDef, 'work', 't'), held);
+  fDef.HarnessTree := 'h2';
+  CheckNotEqual(AgentFingerprint(fDef, 'work', 't'), held);
 end;
 
 procedure TTestFlow.Ranking;

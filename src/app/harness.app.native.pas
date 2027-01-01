@@ -33,6 +33,8 @@ uses
   harness.dom.bench,
   harness.app.tools,
   harness.app.session,
+  harness.app.agent.context,
+  harness.app.agent.factory,
   harness.app.flow;
 
 type
@@ -52,11 +54,16 @@ type
     fTrees: ITreeRepository;
     fSessions: ISessionRepository;
     fProcess: IProcessRunner;
+    fFactory: TAgentFactory;
   public
     /// aRunner is not owned - aProcess is only needed for AllowRun
     constructor Create(aRunner: TAgentRunner; const aTrees: ITreeRepository;
       const aSessions: ISessionRepository;
       const aProcess: IProcessRunner = nil); reintroduce;
+    destructor Destroy; override;
+    /// makes the agents which work, as for a step of a graph
+    property Factory: TAgentFactory
+      read fFactory;
     /// the file tools of an agent
     function Toolbox(aFiles: TFileTree; aRights: TWorkspaceRights;
       const aCancel: ICancelToken): ILlmToolbox;
@@ -151,6 +158,8 @@ function AgentOptions(const aModel: RawUtf8): TAgentOptions;
 
 /// create an agent from a harness - result is owned by the caller
 // - so an improved harness can be used outside of any workbench
+// - made by TAgentFactory, as the agent of a task is: the files of the harness
+// should be reachable through aToolbox, for the skills to be read
 function CreateHarnessAgent(aHarness: TFileTree; const aToolbox: ILlmToolbox;
   const aOptions: TAgentOptions): TAgent;
 
@@ -181,10 +190,6 @@ const
     'one line per criterion, as "<number>: PASS" or "<number>: FAIL". When in ' +
     'doubt, this is a FAIL.';
 
-  RUNTIME_PROMPT: RawUtf8 =
-    'You work on a set of files, only available through the supplied tools: ' +
-    'use relative paths. What you have to deliver should be written as files.';
-
 function AgentOptions(const aModel: RawUtf8): TAgentOptions;
 begin
   Finalize(result);
@@ -209,51 +214,20 @@ begin
     include(result, wrRun);
 end;
 
+/// what a task and CreateHarnessAgent() both ask of the factory
+function WorkerInputs(aHarness: TFileTree;
+  const aOptions: TAgentOptions): TAgentInputs;
+begin
+  result := AgentInputs('worker', aOptions.Model);
+  result.Harness := aHarness;
+  result.AllowSubAgents := true;
+end;
+
 function CreateHarnessAgent(aHarness: TFileTree; const aToolbox: ILlmToolbox;
   const aOptions: TAgentOptions): TAgent;
-var
-  surface: TSurface;
-  names: TRawUtf8DynArray;
-  prompt, path, desc: RawUtf8;
-  body: RawByteString;
-  sub: TAgent;
-  i: PtrInt;
 begin
-  surface := HarnessSurface(SURFACE_KIND);
-  prompt := Join([TrimU(surface.AlwaysOnText(aHarness)), #10#10, RUNTIME_PROMPT]);
-  names := surface.SkillNames(aHarness);
-  if names <> nil then
-  begin
-    Append(prompt, #10#10'Available skills - read the file of a skill before ' +
-      'doing what it is about:');
-    for i := 0 to high(names) do
-    begin
-      path := Join([surface.SkillDir, '/', names[i], '/SKILL.md']);
-      aHarness.Read(path, body);
-      if not FrontMatter(body, 'description', {word=}false, desc) then
-        desc := names[i];
-      Append(prompt, [#10'- ', names[i], ' (', path, '): ', desc]);
-    end;
-  end;
-  result := TAgent.Create('worker', aOptions.Model, TrimU(prompt), aToolbox);
-  try
-    result.Limits := aOptions.Limits;
-    names := surface.SubAgentNames(aHarness);
-    for i := 0 to high(names) do
-    begin
-      aHarness.Read(Join(['sub_agents/', names[i], '/AGENT.md']), body);
-      if not FrontMatter(body, 'description', {word=}false, desc) then
-        desc := names[i];
-      sub := TAgent.Create(names[i], aOptions.Model,
-        Join([body, #10#10, RUNTIME_PROMPT]), aToolbox);
-      sub.Description := desc;
-      sub.Limits := aOptions.Limits;
-      result.AddSubAgent(sub);
-    end;
-  except
-    result.Free;
-    raise;
-  end;
+  result := TAgentFactory.Build(WorkerInputs(aHarness, aOptions), aToolbox,
+    aOptions.Limits);
 end;
 
 function RenderTrajectory(aSession: TOrmAgentSession): RawUtf8;
@@ -332,6 +306,13 @@ begin
   fTrees := aTrees;
   fSessions := aSessions;
   fProcess := aProcess;
+  fFactory := TAgentFactory.Create(aProcess);
+end;
+
+destructor TAgentExecutor.Destroy;
+begin
+  fFactory.Free;
+  inherited Destroy;
 end;
 
 function TAgentExecutor.Toolbox(aFiles: TFileTree; aRights: TWorkspaceRights;
@@ -472,7 +453,7 @@ end;
 
 function TAgentWorkbench.Identity: RawUtf8;
 begin
-  result := Fingerprint([OptionsIdentity(fOptions), RUNTIME_PROMPT]);
+  result := Fingerprint([OptionsIdentity(fOptions), AGENT_RUNTIME_PROMPT]);
 end;
 
 function TAgentWorkbench.Surface: TSurface;
@@ -562,6 +543,7 @@ procedure TAgentWorkbench.Execute(const aTask: RawUtf8; aHarness: TFileTree;
   aRollout: TRollout; const aCancel: ICancelToken);
 var
   task: TAgentTask;
+  context: IAgentExecutionContext;
   files, before: TFileTree;
   agent: TAgent;
   session: TOrmAgentSession;
@@ -572,19 +554,20 @@ begin
   before := nil;
   agent := nil;
   session := nil;
-  files := TFileTree.Create;
+  // its own files, rights and limits: nothing of another execution
+  context := fExecutor.Factory.NewContext(Rights(fOptions), fOptions.Limits,
+    aCancel);
+  files := context.Workspace;
   try
     VisibleFiles(task, files);
+    // Keep the task error that callers of the workbench handle.
     for i := 0 to aHarness.Count - 1 do
       if files.Exists(aHarness[i]^.Path) then
         EHarness.RaiseUtf8('% is both in the harness and in the task files',
-          [aHarness[i]^.Path])
-      else
-        files.Write(aHarness[i]^.Path, aHarness[i]^.Content);
+          [aHarness[i]^.Path]);
+    agent := fExecutor.Factory.NewAgent(WorkerInputs(aHarness, fOptions), context);
     before := files.Clone;
-    agent := CreateHarnessAgent(aHarness,
-      fExecutor.Toolbox(files, Rights(fOptions), aCancel), fOptions);
-    session := fExecutor.Run(agent, task.Prompt, files, aCancel);
+    session := fExecutor.Run(agent, task.Prompt, files, context.Cancel);
     aRollout.Usd := session.Usd;
     aRollout.Priced := session.Priced;
     aRollout.Session := session.IDValue;
@@ -608,7 +591,6 @@ begin
     session.Free;
     agent.Free;
     before.Free;
-    files.Free;
   end;
 end;
 

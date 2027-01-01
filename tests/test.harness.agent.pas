@@ -70,6 +70,13 @@ type
     function Left: double;
   end;
 
+  /// what a callback of the runner does to the limits of its session
+  TTestAct = (
+    taNone,
+    taCancel,
+    taWait,
+    taDrain);
+
   TTestTools = class(TSynTestCase)
   protected
     fTree: TFileTree;
@@ -95,11 +102,22 @@ type
     fRunner: TAgentRunner;
     fCancel: ICancelToken;
     fDenied: RawUtf8;
+    // what the callbacks were told, and what one of them does
+    fLog, fActAt: RawUtf8;
+    fAct: TTestAct;
+    fMeter: TFakeMeter;
+    fMeterKeep: IAgentMeter;
     procedure MethodSetup; override;
     procedure MethodCleanUp; override;
     function OnPermission(const aAgent, aTool, aArgs: RawUtf8;
       out aReason: RawUtf8): boolean;
     procedure OnEventCancel(const aEvent: TAgentEvent);
+    procedure OnEventAct(const aEvent: TAgentEvent);
+    procedure Act(const aKey: RawUtf8);
+    /// a new session whose callback aAt cancels it, waits until after its
+    // timeout, or lets the others spend the budget they share
+    procedure Scenario(aAct: TTestAct; const aAt: RawUtf8; aSub: boolean);
+    function RunScenario: TOrmAgentSession;
   published
     procedure Conversation;
     procedure ToolErrors;
@@ -114,6 +132,13 @@ type
     procedure Retries;
     procedure SubAgents;
     procedure SubAgentsShareLimits;
+    procedure LimitsInCallbacks;
+    procedure LimitsDuringRetry;
+    procedure DelegateInCallbacks;
+    procedure DelegateBudget;
+    procedure DelegateAtLimit;
+    procedure CancelDuringList;
+    procedure DelegatePermissions;
     procedure Persistence;
   end;
 
@@ -417,6 +442,17 @@ end;
 
 { TTestSession }
 
+const
+  SCENARIO_TIMEOUT = 100;
+  // how the session of a scenario ends
+  SCENARIO_STOP: array[taCancel .. taDrain] of TAgentStop = (
+    asCancelled,
+    asTimeout,
+    asBudget);
+  WRITE_A = '{"path":"a","content":"1"}';
+  WRITE_B = '{"path":"b","content":"2"}';
+  TO_SUB = '{"agent":"sub","task":"t"}';
+
 procedure TTestSession.MethodSetup;
 begin
   fTree := TFileTree.Create;
@@ -429,10 +465,15 @@ begin
   fRunner.RetryDelayMs := 1;
   fCancel := TCancelToken.Create;
   fDenied := '';
+  fLog := '';
+  fActAt := '';
+  fAct := taNone;
 end;
 
 procedure TTestSession.MethodCleanUp;
 begin
+  fMeterKeep := nil;
+  fMeter := nil;
   FreeAndNil(fRunner);
   FreeAndNil(fAgent);
   fClient := nil;
@@ -443,9 +484,66 @@ end;
 function TTestSession.OnPermission(const aAgent, aTool, aArgs: RawUtf8;
   out aReason: RawUtf8): boolean;
 begin
-  result := aTool <> fDenied;
+  Act(FormatUtf8('ask % %', [aAgent, aTool]));
+  result := (aTool <> fDenied) and
+            (FormatUtf8('%:%', [aAgent, aTool]) <> fDenied);
   if not result then
     aReason := 'not today';
+end;
+
+procedure TTestSession.OnEventAct(const aEvent: TAgentEvent);
+begin
+  if (aEvent.Kind = aeAnswer) and (aEvent.Agent = 'sub') and
+     (fActAt = 'fail answer') then
+    raise Exception.Create('observer failed');
+  case aEvent.Kind of
+    aeStart:
+      Act(FormatUtf8('start %', [aEvent.Agent]));
+    aeToolCall:
+      Act(FormatUtf8('call % %', [aEvent.Agent, aEvent.Tool]));
+    aeRetry:
+      Act(FormatUtf8('retry %', [aEvent.Agent]));
+  end;
+end;
+
+procedure TTestSession.Act(const aKey: RawUtf8);
+begin
+  Append(fLog, [aKey, ';']);
+  if aKey <> fActAt then
+    exit;
+  case fAct of
+    taCancel:
+      fCancel.Cancel;
+    taWait:
+      SleepHiRes(SCENARIO_TIMEOUT + 80);
+    taDrain:
+      fMeter.Others := fMeter.Total;
+  end;
+end;
+
+procedure TTestSession.Scenario(aAct: TTestAct; const aAt: RawUtf8;
+  aSub: boolean);
+begin
+  MethodCleanUp;
+  MethodSetup;
+  fAct := aAct;
+  fActAt := aAt;
+  fRunner.OnEvent := OnEventAct;
+  fRunner.OnPermission := OnPermission;
+  fMeter := TFakeMeter.Create;
+  fMeterKeep := fMeter;
+  fMeter.Total := 1;
+  if aAct = taWait then
+    fAgent.Limits.TimeoutMs := SCENARIO_TIMEOUT;
+  // the sub-agent has no limit of its own: the ones of its parent hold
+  if aSub then
+    fAgent.AddSubAgent(TAgent.Create('sub', 'test-small', 'x',
+      TWorkspaceToolbox.Create(fTree, [wrRead, wrWrite])));
+end;
+
+function TTestSession.RunScenario: TOrmAgentSession;
+begin
+  result := fRunner.Run(fAgent, 'work', fCancel, fMeterKeep);
 end;
 
 procedure TTestSession.OnEventCancel(const aEvent: TAgentEvent);
@@ -722,12 +820,12 @@ var
 begin
   fScript.Call('write_file', '{"path":"a","content":"1"}');
   fScript.AndCall('write_file', '{"path":"b","content":"2"}');
-  fRunner.OnEvent := OnEventCancel; // cancel as soon as the first tool starts
+  fRunner.OnEvent := OnEventCancel; // cancel as the first tool is announced
   s := fRunner.Run(fAgent, 'work', fCancel);
   try
     Check(s.Stop = asCancelled);
     CheckEqual(fScript.Count, 1);
-    CheckEqual(fTree.Count, 1, 'second tool not executed');
+    CheckEqual(fTree.Count, 0, 'no tool is executed once cancelled');
     CheckEqual(length(s.Messages), 5, 'each tool call has its result');
   finally
     s.Free;
@@ -852,6 +950,311 @@ begin
     CheckEqual(length(s.Children), 1);
     Check(s.Children[0].Stop = asBudget);
     CheckEqual(fScript.Count, 2);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.LimitsInCallbacks;
+var
+  s: TOrmAgentSession;
+  act: TTestAct;
+  asked: boolean;
+begin
+  // a session which ends while a tool is announced, or while someone is
+  // asked to approve it, does not execute this tool
+  for act := taCancel to taDrain do
+    for asked := false to true do
+    begin
+      if asked then
+        Scenario(act, 'ask main write_file', false)
+      else
+        Scenario(act, 'call main write_file', false);
+      fScript.Call('write_file', WRITE_A);
+      fScript.AndCall('write_file', WRITE_B);
+      fScript.Say('never reached');
+      s := RunScenario;
+      try
+        Check(s.Stop = SCENARIO_STOP[act]);
+        CheckEqual(fTree.Count, 0, 'nothing was written');
+        CheckEqual(fScript.Count, 1);
+        if asked then
+          CheckEqual(fLog, 'start main;call main write_file;' +
+            'ask main write_file;')
+        else
+          CheckEqual(fLog, 'start main;call main write_file;',
+            'nobody is asked any more');
+        CheckEqual(length(s.Messages), 5, 'each tool call has its result');
+        if length(s.Messages) = 5 then
+        begin
+          CheckEqual(s.Messages[3].Content, 'Error: not executed');
+          CheckEqual(s.Messages[4].Content, 'Error: not executed');
+        end;
+      finally
+        s.Free;
+      end;
+    end;
+  // an approval which changes nothing lets the tool run
+  Scenario(taNone, '', false);
+  fScript.Call('write_file', WRITE_A);
+  fScript.Say('done');
+  s := RunScenario;
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(fTree.Count, 1);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.LimitsDuringRetry;
+var
+  s: TOrmAgentSession;
+  act: TTestAct;
+begin
+  // no request is sent again once the session ended, even with no delay
+  for act := taCancel to taDrain do
+  begin
+    Scenario(act, 'retry main', false);
+    fRunner.RetryDelayMs := 0;
+    fScript.Fail('ChatComplete: HTTP 429 - slow down');
+    fScript.Say('never reached');
+    s := RunScenario;
+    try
+      Check(s.Stop = SCENARIO_STOP[act]);
+      CheckEqual(fScript.Count, 1);
+      CheckEqual(s.Turns, 0);
+    finally
+      s.Free;
+    end;
+  end;
+end;
+
+procedure TTestSession.DelegateInCallbacks;
+var
+  s: TOrmAgentSession;
+  act: TTestAct;
+  asked: boolean;
+begin
+  for act := taCancel to taDrain do
+  begin
+    // no sub-agent starts once its parent ended, also when it ended while
+    // the delegation was announced or approved
+    for asked := false to true do
+    begin
+      if asked then
+        Scenario(act, 'ask main delegate', true)
+      else
+        Scenario(act, 'call main delegate', true);
+      fScript.Call('delegate', TO_SUB);
+      fScript.Say('never reached');
+      s := RunScenario;
+      try
+        Check(s.Stop = SCENARIO_STOP[act]);
+        CheckEqual(fScript.Count, 1, 'the sub-agent asked nothing');
+        CheckEqual(length(s.Children), 0);
+        CheckEqual(PosEx('start sub', fLog), 0, string(fLog));
+        Check((PosEx('ask main delegate', fLog) > 0) = asked, string(fLog));
+        CheckEqual(length(s.Messages), 4);
+      finally
+        s.Free;
+      end;
+    end;
+    // the token, the time and the budget of the parent are the ones of its
+    // sub-agent: its tool is not executed either
+    for asked := false to true do
+    begin
+      if asked then
+        Scenario(act, 'ask sub write_file', true)
+      else
+        Scenario(act, 'call sub write_file', true);
+      fScript.Call('delegate', TO_SUB);
+      fScript.Call('write_file', WRITE_A); // sub-agent
+      fScript.Say('never reached');
+      s := RunScenario;
+      try
+        Check(s.Stop = SCENARIO_STOP[act]);
+        CheckEqual(fScript.Count, 2);
+        CheckEqual(fTree.Count, 0, 'nothing was written');
+        CheckEqual(length(s.Children), 1);
+        if length(s.Children) = 1 then
+        begin
+          Check(s.Children[0].Stop = SCENARIO_STOP[act]);
+          CheckEqual(s.Children[0].Turns, 1);
+        end;
+        Check((PosEx('ask sub write_file', fLog) > 0) = asked, string(fLog));
+      finally
+        s.Free;
+      end;
+    end;
+  end;
+end;
+
+procedure TTestSession.DelegateBudget;
+var
+  s: TOrmAgentSession;
+  shared: boolean;
+begin
+  // a sub-agent may only spend what remains to its parent, of its own
+  // budget or of the one it shares, whatever its own limit is
+  for shared := false to true do
+  begin
+    Scenario(taNone, '', true);
+    fAgent.SubAgent('sub').Limits.MaxUsd := 1;
+    if shared then
+      fMeter.Total := 0.005
+    else
+      fAgent.Limits.MaxUsd := 0.005;
+    fScript.Call('delegate', TO_SUB);    // 0.002
+    fScript.Call('list_files', '{}');    // 0.004, in sub
+    fScript.Call('write_file', WRITE_A); // 0.006, in sub
+    fScript.Say('never reached');
+    s := RunScenario;
+    try
+      Check(s.Stop = asBudget);
+      CheckEqual(fScript.Count, 3);
+      CheckEqual(fTree.Count, 0, 'nothing is executed over the budget');
+      CheckEqual(length(s.Children), 1);
+      if length(s.Children) = 1 then
+      begin
+        Check(s.Children[0].Stop = asBudget);
+        CheckEqual(s.Children[0].Turns, 2);
+        CheckSame(s.Children[0].Usd, 0.004);
+      end;
+      CheckSame(s.Usd, 0.006);
+      CheckSame(fMeter.Mine, 0.006, 1e-9, 'each answer was told once');
+    finally
+      s.Free;
+    end;
+  end;
+  // nothing is left to delegate with
+  Scenario(taNone, '', true);
+  fMeter.Total := 0.0015;
+  fScript.Call('delegate', TO_SUB);
+  fScript.Say('never reached');
+  s := RunScenario;
+  try
+    Check(s.Stop = asBudget);
+    CheckEqual(fScript.Count, 1);
+    CheckEqual(length(s.Children), 0);
+    CheckEqual(fLog, 'start main;');
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.DelegateAtLimit;
+var
+  s: TOrmAgentSession;
+  scenarioIndex: integer;
+begin
+  for scenarioIndex := 0 to 2 do
+  begin
+    Scenario(taNone, '', true);
+    if scenarioIndex = 1 then
+      fActAt := 'fail answer';
+    if scenarioIndex = 2 then
+    begin
+      fRunner.Prices.Add('special', 0.01, 0);
+      fAgent.Limits.MaxUsd := 0.00201;
+    end
+    else
+    begin
+      fRunner.Prices.Add('special', 14, 10);
+      fAgent.Limits.MaxUsd := 0.017;
+    end;
+    fAgent.SubAgent('sub').Model := 'special';
+    fScript.Call('delegate', TO_SUB); // 0.002
+    fScript.Call('write_file', WRITE_A); // all that remains
+    fScript.Say('never reached');
+    s := fRunner.Run(fAgent, 'work');
+    try
+      Check(s.Stop = asBudget);
+      CheckSame(s.Usd, fAgent.Limits.MaxUsd);
+      CheckEqual(fScript.Count, 2);
+      CheckEqual(length(s.Children), 1);
+      Check(not fTree.Exists('a'));
+    finally
+      s.Free;
+    end;
+  end;
+end;
+
+type
+  TCancelOnList = class(TInterfacedObject, ILlmToolbox)
+    Cancel: ICancelToken;
+    function List: TLlmToolDynArray;
+    function Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+  end;
+
+function TCancelOnList.List: TLlmToolDynArray;
+begin
+  Cancel.Cancel;
+  result := nil;
+end;
+
+function TCancelOnList.Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
+begin
+  result := '';
+end;
+
+procedure TTestSession.CancelDuringList;
+var
+  tools: TCancelOnList;
+  s: TOrmAgentSession;
+begin
+  tools := TCancelOnList.Create;
+  tools.Cancel := fCancel;
+  FreeAndNil(fAgent);
+  fAgent := TAgent.Create('main', 'test-model', 'x', tools);
+  fScript.Say('never reached');
+  s := fRunner.Run(fAgent, 'work', fCancel);
+  try
+    Check(s.Stop = asCancelled);
+    CheckEqual(fScript.Count, 0);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure TTestSession.DelegatePermissions;
+var
+  s: TOrmAgentSession;
+begin
+  // each tool is asked for the agent which calls it
+  Scenario(taNone, '', true);
+  fDenied := 'sub:write_file';
+  fScript.Call('write_file', WRITE_A);
+  fScript.Call('delegate', TO_SUB);
+  fScript.Call('write_file', WRITE_B); // sub-agent
+  fScript.Say('could not');            // sub-agent
+  fScript.Say('done');
+  s := RunScenario;
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(fScript.Count, 5);
+    Check(fTree.Exists('a'));
+    Check(not fTree.Exists('b'), 'refused to the sub-agent only');
+    Check(PosEx('not today', fScript.LastContent(3)) > 0);
+    CheckEqual(fScript.LastContent(4), 'could not');
+    CheckEqual(fLog, 'start main;call main write_file;ask main write_file;' +
+      'call main delegate;ask main delegate;start sub;call sub write_file;' +
+      'ask sub write_file;');
+  finally
+    s.Free;
+  end;
+  // a delegation which is refused starts no sub-agent
+  Scenario(taNone, '', true);
+  fDenied := 'delegate';
+  fScript.Call('delegate', TO_SUB);
+  fScript.Say('done');
+  s := RunScenario;
+  try
+    Check(s.Stop = asCompleted);
+    CheckEqual(fScript.Count, 2);
+    CheckEqual(length(s.Children), 0);
+    Check(PosEx('not today', fScript.LastContent(1)) > 0);
+    CheckEqual(PosEx('start sub', fLog), 0, string(fLog));
   finally
     s.Free;
   end;

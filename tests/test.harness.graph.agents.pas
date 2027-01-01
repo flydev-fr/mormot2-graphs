@@ -14,6 +14,7 @@ uses
   mormot.core.json,
   mormot.core.variants,
   mormot.ai.llm,
+  mormot.ai.llm.types,
   harness.infra.http,
   harness.infra.cli,
   harness.dom.tree,
@@ -72,6 +73,9 @@ var
   f: TFlow;
   r: TGraphNodeResultDynArray;
   s: TOrmAgentSession;
+  request: TLlmChatRequest;
+  files: TFileTree;
+  i: PtrInt;
   input: variant;
 begin
   fDb := THarnessDatabase.Create('');
@@ -91,12 +95,15 @@ begin
     g.AddNode('t', 'trigger.manual', '{"payload":"{\"topic\":\"rain\"}"}');
     g.AddNode('writer', 'agent', '{"model":"m","system":"You write.",' +
       '"prompt":"Write about {{in.topic}}."}');
-    g.AddNode('editor', 'agent', '{"model":"m",' +
+    g.AddNode('editor', 'agent', '{"model":"m","system":"Edit only.","write":false,' +
       '"prompt":"Shorten: {{in.answer}}"}');
     g.AddLink('t', 'out', 'writer', 'in');
     g.AddLink('writer', 'out', 'editor', 'in');
     g.AddLink('writer', 'out', 'editor', 'files');
     script.Call('write_file', '{"path":"draft.txt","content":"It rains."}');
+    // Files supplied by a previous node are data, even at harness paths.
+    script.AndCall('write_file', '{"path":"systemprompt.md","content":"Other instructions."}');
+    script.AndCall('write_file', '{"path":"sub_agents/bob/AGENT.md","content":"Read."}');
     script.Say('A long text about rain');
     script.Call('read_file', '{"path":"draft.txt"}');
     script.Say('Rain');
@@ -105,9 +112,23 @@ begin
     CheckEqual(script.Count, 4);
     CheckEqual(script.LastContent(0), 'Write about rain.');
     CheckEqual(script.LastContent(2), 'Shorten: A long text about rain');
+    request := script.Request(2);
+    CheckEqual(request.Messages[0].Content, 'Edit only.');
+    for i := 0 to high(request.Tools) do
+      Check((request.Tools[i].Name <> DELEGATE_TOOL) and
+            (request.Tools[i].Name <> 'write_file') and
+            (request.Tools[i].Name <> 'run_command'), request.Tools[i].Name);
     CheckEqual(_Safe(r[1].Output)^.U['answer'], 'A long text about rain');
     CheckEqual(_Safe(r[2].Output)^.U['answer'], 'Rain');
     Check(_Safe(r[1].Output)^.U['tree'] <> '', 'files are stored');
+    files := TFileTree.Create;
+    try
+      Check(fDb.Trees.LoadTree(_Safe(r[1].Output)^.U['tree'], files));
+      Check(files.Exists('systemprompt.md'));
+      Check(files.Exists('sub_agents/bob/AGENT.md'));
+    finally
+      files.Free;
+    end;
     CheckEqual(_Safe(r[2].Output)^.U['tree'], _Safe(r[1].Output)^.U['tree'],
       'the editor read the files of the writer, and changed nothing');
     Check(r[1].Usd > 0, 'cost');

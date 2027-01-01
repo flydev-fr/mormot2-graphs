@@ -31,6 +31,7 @@ type
   TTestGraphDaemon = class(TGraphTest)
   published
     procedure Daemon;
+    procedure AgentCapabilities;
     procedure Prices;
     procedure Rekey;
   end;
@@ -202,6 +203,40 @@ type
   /// what a daemon made, for a test
   TDaemonSeen = class(TGraphDaemon)
   end;
+
+procedure TTestGraphDaemon.AgentCapabilities;
+var
+  config: TGraphDaemonConfig;
+  daemon: TDaemonSeen;
+  g: TGraphDef;
+  id: Int64;
+  input, run: variant;
+begin
+  config := TGraphDaemonConfig.Create;
+  daemon := nil;
+  g := TGraphDef.Create;
+  try
+    config.Database := '';
+    daemon := TDaemonSeen.Create(config, Executable.ProgramFilePath,
+      TFakeSecrets.Create);
+    g.AddNode('t', 'trigger.manual');
+    // An unavailable program must fail before tool discovery reads a credential.
+    g.AddNode('a', 'agent', '{"program":"claude","prompt":"work",' +
+      '"mcpUrl":"http://127.0.0.1:1/mcp","mcpTools":"sum","mcpCredential":"absent"}');
+    g.AddLink('t', 'out', 'a', 'in');
+    daemon.Service.Save('unavailable', g.ToVariant);
+    id := daemon.Service.Start('unavailable', input, 0);
+    Check(daemon.fImpl.WaitFor(id, 5000));
+    run := daemon.Service.Run(id);
+    CheckEqual(_Safe(run)^.U['state'], 'failed');
+    Check(PosEx('nobody here runs a program', _Safe(run)^.U['error']) > 0,
+      _Safe(run)^.U['error']);
+  finally
+    g.Free;
+    daemon.Free;
+    config.Free;
+  end;
+end;
 
 procedure TTestGraphDaemon.Prices;
 var

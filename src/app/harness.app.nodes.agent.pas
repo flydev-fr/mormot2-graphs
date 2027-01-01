@@ -494,6 +494,16 @@ begin
   if aRun.PreviousError <> '' then
     prompt := FormatUtf8('%'#10#10'Your previous attempt failed: %',
       [prompt, aRun.PreviousError]);
+  // Tool discovery can contact a server and renew a credential.
+  // Reject unsupported program capabilities before either happens.
+  if prog <> '' then
+  begin
+    if not Assigned(fOnProgram) then
+      EGraph.RaiseUtf8('Node [%]: nobody here runs a program', [aRun.NodeId]);
+    if TrimU(aRun.Param('mcpCredential')) <> '' then
+      EGraph.RaiseUtf8('Node [%]: a program can not be given the credential ' +
+        'of a server of tools', [aRun.NodeId]);
+  end;
   // the tools of a server: only the ones which are named
   server := TrimU(aRun.Param('mcpUrl'));
   tools := TrimU(aRun.Param('mcpTools'));
@@ -586,11 +596,6 @@ begin
   end;
   if prog <> '' then
   begin
-    if not Assigned(fOnProgram) then
-      EGraph.RaiseUtf8('Node [%]: nobody here runs a program', [aRun.NodeId]);
-    if TrimU(aRun.Param('mcpCredential')) <> '' then
-      EGraph.RaiseUtf8('Node [%]: a program can not be given the credential ' +
-        'of a server of tools', [aRun.NodeId]);
     // the server was asked, and has these tools: the program calls it itself
     def.Tools := nil;
     if TrimU(def.SystemPrompt) <> '' then

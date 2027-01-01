@@ -21,6 +21,8 @@ uses
   harness.dom.bench,
   harness.app.tools,
   harness.app.session,
+  harness.app.agent.context,
+  harness.app.agent.factory,
   harness.app.flow;
 
 type
@@ -38,6 +40,18 @@ type
     Tools: ILlmToolbox;
     /// who answers, when it is not the provider of the runner
     Client: ILlmClient;
+    /// hash of the stored files of a harness, or '' for SystemPrompt alone
+    // - the agent is then made as the one of a TAgentWorkbench task: told the
+    // always-on text and the skills of the harness, with SystemPrompt void
+    // - its files are beside the ones of the work while the agent runs, and
+    // never in what it leaves
+    // - only set by code: no parameter of a node gives it
+    HarnessTree: RawUtf8;
+    /// let the harness have sub-agents - false by default, and it is then
+    // refused with any
+    // - they have the files, the model, the limits and the Client of the
+    // agent, and never its Tools
+    AllowSubAgents: boolean;
   end;
 
   /// result of TAgentStage.Execute
@@ -57,18 +71,21 @@ type
     fRunner: TAgentRunner;
     fTrees: ITreeRepository;
     fSessions: ISessionRepository;
-    fProcess: IProcessRunner;
+    fFactory: TAgentFactory;
   public
     /// aRunner is not owned - aProcess is only needed for wrRun
     constructor Create(aRunner: TAgentRunner; const aTrees: ITreeRepository;
       const aSessions: ISessionRepository;
       const aProcess: IProcessRunner = nil); reintroduce;
+    destructor Destroy; override;
     /// whether an agent which names no provider of its own can run
     function HasProvider: boolean;
     /// run an agent over the aTree files, from a workflow step
     // - the cost, the session and the output are set to aContext
     // - raise EAgentStage if the agent did not complete: the session and its
     // files are stored anyway
+    // - raise EAgent before any request if wrRun is asked and nothing here
+    // runs a program, or if the harness of aDef is refused
     function Execute(aContext: TFlowContext; const aDef: TAgentStageDef;
       const aPrompt, aTree: RawUtf8): TAgentStageResult;
     /// run a session of aProposer over the aTree files, from a workflow step
@@ -83,6 +100,7 @@ type
 function AgentStageDef(const aName, aModel, aSystemPrompt: RawUtf8): TAgentStageDef;
 
 /// step fingerprint of an agent, its prompt, and its files
+// - with a harness, also of its files and of what it may have
 function AgentFingerprint(const aDef: TAgentStageDef;
   const aPrompt, aTree: RawUtf8): RawUtf8;
 
@@ -109,6 +127,10 @@ begin
   // limits are not included: raising them should not run finished steps again
   result := Fingerprint([aDef.Name, aDef.Model, aDef.SystemPrompt,
     CardinalToHexLower(byte(aDef.Rights)), aPrompt, aTree]);
+  // an agent with no harness keeps the fingerprint it always had
+  if aDef.HarnessTree <> '' then
+    result := Fingerprint([result, aDef.HarnessTree,
+      UInt32ToUtf8(ord(aDef.AllowSubAgents)), AGENT_RUNTIME_PROMPT]);
 end;
 
 function AgentStageResult(const aOutput: variant): TAgentStageResult;
@@ -122,53 +144,6 @@ begin
 end;
 
 
-type
-  /// the tools of the files, then the ones which were added
-  TJoinedToolbox = class(TInterfacedObject, ILlmToolbox)
-  protected
-    fFirst, fMore: ILlmToolbox;
-  public
-    constructor Create(const aFirst, aMore: ILlmToolbox);
-    function List: TLlmToolDynArray;
-    function Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
-  end;
-
-constructor TJoinedToolbox.Create(const aFirst, aMore: ILlmToolbox);
-begin
-  inherited Create;
-  fFirst := aFirst;
-  fMore := aMore;
-end;
-
-function TJoinedToolbox.List: TLlmToolDynArray;
-var
-  more: TLlmToolDynArray;
-  n, i: PtrInt;
-begin
-  result := copy(fFirst.List);
-  more := fMore.List;
-  n := length(result);
-  SetLength(result, n + length(more));
-  for i := 0 to high(more) do
-    result[n + i] := more[i];
-end;
-
-function TJoinedToolbox.Execute(const aName, aArgumentsJson: RawUtf8): RawUtf8;
-var
-  more: TLlmToolDynArray;
-  i: PtrInt;
-begin
-  more := fMore.List;
-  for i := 0 to high(more) do
-    if more[i].Name = aName then
-    begin
-      result := fMore.Execute(aName, aArgumentsJson);
-      exit;
-    end;
-  result := fFirst.Execute(aName, aArgumentsJson);
-end;
-
-
 { TAgentStage }
 
 constructor TAgentStage.Create(aRunner: TAgentRunner;
@@ -179,7 +154,13 @@ begin
   fRunner := aRunner;
   fTrees := aTrees;
   fSessions := aSessions;
-  fProcess := aProcess;
+  fFactory := TAgentFactory.Create(aProcess);
+end;
+
+destructor TAgentStage.Destroy;
+begin
+  fFactory.Free;
+  inherited Destroy;
 end;
 
 type
@@ -218,10 +199,11 @@ end;
 function TAgentStage.Execute(aContext: TFlowContext;
   const aDef: TAgentStageDef; const aPrompt, aTree: RawUtf8): TAgentStageResult;
 var
-  tree: TFileTree;
+  context: IAgentExecutionContext;
+  inputs: TAgentInputs;
+  skills: TFileTree;
   agent: TAgent;
   session: TOrmAgentSession;
-  tools: ILlmToolbox;
 begin
   agent := nil;
   session := nil;
@@ -230,26 +212,37 @@ begin
   if (aDef.Client = nil) and
      not fRunner.HasClient then
     EAgentStage.RaiseU('No provider of models is set up');
-  tree := TFileTree.Create;
+  // its own files, and the budget of the flow: what it costs is known to
+  // the other steps as it comes
+  context := fFactory.NewContext(aDef.Rights, aDef.Limits, aContext.Cancel,
+    TStepMeter.Create(aContext));
+  skills := nil;
   try
     if (aTree <> '') and
-       not fTrees.LoadTree(aTree, tree) then
+       not fTrees.LoadTree(aTree, context.Workspace) then
       EAgentStage.RaiseUtf8('Unknown files %', [aTree]);
-    tools := TWorkspaceToolbox.Create(tree, aDef.Rights, fProcess,
-      aContext.Cancel);
-    if aDef.Tools <> nil then
-      tools := TJoinedToolbox.Create(tools, aDef.Tools);
-    agent := TAgent.Create(aDef.Name, aDef.Model, aDef.SystemPrompt, tools);
-    agent.Limits := aDef.Limits;
-    agent.Client := aDef.Client;
-    // what it costs is known to the other steps as it comes
-    session := fRunner.Run(agent, aPrompt, aContext.Cancel,
-      TStepMeter.Create(aContext));
+    inputs := AgentInputs(aDef.Name, aDef.Model);
+    inputs.SystemPrompt := aDef.SystemPrompt;
+    inputs.Tools := aDef.Tools;
+    inputs.Client := aDef.Client;
+    if aDef.HarnessTree <> '' then
+    begin
+      // a copy of what is stored, which nothing here changes
+      skills := TFileTree.Create;
+      if not fTrees.LoadTree(aDef.HarnessTree, skills) then
+        EAgentStage.RaiseUtf8('Unknown harness %', [aDef.HarnessTree]);
+      inputs.Harness := skills;
+      inputs.AllowSubAgents := aDef.AllowSubAgents;
+    end;
+    agent := fFactory.NewAgent(inputs, context);
+    session := fRunner.Run(agent, aPrompt, context.Cancel, context.Meter);
     aContext.Usd := aContext.Usd + session.Usd;
     aContext.Priced := aContext.Priced and
                        session.Priced;
+    // what the harness brought is not a result, even if the agent wrote it
+    context.Unmount;
     session.TreeBefore := aTree;
-    session.TreeAfter := fTrees.SaveTree(tree);
+    session.TreeAfter := fTrees.SaveTree(context.Workspace);
     result.Session := fSessions.Save(session);
     result.Answer := session.Answer;
     result.Tree := session.TreeAfter;
@@ -264,7 +257,7 @@ begin
   finally
     session.Free;
     agent.Free;
-    tree.Free;
+    skills.Free;
   end;
 end;
 

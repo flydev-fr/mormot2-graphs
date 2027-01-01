@@ -29,6 +29,7 @@ Tested with Free Pascal on Windows and Linux. A Delphi build is provided for and
 | units | content |
 |---|---|
 | `harness.app.session`, `.session.stream`, `.tools` | agents: tools, sub-agents, limits, retries, costs, a conversation of several turns and its text as it comes |
+| `harness.app.agent.factory`, `.agent.context` | agent construction for workflow steps and workbench tasks, with a private workspace and execution limits |
 | `harness.app.flow`, `.stage` | workflows: steps, parallelism, journal, resume, budget |
 | `harness.app.improve`, `.improve.task`, `.improve.result`, `.evidence`, `.native`, `.report` | improvement loop: the domains, one task, its result |
 | `harness.dom.graph`, `.graph.value`, `.graph.ports`, `.graph.kinds`, `.graph.store` | a graph and its validation, the values and the templates, what a node asks of the outside, the kinds of nodes, what is stored |
@@ -134,6 +135,26 @@ configuration can be started again later to resume. `CreateDemo` needs no model.
 with their place and inputs, `JournalSteps` is the state of a previous run, and `SessionList` is
 the sessions without their transcript.
 An improved harness can be used in any program with `CreateHarnessAgent()`.
+
+Workflow steps and native workbench tasks use the same `TAgentFactory`. Given the same harness,
+model, client, limits, rights and tools, they send the same instructions and expose the same skills
+and sub-agents.
+
+To use a harness from Pascal, set `TAgentStageDef.HarnessTree` to the stored tree hash and leave
+`SystemPrompt` empty. Graph JSON has no field for this yet. Without a harness, the inline prompt
+and fingerprint are unchanged. With a harness, the fingerprint includes its hash, the runtime
+instructions and the delegation policy.
+
+- Each `IAgentExecutionContext` owns a private workspace. File names that collide with the harness,
+  even by case, stop the step before the first request. The step excludes mounted paths from its
+  output, even if the agent changed them. The stored inputs remain intact.
+- A stage refuses a harness with sub-agents unless `AllowSubAgents` is true. Children use the same
+  client, model and file permissions. Additional tools in `Tools` belong to the parent alone.
+- A child inherits the remaining budget and deadline. The runner checks them and cancellation
+  between calls, including after approval and before retrying. An in-flight request can still
+  exceed a limit.
+- Command execution requires a process runner. On `graphd`, a request for an unavailable agent
+  program fails before MCP tool discovery or credential renewal.
 
 `AllowRun` lets an agent execute commands with the rights of the current user. This is not a
 sandbox: use a container if you can not trust what the model runs.

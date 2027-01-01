@@ -139,9 +139,11 @@ type
     procedure CheckAgent(aAgent: TAgent; aBudget: boolean);
     function Execute(aAgent: TAgent; const aHistory: TLlmMessageDynArray;
       const aPrompt: RawUtf8; const aCancel: ICancelToken; aDeadline: Int64;
-      aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
+      aBudget: double; const aMeter: IAgentMeter;
+      aDelegated: boolean = false): TOrmAgentSession;
     function Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
-      const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
+      const aCancel: ICancelToken; aDeadline: Int64;
+      const aMeter: IAgentMeter): TLlmChatResponse;
     function CallTool(aAgent: TAgent; aSession: TOrmAgentSession;
       const aCall: TLlmToolCall; const aCancel: ICancelToken;
       aDeadline: Int64; aBudget: double; const aMeter: IAgentMeter): RawUtf8;
@@ -385,6 +387,27 @@ begin
             (aMeter.Left < NO_BUDGET);
 end;
 
+/// true once nothing more may be asked nor executed for aSession, whose Stop
+// then says why
+// - to be asked again after anything which takes time or calls someone else:
+// a notification or an approval may cancel the session, last until after its
+// deadline, or let the others spend what they share
+function Stopped(aSession: TOrmAgentSession; const aCancel: ICancelToken;
+  aDeadline: Int64; aBudget: double; const aMeter: IAgentMeter): boolean;
+begin
+  if aSession.Stop <> asNone then
+    // it already ended, and for this reason
+  else if IsCancelled(aCancel) then
+    aSession.Stop := asCancelled
+  else if Expired(aDeadline) then
+    aSession.Stop := asTimeout
+  else if (aSession.Usd >= aBudget) or
+          ((aMeter <> nil) and
+           (aMeter.Left <= 0)) then
+    aSession.Stop := asBudget;
+  result := aSession.Stop <> asNone;
+end;
+
 function TAgentRunner.Run(aAgent: TAgent; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; const aMeter: IAgentMeter): TOrmAgentSession;
 begin
@@ -415,7 +438,8 @@ begin
 end;
 
 function TAgentRunner.Ask(aAgent: TAgent; const aRequest: TLlmChatRequest;
-  const aCancel: ICancelToken; aDeadline: Int64): TLlmChatResponse;
+  const aCancel: ICancelToken; aDeadline: Int64;
+  const aMeter: IAgentMeter): TLlmChatResponse;
 var
   retry: integer;
   delay, next: Int64;
@@ -453,12 +477,18 @@ begin
           raise;
         Notify(aeRetry, aAgent.Name, '', StringToUtf8(E.Message));
         next := GetTickCount64 + delay;
-        while GetTickCount64 < next do
+        repeat
+          // also with no delay, and after it: who was told of this retry
+          // may have ended the session, and nothing is then sent again
           if IsCancelled(aCancel) or
-             Expired(aDeadline) then
-            raise
-          else
-            SleepHiRes(MinPtrInt(20, delay));
+             Expired(aDeadline) or
+             ((aMeter <> nil) and
+              (aMeter.Left <= 0)) then
+            raise;
+          if GetTickCount64 >= next then
+            break;
+          SleepHiRes(MinPtrInt(20, delay));
+        until false;
       end;
     end;
     inc(retry);
@@ -480,9 +510,19 @@ begin
   failed := false;
   try
     Notify(aeToolCall, aAgent.Name, aCall.Name, aCall.ArgumentsJson, aCall.Id);
-    if Assigned(fOnPermission) and
-       not fOnPermission(aAgent.Name, aCall.Name, aCall.ArgumentsJson, reason) then
-      EAgentTool.RaiseUtf8('permission denied: %', [reason]);
+    // who was told may have ended the session: nobody is then asked
+    if Stopped(aSession, aCancel, aDeadline, aBudget, aMeter) then
+      EAgentTool.RaiseU('not executed');
+    if Assigned(fOnPermission) then
+    begin
+      if not fOnPermission(aAgent.Name, aCall.Name, aCall.ArgumentsJson,
+           reason) then
+        EAgentTool.RaiseUtf8('permission denied: %', [reason]);
+      // an approval may come late: it is none for a session which ended
+      // meanwhile, so that no tool is executed and no sub-agent starts
+      if Stopped(aSession, aCancel, aDeadline, aBudget, aMeter) then
+        EAgentTool.RaiseU('not executed');
+    end;
     if (aCall.Name = DELEGATE_TOOL) and
        (aAgent.fSubAgents <> nil) then
     begin
@@ -491,7 +531,7 @@ begin
       if sub = nil then
         EAgentTool.RaiseUtf8('unknown agent "%"', [args.U['agent']]);
       child := Execute(sub, nil, ToolArg(args, 'task'), aCancel, aDeadline,
-        aBudget - aSession.Usd, aMeter);
+        aBudget - aSession.Usd, aMeter, true);
       n := length(aSession.Children);
       SetLength(aSession.Children, n + 1);
       aSession.Children[n] := child;
@@ -524,7 +564,8 @@ end;
 function TAgentRunner.Execute(aAgent: TAgent;
   const aHistory: TLlmMessageDynArray; const aPrompt: RawUtf8;
   const aCancel: ICancelToken; aDeadline: Int64;
-  aBudget: double; const aMeter: IAgentMeter): TOrmAgentSession;
+  aBudget: double; const aMeter: IAgentMeter;
+  aDelegated: boolean): TOrmAgentSession;
 var
   req: TLlmChatRequest;
   resp: TLlmChatResponse;
@@ -536,17 +577,7 @@ var
 
   function Exhausted: boolean;
   begin
-    if session.Stop <> asNone then
-      // it already ended, and for this reason
-    else if IsCancelled(aCancel) then
-      session.Stop := asCancelled
-    else if Expired(aDeadline) then
-      session.Stop := asTimeout
-    else if (session.Usd >= aBudget) or
-            ((aMeter <> nil) and
-             (aMeter.Left <= 0)) then
-      session.Stop := asBudget;
-    result := session.Stop <> asNone;
+    result := Stopped(session, aCancel, aDeadline, aBudget, aMeter);
   end;
 
   // a cost which is not known, of this agent or of one it delegated to,
@@ -578,7 +609,9 @@ begin
   end;
   if (aAgent.Limits.MaxUsd > 0) and
      (aAgent.Limits.MaxUsd < aBudget) then
-    aBudget := aAgent.Limits.MaxUsd;
+    // Account for rounding once, at the scale of the original limit.
+    // A child's remaining share may be orders of magnitude smaller.
+    aBudget := aAgent.Limits.MaxUsd * (1 - 1e-15);
   session := TOrmAgentSession.Create;
   try
     session.StartedAt := UnixMSTimeUtc;
@@ -607,8 +640,11 @@ begin
       // a TAgentCancel also stops the request itself
       if aCancel <> nil then
         Supports(aCancel, ILlmCancel, req.Cancel);
+      // Listing tools may itself have waited for an external service.
+      if Exhausted then
+        break;
       try
-        resp := Ask(aAgent, req, aCancel, aDeadline);
+        resp := Ask(aAgent, req, aCancel, aDeadline, aMeter);
       except
         on E: Exception do
         begin
@@ -681,8 +717,20 @@ begin
     Notify(aeStop, aAgent.Name, '', ToText(session.Stop));
     result := session;
   except
-    session.Free;
-    raise;
+    on E: Exception do
+    begin
+      if not aDelegated then
+      begin
+        session.Free;
+        raise;
+      end;
+      // The parent can recover from a tool error. Even when an observer
+      // failed after the answer, it must first account for the child's cost.
+      session.Stop := asFailed;
+      session.Error := StringToUtf8(E.ClassName);
+      session.ElapsedMs := GetTickCount64 - start;
+      result := session;
+    end;
   end;
 end;
 
