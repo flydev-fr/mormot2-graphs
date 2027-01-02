@@ -14,6 +14,8 @@ unit harness.serv.graph;
     and of what is here: the stored graphs and their versions.
 
     The conversations are those of harness.serv.conversation, which it owns.
+    The cases and the campaigns which improve an agent are those of
+    harness.serv.improvement, which it owns too.
     The legacy assistant of a local program is not one of them.
 
   *****************************************************************************
@@ -44,7 +46,8 @@ uses
   harness.serv.graph.api,
   harness.serv.graph.job,
   harness.serv.graph.runs,
-  harness.serv.conversation;
+  harness.serv.conversation,
+  harness.serv.improvement;
 
 type
   /// who knows what the triggers of a graph say of themselves
@@ -70,6 +73,7 @@ type
     fConnected: TGraphAgents;
     fWriter: TGraphWriter;
     fConversations: TConversationHub;
+    fImprovements: TImprovementService;
   public
     /// aDatabase and aRegistry are not owned
     // - the runs which the previous process left are stopped as interrupted
@@ -88,6 +92,10 @@ type
     // the user of each call: the methods below have none
     property Conversations: TConversationHub
       read fConversations;
+    /// the cases and the campaigns which improve an agent, for who knows the
+    // user of each call: the methods below have none
+    property Improvements: TImprovementService
+      read fImprovements;
     /// local and remote editors enforce the same limits on proposals
     function DraftFor(const aUser, aName: RawUtf8; const aDefinition: variant;
       aBase: integer; const aOrigin: RawUtf8; aSwarm: boolean): integer;
@@ -157,6 +165,19 @@ type
     function CancelTurn(aConversation, aTurn: Int64;
       aAfterTurn: boolean): boolean;
     procedure CloseConversation(aConversation, aRevision: Int64);
+    // the cases and the campaigns of a program with no user: see Improvements
+    function CaptureCase(aRun: Int64; const aNode, aDomain, aExpected: RawUtf8;
+      aHoldout: boolean): variant;
+    function CreateCampaign(const aCases: variant; aMaxCalls: integer): variant;
+    function StartCampaign(aCampaign: Int64): variant;
+    function StopCampaign(aCampaign: Int64): boolean;
+    function CampaignResults(aCampaign: Int64): variant;
+    function CompareCandidate(aCampaign: Int64): variant;
+    function CreateCandidateVersion(aCampaign: Int64): variant;
+    function ListImprovementCases: variant;
+    function ListCampaigns: variant;
+    function DeleteImprovementCase(aCase: Int64): boolean;
+    function DeleteCampaign(aCampaign: Int64): boolean;
     /// set by who fires the triggers, and unset before it is freed
     property OnTriggerStates: TOnTriggerStates
       read fOnTriggerStates write fOnTriggerStates;
@@ -187,6 +208,9 @@ begin
   // its turns are runs: the writers and the jobs have to be there first
   fConversations := TConversationHub.Create(fDatabase.Conversations,
     fAgentWriter, fSwarmWriter, fRegistry, fRunner, self);
+  // its candidates are versions of the agents: their writer is there
+  fImprovements := TImprovementService.Create(fDatabase, fAgentWriter,
+    fRegistry);
 end;
 
 destructor TGraphService.Destroy;
@@ -194,6 +218,9 @@ begin
   // no turn begins any more, before the runs are waited for
   if fConversations <> nil then
     fConversations.Shutdown;
+  // its campaigns end before the writer of the agents, which CloseRuns
+  // frees, and before the store and the kinds, which are not owned
+  FreeAndNil(fImprovements);
   CloseRuns;
   fConversations.Free;
   fRunner.Free;
@@ -396,6 +423,64 @@ end;
 procedure TGraphService.CloseConversation(aConversation, aRevision: Int64);
 begin
   fConversations.CloseConversation('', aConversation, aRevision);
+end;
+
+function TGraphService.CaptureCase(aRun: Int64;
+  const aNode, aDomain, aExpected: RawUtf8; aHoldout: boolean): variant;
+begin
+  result := fImprovements.CaptureCase('', aRun, aNode, aDomain, aExpected,
+    aHoldout);
+end;
+
+function TGraphService.CreateCampaign(const aCases: variant;
+  aMaxCalls: integer): variant;
+begin
+  result := fImprovements.CreateCampaign('', aCases, aMaxCalls);
+end;
+
+function TGraphService.StartCampaign(aCampaign: Int64): variant;
+begin
+  result := fImprovements.StartCampaign('', aCampaign);
+end;
+
+function TGraphService.StopCampaign(aCampaign: Int64): boolean;
+begin
+  result := fImprovements.StopCampaign('', aCampaign);
+end;
+
+function TGraphService.CampaignResults(aCampaign: Int64): variant;
+begin
+  result := fImprovements.CampaignResults('', aCampaign);
+end;
+
+function TGraphService.CompareCandidate(aCampaign: Int64): variant;
+begin
+  result := fImprovements.CompareCandidate('', aCampaign);
+end;
+
+function TGraphService.CreateCandidateVersion(aCampaign: Int64): variant;
+begin
+  result := fImprovements.CreateCandidateVersion('', aCampaign);
+end;
+
+function TGraphService.ListImprovementCases: variant;
+begin
+  result := fImprovements.ListImprovementCases('');
+end;
+
+function TGraphService.ListCampaigns: variant;
+begin
+  result := fImprovements.ListCampaigns('');
+end;
+
+function TGraphService.DeleteImprovementCase(aCase: Int64): boolean;
+begin
+  result := fImprovements.DeleteImprovementCase('', aCase);
+end;
+
+function TGraphService.DeleteCampaign(aCampaign: Int64): boolean;
+begin
+  result := fImprovements.DeleteCampaign('', aCampaign);
 end;
 
 function TGraphService.Validate(const aGraph: variant): TRawUtf8DynArray;

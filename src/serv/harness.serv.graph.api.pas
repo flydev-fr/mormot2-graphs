@@ -15,6 +15,9 @@ unit harness.serv.graph.api;
     - harness.serv.remote publishes it, for the users of a server
     - harness.serv.remote.client calls it from another process
 
+    Its last methods improve the system prompt of an agent from what it was
+    asked in completed runs: harness.serv.improvement answers them.
+
   *****************************************************************************
 }
 
@@ -411,6 +414,67 @@ type
     // - aRevision is the "revision" which was read: raise EGraph if the
     // conversation is at another one, or if a turn is executed
     procedure CloseConversation(aConversation, aRevision: Int64);
+    /// keep what one agent node of a completed run was asked as a case, to
+    // improve the system prompt of its agent: an object with "id", "run",
+    // "node", "domain", "holdout", "agent" and "version"
+    // - only a node of an agent of the caller which answered with a model of
+    // this computer, with no tool and nothing but its system prompt: raise
+    // EGraph for any other one, and for a run which is not completed
+    // - aDomain names what the case is about: a campaign has one domain
+    // - aExpected is what should have been answered, and aHoldout keeps the
+    // case out of what a candidate is written from: it only judges it
+    // - what the node was asked, its definition and aExpected are kept for
+    // the campaigns, and never given back
+    // - the server of the agents never calls this, nor any method below
+    function CaptureCase(aRun: Int64; const aNode, aDomain, aExpected: RawUtf8;
+      aHoldout: boolean): variant;
+    /// a campaign over some cases of the caller, which starts nothing: an
+    // object with "id", "state", "agent", "version", "domain", "maxCalls",
+    // "calls" and "eligible"
+    // - aCases is an array of the "id" of cases of the caller: raise EGraph
+    // for any other one, or with none
+    // - aMaxCalls is how many times its model may be asked, at most: each
+    // call is counted before it is made, and none is made over it
+    // - "state" is "created", "running", "completed", "failed" or "stopped"
+    function CreateCampaign(const aCases: variant; aMaxCalls: integer): variant;
+    /// execute a campaign with the model of this computer, and returns it as
+    // CreateCampaign gives it, at once: see CampaignResults
+    // - raise EGraph if the caller has no such campaign
+    function StartCampaign(aCampaign: Int64): variant;
+    /// no model is asked any more for a campaign
+    // - returns false if it is not executed any more
+    function StopCampaign(aCampaign: Int64): boolean;
+    /// a campaign as CreateCampaign gives it, with its "report": see
+    // CompareCandidate
+    // - raise EGraph if the caller has no such campaign
+    function CampaignResults(aCampaign: Int64): variant;
+    /// what a campaign found: an object with the "systemPrompt" of its
+    // candidate, the "baselinePrompt" it was compared to, "eligible",
+    // "fallback", "calls", "baselineWins", "candidateWins", "regressions",
+    // "baselineMs", "candidateMs" and "reason"
+    // - nothing else of the cases is there: neither what was asked, what was
+    // expected, nor what a failure said
+    // - raise EGraph if the caller has no such campaign
+    function CompareCandidate(aCampaign: Int64): variant;
+    /// write the candidate of a campaign as the next version of its agent,
+    // and returns it as LoadAgent gives it: a draft, to approve and publish
+    // - raise EGraph if the caller has no such campaign, or if its candidate
+    // can not become a version
+    function CreateCandidateVersion(aCampaign: Int64): variant;
+    /// the cases of the caller, as an array of what CaptureCase gives
+    function ListImprovementCases: variant;
+    /// the campaigns of the caller, as an array of what CreateCampaign gives
+    function ListCampaigns: variant;
+    /// forget a case of the caller, with what it kept of its run
+    // - raise EGraph if the caller has no such case, or if a campaign which
+    // is still there was made over it: its campaigns are deleted first, and
+    // never by this call
+    function DeleteImprovementCase(aCase: Int64): boolean;
+    /// forget a campaign of the caller, with its report and its candidate
+    // - raise EGraph if the caller has no such campaign, or if it is executed:
+    // see StopCampaign
+    // - its cases stay, and so does a version which was written from it
+    function DeleteCampaign(aCampaign: Int64): boolean;
   end;
 
 

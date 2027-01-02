@@ -30,6 +30,8 @@ uses
   harness.dom.graph.version,
   harness.dom.client,
   harness.dom.conversation,
+  harness.dom.graph.value,
+  harness.dom.improvement,
   harness.infra.store.version,
   harness.infra.store.conversation,
   harness.infra.store.client;
@@ -167,6 +169,45 @@ type
     procedure Publish(aSwarm: TOrmSwarm; aVersion: TOrmSwarmVersion);
   end;
 
+  /// IImprovementStore over any IRestOrm storage
+  // - one per database: its lock is the one of every reader and writer
+  TImprovementStoreOrm = class(TInterfacedObject, IImprovementStore)
+  protected
+    fOrm: IRestOrm;
+    // one operation at a time: what UpdateCampaign reads before it writes is
+    // still there when it is stored
+    fLock: TOSLock;
+    /// what is stored of a document: an object, with no id
+    procedure SetData(aRow: TOrmImprovement; const aData: variant;
+      const aWhat: RawUtf8);
+    /// what is given of a row: its document after its id
+    function Given(aRow: TOrmImprovement): variant;
+    /// the row of this user, or EGraph - to be called within the lock
+    procedure Need(aRow: TOrmImprovement; const aUser: RawUtf8; aId: Int64;
+      const aWhat: RawUtf8);
+    function Add(aTable: TOrmImprovementClass; const aUser: RawUtf8;
+      const aData: variant; const aWhat: RawUtf8): Int64;
+    function Load(aTable: TOrmImprovementClass; const aUser: RawUtf8;
+      aId: Int64; const aWhat: RawUtf8): variant;
+    function List(aTable: TOrmImprovementClass; const aUser: RawUtf8): variant;
+    procedure Remove(aTable: TOrmImprovementClass; const aUser: RawUtf8;
+      aId: Int64; const aWhat: RawUtf8);
+  public
+    constructor Create(const aOrm: IRestOrm); reintroduce;
+    destructor Destroy; override;
+    // IImprovementStore methods
+    function AddCase(const aUser: RawUtf8; const aData: variant): Int64;
+    function LoadCase(const aUser: RawUtf8; aId: Int64): variant;
+    function Cases(const aUser: RawUtf8): variant;
+    function AddCampaign(const aUser: RawUtf8; const aData: variant): Int64;
+    function LoadCampaign(const aUser: RawUtf8; aId: Int64): variant;
+    function Campaigns(const aUser: RawUtf8): variant;
+    procedure UpdateCampaign(const aUser: RawUtf8; aId: Int64;
+      const aData: variant);
+    procedure DeleteCase(const aUser: RawUtf8; aId: Int64);
+    procedure DeleteCampaign(const aUser: RawUtf8; aId: Int64);
+  end;
+
   /// owns the SQLite3 database, and publishes its repositories
   THarnessDatabase = class(TSynPersistent)
   protected
@@ -181,6 +222,7 @@ type
     fAgentVersions: IAgentVersions;
     fSwarmVersions: ISwarmVersions;
     fConversations: IConversationStore;
+    fImprovements: IImprovementStore;
   public
     /// open or create a database file - '' would stay in memory
     constructor Create(const aFileName: TFileName); reintroduce;
@@ -215,6 +257,9 @@ type
     /// the conversations of the users, each with its items
     property Conversations: IConversationStore
       read fConversations;
+    /// the cases and the campaigns of the users, for a better agent
+    property Improvements: IImprovementStore
+      read fImprovements;
   end;
 
 
@@ -1257,6 +1302,234 @@ begin
 end;
 
 
+{ TImprovementStoreOrm }
+
+const
+  /// what the messages name
+  IMPROVEMENT_CASE = 'case';
+  IMPROVEMENT_CAMPAIGN = 'campaign';
+
+constructor TImprovementStoreOrm.Create(const aOrm: IRestOrm);
+begin
+  inherited Create;
+  fLock.Init;
+  fOrm := aOrm;
+end;
+
+destructor TImprovementStoreOrm.Destroy;
+begin
+  fLock.Done;
+  inherited Destroy;
+end;
+
+procedure TImprovementStoreOrm.SetData(aRow: TOrmImprovement;
+  const aData: variant; const aWhat: RawUtf8);
+var
+  src: PDocVariantData;
+  doc: variant;
+  i: PtrInt;
+begin
+  src := _Safe(aData);
+  if not src^.IsObject then
+    EGraph.RaiseUtf8('An improvement % is stored as an object', [aWhat]);
+  // a copy: what was given is not changed, and the id is the one of the row
+  TDocVariantData(doc).InitFast(dvObject);
+  for i := 0 to src^.Count - 1 do
+    if not PropNameEquals(src^.Names[i], 'id') then
+      TDocVariantData(doc).AddValue(src^.Names[i], src^.Values[i]);
+  aRow.Data := doc;
+end;
+
+function TImprovementStoreOrm.Given(aRow: TOrmImprovement): variant;
+var
+  src: PDocVariantData;
+  i: PtrInt;
+begin
+  result := _ObjFast(['id', aRow.IDValue]);
+  src := _Safe(aRow.Data);
+  for i := 0 to src^.Count - 1 do
+    if not PropNameEquals(src^.Names[i], 'id') then
+      TDocVariantData(result).AddValue(src^.Names[i], src^.Values[i]);
+end;
+
+procedure TImprovementStoreOrm.Need(aRow: TOrmImprovement;
+  const aUser: RawUtf8; aId: Int64; const aWhat: RawUtf8);
+begin
+  // one message for what is not there and for what is the one of another
+  // - compared here: a text compares in the store as its collation says
+  if (aId <= 0) or
+     not fOrm.Retrieve(aId, aRow) or
+     (aRow.IDValue <> aId) or
+     (aRow.OwnerKey <> AgentOwnerKey(aUser)) then
+    EGraph.RaiseUtf8('The improvement % % is unknown', [aWhat, aId]);
+end;
+
+function TImprovementStoreOrm.Add(aTable: TOrmImprovementClass;
+  const aUser: RawUtf8; const aData: variant; const aWhat: RawUtf8): Int64;
+var
+  row: TOrmImprovement;
+begin
+  row := aTable.Create;
+  try
+    SetData(row, aData, aWhat);
+    row.OwnerKey := AgentOwnerKey(aUser);
+    fLock.Lock;
+    try
+      result := fOrm.Add(row, {senddata=}true);
+    finally
+      fLock.UnLock;
+    end;
+    if result <= 0 then
+      EHarnessStore.RaiseUtf8('%: an improvement % could not be stored',
+        [self, aWhat]);
+  finally
+    row.Free;
+  end;
+end;
+
+function TImprovementStoreOrm.Load(aTable: TOrmImprovementClass;
+  const aUser: RawUtf8; aId: Int64; const aWhat: RawUtf8): variant;
+var
+  row: TOrmImprovement;
+begin
+  row := aTable.Create;
+  try
+    fLock.Lock;
+    try
+      Need(row, aUser, aId, aWhat);
+    finally
+      fLock.UnLock;
+    end;
+    result := Given(row);
+  finally
+    row.Free;
+  end;
+end;
+
+function TImprovementStoreOrm.List(aTable: TOrmImprovementClass;
+  const aUser: RawUtf8): variant;
+var
+  rows: TOrmImprovementObjArray;
+  all: variant;
+  key: RawUtf8;
+  i: PtrInt;
+begin
+  TDocVariantData(all).InitFast(dvArray);
+  key := AgentOwnerKey(aUser);
+  rows := nil;
+  try
+    fLock.Lock;
+    try
+      fOrm.RetrieveListObjArray(rows, aTable, 'OwnerKey=? order by RowID',
+        [key]);
+    finally
+      fLock.UnLock;
+    end;
+    // as Need: nothing of another user, whatever the store gave
+    for i := 0 to high(rows) do
+      if rows[i].OwnerKey = key then
+        TDocVariantData(all).AddItem(Given(rows[i]));
+  finally
+    ObjArrayClear(rows);
+  end;
+  result := all;
+end;
+
+procedure TImprovementStoreOrm.Remove(aTable: TOrmImprovementClass;
+  const aUser: RawUtf8; aId: Int64; const aWhat: RawUtf8);
+var
+  row: TOrmImprovement;
+begin
+  row := aTable.Create;
+  try
+    fLock.Lock;
+    try
+      // whose it is, read and removed with nobody in between
+      Need(row, aUser, aId, aWhat);
+      if not fOrm.Delete(aTable, aId) then
+        EHarnessStore.RaiseUtf8('%: the improvement % % could not be removed',
+          [self, aWhat, aId]);
+    finally
+      fLock.UnLock;
+    end;
+  finally
+    row.Free;
+  end;
+end;
+
+function TImprovementStoreOrm.AddCase(const aUser: RawUtf8;
+  const aData: variant): Int64;
+begin
+  result := Add(TOrmImprovementCase, aUser, aData, IMPROVEMENT_CASE);
+end;
+
+function TImprovementStoreOrm.LoadCase(const aUser: RawUtf8;
+  aId: Int64): variant;
+begin
+  result := Load(TOrmImprovementCase, aUser, aId, IMPROVEMENT_CASE);
+end;
+
+function TImprovementStoreOrm.Cases(const aUser: RawUtf8): variant;
+begin
+  result := List(TOrmImprovementCase, aUser);
+end;
+
+function TImprovementStoreOrm.AddCampaign(const aUser: RawUtf8;
+  const aData: variant): Int64;
+begin
+  result := Add(TOrmImprovementCampaign, aUser, aData, IMPROVEMENT_CAMPAIGN);
+end;
+
+function TImprovementStoreOrm.LoadCampaign(const aUser: RawUtf8;
+  aId: Int64): variant;
+begin
+  result := Load(TOrmImprovementCampaign, aUser, aId, IMPROVEMENT_CAMPAIGN);
+end;
+
+function TImprovementStoreOrm.Campaigns(const aUser: RawUtf8): variant;
+begin
+  result := List(TOrmImprovementCampaign, aUser);
+end;
+
+procedure TImprovementStoreOrm.UpdateCampaign(const aUser: RawUtf8;
+  aId: Int64; const aData: variant);
+var
+  row, next: TOrmImprovementCampaign;
+begin
+  row := TOrmImprovementCampaign.Create;
+  next := TOrmImprovementCampaign.Create;
+  try
+    // refused before anything is read, and before the lock
+    SetData(next, aData, IMPROVEMENT_CAMPAIGN);
+    fLock.Lock;
+    try
+      Need(row, aUser, aId, IMPROVEMENT_CAMPAIGN);
+      // only its document: whose it is never changes
+      next.IDValue := aId;
+      if not fOrm.Update(next, 'Data') then
+        EHarnessStore.RaiseUtf8('%: the improvement campaign % could not ' +
+          'be stored', [self, aId]);
+    finally
+      fLock.UnLock;
+    end;
+  finally
+    next.Free;
+    row.Free;
+  end;
+end;
+
+procedure TImprovementStoreOrm.DeleteCase(const aUser: RawUtf8; aId: Int64);
+begin
+  Remove(TOrmImprovementCase, aUser, aId, IMPROVEMENT_CASE);
+end;
+
+procedure TImprovementStoreOrm.DeleteCampaign(const aUser: RawUtf8;
+  aId: Int64);
+begin
+  Remove(TOrmImprovementCampaign, aUser, aId, IMPROVEMENT_CAMPAIGN);
+end;
+
+
 { THarnessDatabase }
 
 constructor THarnessDatabase.Create(const aFileName: TFileName);
@@ -1272,7 +1545,8 @@ begin
     TOrmFlow, TOrmFlowStep, TOrmGraph, TOrmGraphRun, TOrmSecret,
     TOrmTriggerState, TOrmGraphVersion, TOrmGraphClient,
     TOrmAgent, TOrmAgentVersion, TOrmSwarm, TOrmSwarmVersion,
-    TOrmConversation, TOrmConversationItem], fn);
+    TOrmConversation, TOrmConversationItem,
+    TOrmImprovementCase, TOrmImprovementCampaign], fn);
   // a stored number is read back as a number, not as a text
   fRest.Model.SetVariantFieldsDocVariantOptions(JSON_FAST_FLOAT);
   if aFileName <> '' then
@@ -1290,6 +1564,7 @@ begin
   fAgentVersions := TAgentVersionsOrm.Create(fOrm);
   fSwarmVersions := TSwarmVersionsOrm.Create(fOrm);
   fConversations := TConversationStoreOrm.Create(fOrm);
+  fImprovements := TImprovementStoreOrm.Create(fOrm);
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Flow', 'Key'], false);
   // PruneRuns asks which steps still name a session, for each run it forgets
   fRest.Server.CreateSqlMultiIndex(TOrmFlowStep, ['Session'], false);
@@ -1313,10 +1588,14 @@ begin
   fRest.Server.CreateSqlMultiIndex(TOrmConversationItem,
     ['Conversation', 'Seq'], true);
   fOrm.Execute(CONVERSATION_REQUEST_ONCE);
+  fRest.Server.CreateSqlMultiIndex(TOrmImprovementCase, ['OwnerKey'], false);
+  fRest.Server.CreateSqlMultiIndex(TOrmImprovementCampaign, ['OwnerKey'],
+    false);
 end;
 
 destructor THarnessDatabase.Destroy;
 begin
+  fImprovements := nil;
   fConversations := nil;
   fSwarmVersions := nil;
   fAgentVersions := nil;

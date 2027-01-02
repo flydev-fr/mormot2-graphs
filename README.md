@@ -409,6 +409,66 @@ message with `/decision ` to retain that decision beyond this window.
 Unresolved call groups also survive compaction. The stored history stays
 intact. Files in an agent workspace do not carry over to another turn.
 
+## Improving a published agent with Harness²
+
+Choose a completed run and an agent node. `CaptureCase` reconstructs the request
+from the stored graph and upstream outputs and checks it against the original
+session. Give it a domain, the correct answer and a decision whether to hold
+the case out. A capture is a private copy in the database. It survives pruning
+of the run. Only keep inputs and answers you are allowed to retain.
+
+This first workbench improves a system prompt. It requires a published catalogue
+agent with a model on **this computer** (on the server for a remote editor).
+The answer must come from one fresh turn. Partial runs, retries, pinned answers,
+structured results, files, graph tools, harnesses, sub-agents, write access and
+agents with a dollar or time limit are excluded. The campaign never starts the
+graph again. Its model calls have no tools.
+
+1. `ListImprovementCases` gives the metadata of your cases. Call `CreateCampaign`
+   with 2 to 64 case IDs for one agent version and domain. Reserve at least one
+   case for comparison and leave at least one to learn from. A request cannot
+   be in both sets.
+2. `StartCampaign` starts a background task. Only one campaign runs at a time.
+   Inspect `ListCampaigns` and `CampaignResults`, or call `StopCampaign`.
+   A restart begins the experiment again with the calls still available.
+   The service records each call before inference. A local model has no dollar
+   price. Allow 16 calls per learning case and two per reserved case, plus
+   headroom for corrections, up to 1,000 in total.
+3. For each learning case the existing improver uses parallel mode with k = 2,
+   executing one call at a time. Eight worker runs and six proposal and
+   composition sessions feed a blind selection and a reflection. The next
+   case can use this experience. The journal, files and experience library
+   live only for this campaign. The selection sees anonymous outputs. Neither
+   the private answers nor the reserved cases go to the proposing sessions.
+4. The last selected prompt and the published prompt each answer every
+   reserved request. The judge compares text after trimming outer whitespace
+   and normalizing CRLF. `CompareCandidate` shows both prompts, exact matches,
+   regressions and elapsed times. A fallback, incomplete run, tie or lost
+   match prevents a draft.
+5. `CreateCandidateVersion` writes only a new system prompt. A user still
+   reviews, approves and publishes the version in the catalogue. Publishing
+   another baseline invalidates a proposal.
+
+Each account can keep 1,000 cases and 200 campaigns. Use `DeleteCampaign`
+after a campaign stops to remove its report. The cases and any draft stay.
+`DeleteImprovementCase` removes a case once no campaign references it.
+These operations remove database rows. They do not erase the original run
+or any database backups.
+
+A stop request reaches the native model. It can take time to finish processing
+the input before checking cancellation. Closing the application waits for it.
+Use distinct model filenames when replacing weights. The model name identifies
+the local provider's model, so replacing a file in place cannot be detected.
+
+The regression suite passed twice on Windows and once on Linux. A Qwen3 4B
+trial on Windows completed a learning case and a held-out comparison in 18
+calls. Both prompts matched the reference, so no draft was offered. The
+successful draft path is covered with scripted responses.
+
+The server requires an editor and isolates cases and campaigns by account.
+These operations are absent from MCP. The service interface changed, so build
+the application and server together.
+
 ## Structured agent results
 
 An `agent` node can give the next node a checked JSON object. Set **outputSchema** on

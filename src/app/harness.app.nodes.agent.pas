@@ -151,6 +151,10 @@ const
   /// the parameter which pins one of its versions - 0 or none is the
   // published one
   AGENT_REF_VERSION = 'version';
+  /// the parameter which is the task of an agent node, and what it is when
+  // the graph does not say it: what the node receives
+  AGENT_PROMPT = 'prompt';
+  AGENT_PROMPT_DEFAULT = '{{in}}';
   /// the parameters of the output contract of an agent node: a JSON Schema
   // and some rules, each as JSON written as a text, and how many times the
   // model may correct its answer
@@ -179,6 +183,14 @@ function AgentRefOf(const aParams: variant; out aName: RawUtf8;
 // a template, and CheckAgentPolicy accepts it
 function AgentContractOf(const aParams: variant;
   out aPolicy: TAgentOutputPolicy): RawUtf8;
+
+/// the task an agent node gives to its model, as a run fills it
+// - aParams are the ones of the graph, and aScope is what its templates
+// read: what the node received by port, the outputs of the nodes before it
+// as '$' and their identifier, and what the run was given as '$run'
+// - raise EGraph if a template has no value
+// - what a failed attempt adds to it is not part of it
+function AgentPromptOf(const aParams, aScope: variant): RawUtf8;
 
 
 implementation
@@ -312,6 +324,15 @@ begin
   result := why;
 end;
 
+function AgentPromptOf(const aParams, aScope: variant): RawUtf8;
+var
+  value: variant;
+begin
+  if not DocGet(aParams, AGENT_PROMPT, value) then
+    RawUtf8ToVariant(AGENT_PROMPT_DEFAULT, value);
+  result := ValueText(ExpandField(nfMultiline, value, aScope));
+end;
+
 
 { TAgentNode }
 
@@ -368,7 +389,7 @@ begin
   // with what its provider says it has, when it can be asked
   AddField('model', 'Model', nfLookup);
   AddField('system', 'System prompt', nfMultiline);
-  AddField('prompt', 'Prompt', nfMultiline, '{{in}}');
+  AddField(AGENT_PROMPT, 'Prompt', nfMultiline, AGENT_PROMPT_DEFAULT);
   // given as written: what is checked is never filled by a value
   AddField(AGENT_OUTPUT_SCHEMA,
     'Output schema (JSON)', nfRaw);

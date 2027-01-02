@@ -112,8 +112,9 @@ type
     function OwnerOf(const aUser: RawUtf8): RawUtf8;
     procedure NeedCalled(const aUser: RawUtf8; aAdmin: boolean;
       const aGraph: variant);
-    /// the user whose definitions of agents or swarms, or whose conversations
-    // with them, are asked for, with at least this role - raise EGraph for an
+    /// the user whose definitions of agents or swarms, whose conversations
+    // with them, or whose cases and campaigns to improve them, are asked
+    // for, with at least this role - raise EGraph for an
     // agent, whatever the role of its user: no agent reads nor writes what an
     // agent or a swarm is, nor talks to one as its user does
     function NeedUser(aRole: TGraphRole; const aWhat: RawUtf8): RawUtf8;
@@ -212,6 +213,18 @@ type
     function CancelTurn(aConversation, aTurn: Int64;
       aAfterTurn: boolean): boolean;
     procedure CloseConversation(aConversation, aRevision: Int64);
+    function CaptureCase(aRun: Int64; const aNode, aDomain, aExpected: RawUtf8;
+      aHoldout: boolean): variant;
+    function CreateCampaign(const aCases: variant; aMaxCalls: integer): variant;
+    function StartCampaign(aCampaign: Int64): variant;
+    function StopCampaign(aCampaign: Int64): boolean;
+    function CampaignResults(aCampaign: Int64): variant;
+    function CompareCandidate(aCampaign: Int64): variant;
+    function CreateCandidateVersion(aCampaign: Int64): variant;
+    function ListImprovementCases: variant;
+    function ListCampaigns: variant;
+    function DeleteImprovementCase(aCase: Int64): boolean;
+    function DeleteCampaign(aCampaign: Int64): boolean;
   end;
 
   /// the service for one agent of a user, for the time of a call
@@ -271,7 +284,10 @@ const
     'SecretNames,SecretHosts,Credentials,' +
     'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion,' +
     'SaveAgentVersion,RestoreAgentVersion,ApproveAgentVersion,PublishAgent,' +
-    'SaveSwarmVersion,PublishSwarm,SaveAgentDraft,SaveSwarmDraft');
+    'SaveSwarmVersion,PublishSwarm,SaveAgentDraft,SaveSwarmDraft,' +
+    'CaptureCase,CreateCampaign,StartCampaign,StopCampaign,CampaignResults,' +
+    'CompareCandidate,CreateCandidateVersion,ListImprovementCases,' +
+    'ListCampaigns,DeleteImprovementCase,DeleteCampaign');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 var
@@ -1174,6 +1190,84 @@ procedure TGraphGate.CloseConversation(aConversation, aRevision: Int64);
 begin
   fService.Conversations.CloseConversation(
     NeedUser(grOperator, 'close a conversation'), aConversation, aRevision);
+end;
+
+// a case keeps what a run of its user said, and a candidate is a version of
+// one of its agents: they are those of an editor, and of nobody else - an
+// agent has none of it, as it has nothing of what an agent is
+
+function TGraphGate.CaptureCase(aRun: Int64;
+  const aNode, aDomain, aExpected: RawUtf8; aHoldout: boolean): variant;
+var
+  user: RawUtf8;
+begin
+  user := NeedUser(grEditor, 'improve an agent');
+  // a run which this user does not see is not there, before it is read
+  NeedRun(aRun);
+  result := fService.Improvements.CaptureCase(user, aRun, aNode, aDomain,
+    aExpected, aHoldout);
+end;
+
+function TGraphGate.CreateCampaign(const aCases: variant;
+  aMaxCalls: integer): variant;
+begin
+  result := fService.Improvements.CreateCampaign(
+    NeedUser(grEditor, 'improve an agent'), aCases, aMaxCalls);
+end;
+
+function TGraphGate.StartCampaign(aCampaign: Int64): variant;
+begin
+  result := fService.Improvements.StartCampaign(
+    NeedUser(grEditor, 'improve an agent'), aCampaign);
+end;
+
+function TGraphGate.StopCampaign(aCampaign: Int64): boolean;
+begin
+  result := fService.Improvements.StopCampaign(
+    NeedUser(grEditor, 'improve an agent'), aCampaign);
+end;
+
+function TGraphGate.CampaignResults(aCampaign: Int64): variant;
+begin
+  result := fService.Improvements.CampaignResults(
+    NeedUser(grEditor, 'improve an agent'), aCampaign);
+end;
+
+function TGraphGate.CompareCandidate(aCampaign: Int64): variant;
+begin
+  result := fService.Improvements.CompareCandidate(
+    NeedUser(grEditor, 'improve an agent'), aCampaign);
+end;
+
+function TGraphGate.CreateCandidateVersion(aCampaign: Int64): variant;
+begin
+  result := fService.Improvements.CreateCandidateVersion(
+    NeedUser(grEditor, 'write an agent'), aCampaign);
+end;
+
+function TGraphGate.ListImprovementCases: variant;
+begin
+  result := fService.Improvements.ListImprovementCases(
+    NeedUser(grEditor, 'improve an agent'));
+end;
+
+function TGraphGate.ListCampaigns: variant;
+begin
+  result := fService.Improvements.ListCampaigns(
+    NeedUser(grEditor, 'improve an agent'));
+end;
+
+function TGraphGate.DeleteImprovementCase(aCase: Int64): boolean;
+begin
+  // the case of another user is not there: the service only knows this one
+  result := fService.Improvements.DeleteImprovementCase(
+    NeedUser(grEditor, 'improve an agent'), aCase);
+end;
+
+function TGraphGate.DeleteCampaign(aCampaign: Int64): boolean;
+begin
+  result := fService.Improvements.DeleteCampaign(
+    NeedUser(grEditor, 'improve an agent'), aCampaign);
 end;
 
 

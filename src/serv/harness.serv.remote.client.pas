@@ -133,6 +133,18 @@ type
     function CancelTurn(aConversation, aTurn: Int64;
       aAfterTurn: boolean): boolean;
     procedure CloseConversation(aConversation, aRevision: Int64);
+    function CaptureCase(aRun: Int64; const aNode, aDomain, aExpected: RawUtf8;
+      aHoldout: boolean): variant;
+    function CreateCampaign(const aCases: variant; aMaxCalls: integer): variant;
+    function StartCampaign(aCampaign: Int64): variant;
+    function StopCampaign(aCampaign: Int64): boolean;
+    function CampaignResults(aCampaign: Int64): variant;
+    function CompareCandidate(aCampaign: Int64): variant;
+    function CreateCandidateVersion(aCampaign: Int64): variant;
+    function ListImprovementCases: variant;
+    function ListCampaigns: variant;
+    function DeleteImprovementCase(aCase: Int64): boolean;
+    function DeleteCampaign(aCampaign: Int64): boolean;
   end;
 
   /// the IGraphService of a server
@@ -977,6 +989,129 @@ procedure TGraphProxy.CloseConversation(aConversation, aRevision: Int64);
 begin
   try
     fRemote.CloseConversation(aConversation, aRevision);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CaptureCase(aRun: Int64;
+  const aNode, aDomain, aExpected: RawUtf8; aHoldout: boolean): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CaptureCase(aRun, aNode, aDomain, aExpected, aHoldout);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CreateCampaign(const aCases: variant;
+  aMaxCalls: integer): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CreateCampaign(aCases, aMaxCalls);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.StartCampaign(aCampaign: Int64): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.StartCampaign(aCampaign);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.StopCampaign(aCampaign: Int64): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.StopCampaign(aCampaign);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CampaignResults(aCampaign: Int64): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CampaignResults(aCampaign);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CompareCandidate(aCampaign: Int64): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CompareCandidate(aCampaign);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.CreateCandidateVersion(aCampaign: Int64): variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.CreateCandidateVersion(aCampaign);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListImprovementCases: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListImprovementCases;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.ListCampaigns: variant;
+begin
+  VarClear(result);
+  try
+    result := fRemote.ListCampaigns;
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.DeleteImprovementCase(aCase: Int64): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.DeleteImprovementCase(aCase);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.DeleteCampaign(aCampaign: Int64): boolean;
+begin
+  result := false;
+  try
+    result := fRemote.DeleteCampaign(aCampaign);
   except
     on E: Exception do
       Fail(E);
