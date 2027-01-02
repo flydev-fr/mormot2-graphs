@@ -199,6 +199,46 @@ Sharing the graph does not grant access to existing private runs. Start a new ru
 the first private reference to an inline graph. Subgraphs, failure handlers and unattended
 server triggers cannot select a private agent.
 
+## Building with the Graphs assistant
+
+The desktop chooses the tools for each message. Plan is the initial mode.
+A change during a response can only remove rights from that turn. Moving back
+to the previous mode does not restore them until the next message.
+
+| Mode | Tools available |
+|---|---|
+| Plan | Read graphs, runs and setup. List, get and validate agents and teams. |
+| Build | Plan tools plus graph changes and attributed drafts of agents and teams. No runs. |
+| Run | Plan tools plus start and stop. No writes to definitions. |
+
+The editor uses `list_agents`, `get_agent`, `validate_agent`, `list_swarms`,
+`get_swarm` and `validate_swarm`. Pass a definition to validate it. Give the
+name and base version too for a comparison against the current draft.
+`draft_agent` and `draft_swarm` require all three. Use base zero for a new
+name. The answer includes the stored version and the changes by field.
+Long values are shortened. The comparison in the desktop is against the
+published version. When there is none, it shows the proposed definition.
+
+Only a human can approve, publish or give execution rights. Run checks the
+actual graph that will execute. It refuses draft execution, unapproved
+graphs (even harmless ones) and graphs without `runByAgents`. The external
+graph MCP clients retain their existing policy. Neither `builder:plan` nor
+`builder:build` is available through daemon configuration or OAuth.
+
+The private catalogue belongs to the signed-in user. `SaveAgentDraft` and
+`SaveSwarmDraft` require an editor. The origin is a client label supplied by
+the editor, separate from the authenticated owner. A repeat at the current
+base reuses an identical pending draft from that caller. Otherwise the new
+revision has no approval or publication. Earlier revisions remain immutable.
+Existing databases gain an origin column. Old versions display as `editor`.
+
+An agent proposal supplies the model and editable fields. Omitted editable
+fields take their defaults. Leave out write access, sub-agent privileges,
+harness, provider key and address. Existing user settings for these fields
+are retained, including the provider associated with a key or address.
+A team can only pin published versions of its owner's agents. No tool reads
+secret values. Upgrade the desktop and graphd together for this service API.
+
 ## Graphs as agent tools
 
 An inline `agent` node can call a graph synchronously. The model sees the

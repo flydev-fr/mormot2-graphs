@@ -318,13 +318,15 @@ begin
     CheckEqual(fWriter.SaveAgentVersion('', 'a', _Json('{"model":" m ",' +
       '"provider":"the default one"}', JSON_FAST_FLOAT), 0), 1);
     row := fWriter.LoadAgent('', 'a', 0);
-    CheckEqual(_Safe(row)^.Count, 6);
+    CheckEqual(_Safe(row)^.Count, 7);
     CheckEqual(_Safe(row)^.Names[0], 'name');
     CheckEqual(_Safe(row)^.Names[1], 'version');
     CheckEqual(_Safe(row)^.Names[2], 'approved');
     CheckEqual(_Safe(row)^.Names[3], 'published');
     CheckEqual(_Safe(row)^.Names[4], 'description');
     CheckEqual(_Safe(row)^.Names[5], 'definition');
+    CheckEqual(_Safe(row)^.Names[6], 'origin');
+    CheckEqual(_Safe(row)^.U['origin'], 'editor');
     CheckEqual(_Safe(row)^.U['name'], 'a');
     CheckEqual(_Safe(row)^.I['version'], 1);
     Check(not _Safe(row)^.B['approved']);
@@ -392,7 +394,8 @@ begin
     all := fWriter.ListAgentVersions('', 'a');
     CheckEqual(_Safe(all)^.Count, 2);
     d := _Safe(_Safe(all)^.Values[0]);
-    CheckEqual(d^.Count, 6);
+    CheckEqual(d^.Count, 7);
+    CheckEqual(d^.U['origin'], 'editor');
     Check(not d^.B['wasPublished']);
     CheckEqual(d^.U['name'], 'a');
     CheckEqual(d^.I['version'], 2, 'last one first');
@@ -445,7 +448,7 @@ begin
     CheckEqual(_Safe(row)^.I['version'], 1);
     CheckEqual(_Safe(row)^.I['published'], 1);
     Check(_Safe(row)^.B['approved']);
-    CheckEqual(_Safe(row)^.Count, 6, 'as LoadAgent gives it');
+    CheckEqual(_Safe(row)^.Count, 7, 'as LoadAgent gives it');
     // what is written next is a draft again, and what is published stays
     CheckEqual(fWriter.SaveAgentVersion(EDITH, 'a', Sample('m2'), 1), 2);
     row := fWriter.LoadAgent(EDITH, 'a', 0);

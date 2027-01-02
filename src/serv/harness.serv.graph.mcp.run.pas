@@ -28,12 +28,15 @@ uses
   mormot.core.variants,
   mormot.ai.mcp,
   harness.dom.graph.value,
+  harness.dom.graph.version,
   harness.serv.graph.api,
   harness.serv.graph.mcp.tool;
 
 type
   /// run_graph
   TRunGraphTool = class(TGraphMcpTool)
+  public
+    procedure SetBuilder; override;
   protected
     function Work(const aService: IGraphService;
       aArgs: PDocVariantData): variant; override;
@@ -55,6 +58,16 @@ type
 
 implementation
 
+function RunOrigin(aBuilder: boolean): RawUtf8;
+begin
+  result := McpOrigin;
+  if aBuilder then
+    if length(result) > length(GRAPH_AGENT) + 1 then
+      result := GRAPH_BUILDER + copy(result, length(GRAPH_AGENT) + 2, MaxInt)
+    else
+      result := GRAPH_BUILDER + 'assistant';
+end;
+
 { TRunGraphTool }
 
 constructor TRunGraphTool.Create(aServer: TMcpServer;
@@ -73,6 +86,14 @@ begin
     '"draft":{"type":"boolean","description":"false by default"}}', 'name');
 end;
 
+procedure TRunGraphTool.SetBuilder;
+begin
+  inherited SetBuilder;
+  fDescription := 'Start the approved version of a graph for which the user ' +
+    'enabled Agents may run it. Drafts are refused. Pass its name and an ' +
+    'optional JSON input. Use get_run with the returned run number to check progress.';
+end;
+
 function TRunGraphTool.Work(const aService: IGraphService;
   aArgs: PDocVariantData): variant;
 var
@@ -81,7 +102,7 @@ var
 begin
   name := aArgs^.U['name'];
   run := aService.StartByAgent(name, Member(aArgs, 'input'),
-    aArgs^.B['draft'], McpOrigin);
+    aArgs^.B['draft'], RunOrigin(fBuilder));
   result := _ObjFast([
     'name', name,
     'run', run,
@@ -115,7 +136,7 @@ begin
     EGraph.RaiseUtf8('There is no run %: list_runs gives them', [id]);
   if _Safe(run)^.U['state'] = 'running' then
   begin
-    aService.StopByAgent(id, McpOrigin);
+    aService.StopByAgent(id, RunOrigin(fBuilder));
     run := aService.Run(id);
   end;
   result := _ObjFast([

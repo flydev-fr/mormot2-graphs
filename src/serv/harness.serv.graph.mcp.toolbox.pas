@@ -70,6 +70,8 @@ begin
   begin
     tool := GRAPH_TOOLS[i].Create(fServer, aSource);
     keep := tool;
+    if gsPlan in aScopes then
+      tool.SetBuilder;
     if not (tool.Scope in aScopes) then
       continue;
     n := length(fTools);

@@ -977,14 +977,20 @@ const
   // - its owner and its name never change, nor what is published
   AGENT_WRITTEN = 'Version,Approved,Description,UpdatedAt';
   /// all a list of versions needs
-  AGENT_VERSION_LISTED = 'Agent,Number,SavedAt,Restored,Approved,ApprovedAt,' +
-    'WasPublished,PublishedAt,Description';
+  AGENT_VERSION_LISTED = 'Agent,Number,SavedAt,Restored,Origin,Approved,' +
+    'ApprovedAt,WasPublished,PublishedAt,Description';
   /// what a version is never changes: the store itself refuses it, whoever
   // asks
   AGENT_VERSION_FROZEN = 'create trigger if not exists AgentVersionFrozen ' +
     'before update of Agent,Number,SavedAt,Restored,Description,Definition ' +
     'on AgentVersion begin select raise(abort,''a version of an agent ' +
     'never changes''); end';
+  /// who made a version never changes either
+  // - a trigger of its own: a database which was made before an origin was
+  // kept already has the other one, which is not made again
+  AGENT_VERSION_ORIGIN_FROZEN = 'create trigger if not exists ' +
+    'AgentVersionOriginFrozen before update of Origin on AgentVersion begin ' +
+    'select raise(abort,''a version of an agent never changes''); end';
 
 constructor TAgentVersionsOrm.Create(const aOrm: IRestOrm);
 begin
@@ -1135,6 +1141,10 @@ const
   // asks
   SWARM_VERSION_FROZEN = 'create trigger if not exists SwarmVersionFrozen ' +
     'before update of Swarm,Number,SavedAt,Definition on SwarmVersion begin ' +
+    'select raise(abort,''a version of a swarm never changes''); end';
+  /// who made a version never changes either, as for an agent
+  SWARM_VERSION_ORIGIN_FROZEN = 'create trigger if not exists ' +
+    'SwarmVersionOriginFrozen before update of Origin on SwarmVersion begin ' +
     'select raise(abort,''a version of a swarm never changes''); end';
 
 constructor TSwarmVersionsOrm.Create(const aOrm: IRestOrm);
@@ -1290,9 +1300,11 @@ begin
   fRest.Server.CreateSqlMultiIndex(TOrmAgentVersion, ['Agent', 'Number'], true);
   // what only guards more is not what a database fails to open for
   fOrm.Execute(AGENT_VERSION_FROZEN);
+  fOrm.Execute(AGENT_VERSION_ORIGIN_FROZEN);
   fRest.Server.CreateSqlMultiIndex(TOrmSwarm, ['OwnerKey'], false);
   fRest.Server.CreateSqlMultiIndex(TOrmSwarmVersion, ['Swarm', 'Number'], true);
   fOrm.Execute(SWARM_VERSION_FROZEN);
+  fOrm.Execute(SWARM_VERSION_ORIGIN_FROZEN);
   fRest.Server.CreateSqlMultiIndex(TOrmConversation, ['Owner'], false);
   // Interrupt asks which ones were running, each time a process starts
   fRest.Server.CreateSqlMultiIndex(TOrmConversation, ['State'], false);

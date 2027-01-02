@@ -42,6 +42,7 @@ uses
   harness.dom.store,
   harness.dom.surface,
   harness.dom.graph.value,
+  harness.dom.graph.version,
   harness.dom.agent.definition,
   harness.dom.agent.version,
   harness.app.graph.mask;
@@ -73,8 +74,11 @@ type
       out aDef: TAgentDefinition): TRawUtf8DynArray;
     /// '' if the harness of a definition is one which may be used
     function HarnessProblem(const aDef: TAgentDefinition): RawUtf8;
+    /// An unchanged Builder draft can only reuse its own pending version.
     function Put(const aUser, aName: RawUtf8; const aDef: TAgentDefinition;
-      aBase, aRestored: integer): integer;
+      aBase, aRestored: integer; const aOrigin: RawUtf8;
+      aBuilder: boolean): integer;
+    procedure CheckWritten(const aName: RawUtf8; aBase: integer);
     function Row(aAgent: TOrmAgent; aVersion: TOrmAgentVersion): variant;
     function Get(const aUser, aName: RawUtf8; aVersion: integer;
       aPublished: boolean): variant;
@@ -95,9 +99,11 @@ type
     // none was published
     function ListAgentDefinitions(const aUser: RawUtf8): variant;
     /// an agent at a version, as ListAgentDefinitions gives it with its
-    // "definition" - null if it is not there
+    // "origin" and its "definition" - null if it is not there
     // - aVersion is 0 for the last one
     // - "version", "approved" and "description" are the ones of this version
+    // - "origin" is what wrote this version: "editor", or "mcp.." for the
+    // draft of an agent
     function LoadAgent(const aUser, aName: RawUtf8; aVersion: integer): variant;
     /// store a new version of an agent, which is a draft
     // - aBase is the version which was read: 0 for an agent which is not
@@ -105,8 +111,14 @@ type
     // - returns its version: the one it had if nothing changed
     function SaveAgentVersion(const aUser, aName: RawUtf8;
       const aDefinition: variant; aBase: integer): integer;
+    /// save an attributed proposal without inheriting approval or publication
+    // - only an identical pending draft from this caller can be reused
+    function SaveAgentDraft(const aUser, aName: RawUtf8;
+      const aDefinition: variant; aBase: integer;
+      const aOrigin: RawUtf8): integer;
     /// the versions of an agent without their definition, last one first, as
-    // ListAgentDefinitions gives them - none if it is not there
+    // ListAgentDefinitions gives them with their "origin" and "wasPublished"
+    // - none if it is not there
     function ListAgentVersions(const aUser, aName: RawUtf8): variant;
     /// write again what an agent was at a version: a new version, and a draft
     function RestoreAgentVersion(const aUser, aName: RawUtf8;
@@ -129,6 +141,16 @@ type
     // files of its harness are not the ones of a harness
     function Resolve(const aUser, aName: RawUtf8; aVersion: integer): variant;
   end;
+
+/// the origin which is stored with the draft of an agent or of a swarm
+// - raise EGraph unless it is 'mcp' or 'mcp:<client>' with nothing which is
+// not shown as it is, nor what looks like a secret
+// - cut at GRAPH_ORIGIN_MAX bytes, as the one of a graph
+function DraftOrigin(const aOrigin: RawUtf8): RawUtf8;
+
+/// what is said of the stored origin of a version: the ones which were
+// stored before an origin was kept are the ones of an editor
+function VersionOrigin(const aStored: RawUtf8): RawUtf8;
 
 
 implementation
@@ -154,6 +176,39 @@ begin
   i := row^.GetValueIndex(DEFINITION);
   if i >= 0 then
     result := row^.Values[i];
+end;
+
+function DraftOrigin(const aOrigin: RawUtf8): RawUtf8;
+var
+  i: PtrInt;
+  ok: boolean;
+begin
+  result := TrimU(aOrigin);
+  // the word of the agents alone, or before the name of its client: another
+  // word which begins like it is not one this writer was given
+  ok := IsAgentOrigin(result) and
+        ((length(result) = length(GRAPH_AGENT)) or
+         (result[length(GRAPH_AGENT) + 1] = ':')) and
+        IsValidUtf8(result) and
+        (MaskText(result) = result);
+  if ok then
+    for i := 1 to length(result) do
+      if (result[i] < ' ') or
+         (result[i] = #127) then
+        ok := false;
+  // it is stored and shown to users, and is never repeated when refused
+  if not ok then
+    EGraph.RaiseU('A draft is only written by the server of the agents: ' +
+      'its origin is not the one of an agent');
+  Utf8TruncateToLength(result, GRAPH_ORIGIN_MAX);
+  result := TrimU(result);
+end;
+
+function VersionOrigin(const aStored: RawUtf8): RawUtf8;
+begin
+  result := aStored;
+  if result = '' then
+    result := GRAPH_EDITOR;
 end;
 
 
@@ -318,6 +373,7 @@ begin
     begin
       item := Row(agent, list[i]);
       TDocVariantData(item).AddValue('wasPublished', list[i].WasPublished);
+      TDocVariantData(item).AddValue('origin', VersionOrigin(list[i].Origin));
       TDocVariantData(result).AddItem(item);
     end;
   finally
@@ -359,6 +415,7 @@ begin
       exit;
     result := Row(agent, version);
     _Safe(result)^.AddValue(DEFINITION, Stored(version.Definition));
+    _Safe(result)^.AddValue('origin', VersionOrigin(version.Origin));
   finally
     fVersions.Leave;
     version.Free;
@@ -391,7 +448,8 @@ begin
 end;
 
 function TAgentWriter.Put(const aUser, aName: RawUtf8;
-  const aDef: TAgentDefinition; aBase, aRestored: integer): integer;
+  const aDef: TAgentDefinition; aBase, aRestored: integer;
+  const aOrigin: RawUtf8; aBuilder: boolean): integer;
 var
   agent: TOrmAgent;
   last, version: TOrmAgentVersion;
@@ -420,13 +478,17 @@ begin
       // version, and stays approved
       if (aRestored = 0) and
          fVersions.Load(aUser, aName, agent.Version, last) and
-         (last.Definition = json) then
+         (last.Definition = json) and
+         (not aBuilder or
+          ((last.Origin = aOrigin) and
+           not last.WasPublished and not last.Approved)) then
       begin
         result := agent.Version;
         exit;
       end;
     end;
     version.Restored := aRestored;
+    version.Origin := aOrigin;
     version.Description := aDef.Description;
     version.Definition := json;
     fVersions.Store(agent, version);
@@ -439,11 +501,7 @@ begin
   end;
 end;
 
-function TAgentWriter.SaveAgentVersion(const aUser, aName: RawUtf8;
-  const aDefinition: variant; aBase: integer): integer;
-var
-  def: TAgentDefinition;
-  problems: TRawUtf8DynArray;
+procedure TAgentWriter.CheckWritten(const aName: RawUtf8; aBase: integer);
 begin
   if not SafeAgentName(aName) then
     EGraph.RaiseUtf8('The name of an agent has letters, digits, and _ . - ' +
@@ -451,11 +509,41 @@ begin
   if aBase < 0 then
     EGraph.RaiseUtf8('The change of [%] should say the version which was ' +
       'read', [aName]);
+end;
+
+function TAgentWriter.SaveAgentVersion(const aUser, aName: RawUtf8;
+  const aDefinition: variant; aBase: integer): integer;
+var
+  def: TAgentDefinition;
+  problems: TRawUtf8DynArray;
+begin
+  CheckWritten(aName, aBase);
   // before anything is locked: the files of a harness never change
   problems := Checked(aDefinition, def);
   if problems <> nil then
     EGraph.RaiseUtf8('Invalid agent: %', [RawUtf8ArrayToCsv(problems, '; ')]);
-  result := Put(aUser, aName, def, aBase, {restored=}0);
+  result := Put(aUser, aName, def, aBase, {restored=}0, GRAPH_EDITOR,
+    {builder=}false);
+end;
+
+function TAgentWriter.SaveAgentDraft(const aUser, aName: RawUtf8;
+  const aDefinition: variant; aBase: integer;
+  const aOrigin: RawUtf8): integer;
+var
+  def: TAgentDefinition;
+  problems: TRawUtf8DynArray;
+  origin: RawUtf8;
+begin
+  // who writes it first: nothing else is said to who is not the server of
+  // the agents
+  origin := DraftOrigin(aOrigin);
+  CheckWritten(aName, aBase);
+  problems := Checked(aDefinition, def);
+  if problems <> nil then
+    EGraph.RaiseUtf8('Invalid agent: %', [RawUtf8ArrayToCsv(problems, '; ')]);
+  // a new version is never approved nor published: see IAgentVersions.Store
+  result := Put(aUser, aName, def, aBase, {restored=}0, origin,
+    {builder=}true);
 end;
 
 function TAgentWriter.RestoreAgentVersion(const aUser, aName: RawUtf8;
@@ -485,7 +573,9 @@ begin
   if problems <> nil then
     EGraph.RaiseUtf8('Version % of [%] can not be restored: %', [aVersion,
       aName, RawUtf8ArrayToCsv(problems, '; ')]);
-  result := Put(aUser, aName, def, aBase, aVersion);
+  // a user restores it, whoever wrote it first: it is still to be approved
+  result := Put(aUser, aName, def, aBase, aVersion, GRAPH_EDITOR,
+    {builder=}false);
 end;
 
 procedure TAgentWriter.NeedLast(const aUser, aName: RawUtf8;

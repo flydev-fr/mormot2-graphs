@@ -184,6 +184,8 @@ type
     function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
     function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveAgentDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ListAgentVersions(const aName: RawUtf8): variant;
     function RestoreAgentVersion(const aName: RawUtf8;
       aVersion, aBase: integer): integer;
@@ -194,6 +196,8 @@ type
     function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
     function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveSwarmDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
     function ListConversations: variant;
@@ -267,7 +271,7 @@ const
     'SecretNames,SecretHosts,Credentials,' +
     'SaveVersion,PublishVersion,RestoreVersion,ApproveVersion,' +
     'SaveAgentVersion,RestoreAgentVersion,ApproveAgentVersion,PublishAgent,' +
-    'SaveSwarmVersion,PublishSwarm');
+    'SaveSwarmVersion,PublishSwarm,SaveAgentDraft,SaveSwarmDraft');
 
 function GraphRoleFromText(const aText: RawUtf8; out aRole: TGraphRole): boolean;
 var
@@ -1036,6 +1040,13 @@ begin
     NeedUser(grEditor, 'write an agent'), aName, aDefinition, aBase);
 end;
 
+function TGraphGate.SaveAgentDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := fService.DraftFor(NeedUser(grEditor, 'draft a definition'), aName,
+    aDefinition, aBase, aOrigin, false);
+end;
+
 function TGraphGate.ListAgentVersions(const aName: RawUtf8): variant;
 begin
   result := fService.AgentWriter.ListAgentVersions(
@@ -1087,6 +1098,13 @@ function TGraphGate.SaveSwarmVersion(const aName: RawUtf8;
 begin
   result := fService.SwarmWriter.SaveSwarmVersion(
     NeedUser(grEditor, 'write a swarm'), aName, aDefinition, aBase);
+end;
+
+function TGraphGate.SaveSwarmDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := fService.DraftFor(NeedUser(grEditor, 'draft a team'), aName,
+    aDefinition, aBase, aOrigin, true);
 end;
 
 function TGraphGate.ValidateSwarm(

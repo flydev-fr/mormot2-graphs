@@ -39,6 +39,7 @@ uses
   harness.app.graph.guard,
   harness.app.agent.version,
   harness.app.swarm,
+  harness.app.builder,
   harness.infra.store.orm,
   harness.serv.graph.api,
   harness.serv.graph.job,
@@ -87,6 +88,9 @@ type
     // the user of each call: the methods below have none
     property Conversations: TConversationHub
       read fConversations;
+    /// local and remote editors enforce the same limits on proposals
+    function DraftFor(const aUser, aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8; aSwarm: boolean): integer;
     // IGraphService methods
     function Catalog: variant;
     function Validate(const aGraph: variant): TRawUtf8DynArray;
@@ -123,6 +127,8 @@ type
     function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
     function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveAgentDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ListAgentVersions(const aName: RawUtf8): variant;
     function RestoreAgentVersion(const aName: RawUtf8;
       aVersion, aBase: integer): integer;
@@ -134,6 +140,8 @@ type
     function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
     function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveSwarmDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
     // the conversations of a program with no user: see Conversations
@@ -260,6 +268,29 @@ begin
   result := fAgentWriter.SaveAgentVersion('', aName, aDefinition, aBase);
 end;
 
+function TGraphService.DraftFor(const aUser, aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8;
+  aSwarm: boolean): integer;
+var
+  row, effective: variant;
+begin
+  if not aSwarm and (aBase > 0) then
+    row := fAgentWriter.LoadAgent(aUser, aName, aBase);
+  if BuilderProposal(row, aDefinition, aSwarm, effective) <> nil then
+    EGraph.RaiseU('The proposed definition exceeds the rights of the Builder');
+  if aSwarm then
+    result := fSwarmWriter.SaveSwarmDraft(aUser, aName, aDefinition, aBase, aOrigin)
+  else
+    result := fAgentWriter.SaveAgentDraft(aUser, aName, effective, aBase, aOrigin);
+end;
+
+function TGraphService.SaveAgentDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := DraftFor('', aName,
+    aDefinition, aBase, aOrigin, false);
+end;
+
 function TGraphService.ListAgentVersions(const aName: RawUtf8): variant;
 begin
   result := fAgentWriter.ListAgentVersions('', aName);
@@ -303,6 +334,13 @@ function TGraphService.SaveSwarmVersion(const aName: RawUtf8;
   const aDefinition: variant; aBase: integer): integer;
 begin
   result := fSwarmWriter.SaveSwarmVersion('', aName, aDefinition, aBase);
+end;
+
+function TGraphService.SaveSwarmDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := DraftFor('', aName,
+    aDefinition, aBase, aOrigin, true);
 end;
 
 function TGraphService.ValidateSwarm(

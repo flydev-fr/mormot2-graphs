@@ -85,6 +85,7 @@ type
     fNumber: integer;
     fSavedAt: TUnixMSTime;
     fRestored: integer;
+    fOrigin: RawUtf8;
     fApproved: boolean;
     fApprovedAt: TUnixMSTime;
     fWasPublished: boolean;
@@ -103,6 +104,11 @@ type
     /// the version whose content this one has again - 0 for a plain change
     property Restored: integer
       read fRestored write fRestored;
+    /// what made the change, as for a graph: "editor", "mcp:<client>"..
+    // - '' for a version which was stored before an origin was kept, which
+    // only an editor wrote
+    property Origin: RawUtf8 index 100
+      read fOrigin write fOrigin;
     /// a user approved it
     property Approved: boolean
       read fApproved write fApproved;
@@ -151,7 +157,8 @@ type
     /// store a new version of an agent, and what the agent becomes: both or
     // none
     // - aAgent comes from Current, or is new with its Owner and its Name
-    // - aVersion has its Definition, its Description, and what it restores:
+    // - aVersion has its Definition, its Description, its Origin, and what it
+    // restores:
     // its number and its time are set here, and the number is the one of
     // aAgent, which is not approved any more
     procedure Store(aAgent: TOrmAgent; aVersion: TOrmAgentVersion);

@@ -39,6 +39,7 @@ type
       aArgs: RawUtf8): RawUtf8;
   published
     procedure InProcess;
+    procedure BuilderRun;
     procedure Granted;
     procedure OverHttp;
     procedure Assistant;
@@ -113,6 +114,37 @@ begin
     Check(Failure(tools, 'get_graph', 'not json') <> '');
     // nothing is left of its name
     CheckEqual(McpOrigin, 'mcp');
+  finally
+    tools := nil;
+    CloseServer;
+  end;
+end;
+
+procedure TTestGraphMcpToolbox.BuilderRun;
+const
+  NAME = '{"name":"note"}';
+var
+  tools: ILlmToolbox;
+  said: RawUtf8;
+begin
+  OpenServer;
+  try
+    tools := TGraphToolbox.Create(TGraphSource.Create(fService),
+      [gsRead, gsPlan, gsWrite, gsBuild], 'designer');
+    tools.Execute('save_graph', EMPTY);
+    tools := TGraphToolbox.Create(TGraphSource.Create(fService),
+      [gsRead, gsPlan, gsRun], 'designer');
+    Check(PosEx('approved graph', Failure(tools, 'run_graph', NAME)) > 0);
+    fService.LetAgentsRun('note', true);
+    Check(PosEx('approved graph', Failure(tools, 'run_graph', NAME)) > 0);
+    fService.ApproveVersion('note', 1);
+    Check(PosEx('approved graph', Failure(tools, 'run_graph',
+      '{"name":"note","draft":true}')) > 0);
+    fService.LetAgentsRun('note', false);
+    Check(PosEx('approved graph', Failure(tools, 'run_graph', NAME)) > 0);
+    fService.LetAgentsRun('note', true);
+    said := tools.Execute('run_graph', NAME);
+    Check(_Safe(_JsonFast(said))^.I['run'] > 0, said);
   finally
     tools := nil;
     CloseServer;

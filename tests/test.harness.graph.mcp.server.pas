@@ -246,7 +246,7 @@ begin
   g := TGraphDef.Create;
   try
     CheckEqual(fServer.ToolCount, 12);
-    CheckEqual(length(GRAPH_TOOLS), 17);
+    CheckEqual(length(GRAPH_TOOLS), 25);
     // the kinds
     res := Call('list_kinds');
     Check(not fFailed, fText);
@@ -332,7 +332,7 @@ begin
         try
           Check(length(GetDescription) > 40, GetName);
           CheckEqual(_Safe(GetInputSchema)^.U['type'], 'object', GetName);
-          Check(Scope in [gsRead, gsWrite, gsRun], 'only a user activates');
+          Check(Scope in [gsRead, gsWrite, gsRun, gsPlan, gsBuild], 'only a user activates');
         finally
           Free;
         end;

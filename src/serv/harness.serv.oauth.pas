@@ -403,7 +403,7 @@ begin
   fRows := aService.Database.Clients;
   fSettings := aSettings;
   fSettings.PublicUrl := GraphPublicUrl(aSettings.PublicUrl);
-  exclude(fSettings.Scopes, gsActivate);
+  fSettings.Scopes := fSettings.Scopes * [gsRead, gsWrite, gsRun];
   if fSettings.Scopes = [] then
     EGraphOAuth.RaiseUtf8('%: there is no right to give to the agents', [self]);
   fHost := OAuth2RedirectHost(fSettings.PublicUrl + '/');

@@ -60,12 +60,12 @@ const
     'Read your graphs and their runs',
     'Change your graphs, as drafts you approve',
     'Start the graphs you allow',
-    '');
+    '', '', '');
   TXT_SCOPE_MORE: array[TGraphMcpScope] of RawUtf8 = (
     'The values of the secrets are hidden.',
     'Before you approve one, it can only compute and call public addresses.',
     'And harmless ones which it wrote itself.',
-    '');
+    '', '', '');
   // % is the role of the user
   TXT_ROLE_LACKS = 'Your role (%) does not allow this: it will have no effect.';
   TXT_WHICH = 'With which graphs';

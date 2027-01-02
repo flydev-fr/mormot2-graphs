@@ -846,6 +846,8 @@ begin
   Check(McpScopesFromText(' graph:run , graph:write') = [gsWrite, gsRun]);
   Check(McpScopesFromText('graph:read,graph:write,graph:run') = ALL_RIGHTS);
   Wrong('graph:read,graph:activate', 'given to no agent');
+  Wrong('builder:plan', 'private to the editor');
+  Wrong('graph:read,builder:build', 'private to the editor');
   Wrong('graph', '[graph] is not a right');
   Wrong('*', '[*] is not a right');
   // the tools of a right which was not given do not exist

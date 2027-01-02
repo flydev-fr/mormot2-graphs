@@ -8,7 +8,9 @@ unit harness.serv.graph.mcp.tools;
     - TListKindsTool and the others: the tools which read and check, and
       change nothing
     - GRAPH_TOOLS: these, the ones which write (harness.serv.graph.mcp.write)
-      and the ones which run (harness.serv.graph.mcp.run)
+      and the ones which run (harness.serv.graph.mcp.run), with the ones of
+      the assistant which builds agents and swarms
+      (harness.serv.graph.mcp.builder)
     - RegisterGraphTools: give a server the tools of some rights
 
     No tool removes a graph, shares it, activates it, publishes or approves
@@ -40,7 +42,8 @@ uses
   harness.app.graph.mask,
   harness.serv.graph.mcp.tool,
   harness.serv.graph.mcp.write,
-  harness.serv.graph.mcp.run;
+  harness.serv.graph.mcp.run,
+  harness.serv.graph.mcp.builder;
 
 type
   /// list_kinds
@@ -165,14 +168,17 @@ type
 
 const
   /// the tools which exist, whatever the right they need
-  GRAPH_TOOLS: array[0..16] of TGraphMcpToolClass = (
+  GRAPH_TOOLS: array[0..24] of TGraphMcpToolClass = (
     TListKindsTool, TDescribeKindTool, TGetSetupTool, TListModelsTool,
     TListServerToolsTool, TListGraphsTool,
     TGetGraphTool,
     TValidateGraphTool, TListRunsTool, TGetRunTool, TListVersionsTool,
     TGetVersionTool,
     TSaveGraphTool, TPatchGraphTool, TRestoreVersionTool,
-    TRunGraphTool, TStopRunTool);
+    TRunGraphTool, TStopRunTool,
+    // the assistant of a user who sits at the application: gsPlan, gsBuild
+    TListAgentsTool, TGetAgentTool, TValidateAgentTool, TDraftAgentTool,
+    TListSwarmsTool, TGetSwarmTool, TValidateSwarmTool, TDraftSwarmTool);
   /// how many runs list_runs gives, by default and at most
   RUNS_DEFAULT = 20;
   RUNS_MAX = 100;
@@ -205,6 +211,8 @@ begin
   begin
     tool := GRAPH_TOOLS[i].Create(aServer, aSource);
     keep := tool;
+    if gsPlan in aScopes then
+      tool.SetBuilder;
     if not (tool.Scope in aScopes) then
       continue;
     aServer.RegisterTool(keep);

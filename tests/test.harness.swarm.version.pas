@@ -332,11 +332,13 @@ begin
       ',' + REVIEWER_2 + '],"entryPoints":["MANAGER"],"communicationFlows":' +
       '[{"mode":"delegate","to":"REVIEWER","from":"manager"}]}', 0), 1);
     row := fWriter.LoadSwarm('', 'team', 0);
-    CheckEqual(_Safe(row)^.Count, 4);
+    CheckEqual(_Safe(row)^.Count, 5);
     CheckEqual(_Safe(row)^.Names[0], 'name');
     CheckEqual(_Safe(row)^.Names[1], 'version');
     CheckEqual(_Safe(row)^.Names[2], 'published');
     CheckEqual(_Safe(row)^.Names[3], 'definition');
+    CheckEqual(_Safe(row)^.Names[4], 'origin');
+    CheckEqual(_Safe(row)^.U['origin'], 'editor');
     CheckEqual(_Safe(row)^.U['name'], 'team');
     CheckEqual(_Safe(row)^.I['version'], 1);
     CheckEqual(_Safe(row)^.I['published'], 0);

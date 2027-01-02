@@ -567,6 +567,11 @@ begin
         (json <> rec.Definition)) then
       EGraph.RaiseUtf8('[%] was written since run % was interrupted: it ' +
         'does not go on by itself', [name, aRun]);
+    // Check the same snapshot used for execution. The desktop Run mode
+    // cannot use the harmless draft exception of external graph clients.
+    if StartWithExact(aOrigin, GRAPH_BUILDER) and
+       (aDraft or job.ToApprove or not allowed) then
+      EGraph.RaiseU('Run needs an approved graph with permission to run it');
     // what nobody approved is only executed if it is harmless: see below
     if (aOrigin <> '') and
        not job.ToApprove and

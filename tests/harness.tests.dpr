@@ -59,6 +59,7 @@ uses
   test.harness.graph.mcp.server,
   test.harness.graph.mcp.write,
   test.harness.graph.mcp.toolbox,
+  test.harness.graph.builder,
   test.harness.graph.oauth,
   test.harness.graph.oauth.change,
   test.harness.graph.guard;
@@ -101,7 +102,7 @@ begin
     TTestGraphServer, TTestGraphSwarmServer, TTestGraphToolGate,
     TTestGraphToolRuns, TTestAgentGraphTool, TTestGraphToolPolicy,
     TTestGraphDaemon, TTestGraphMcpServer,
-    TTestGraphMcpWrite, TTestGraphMcpToolbox, TTestGraphOAuth,
+    TTestGraphMcpWrite, TTestGraphMcpToolbox, TTestGraphBuilder, TTestGraphOAuth,
     TTestGraphOAuthChange, TTestGraphGuard]);
 end;
 

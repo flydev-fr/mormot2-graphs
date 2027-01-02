@@ -38,7 +38,7 @@ type
   /// draw, store, execute and follow graphs
   // - every method is thread-safe, and raises an exception on error
   IGraphService = interface(IInvokable)
-    ['{8A3E5D17-6C42-4B9F-A1D0-3F7E92C6B458}']
+    ['{B04CD524-7907-494A-A42C-B14FFA57A7B8}']
     /// the kinds of nodes, as an array of objects - see ToVariant()
     function Catalog: variant;
     /// what is wrong in a graph - returns nothing if it can be executed
@@ -274,7 +274,7 @@ type
     // - the server of the agents never calls this, nor any method below
     function ListAgentDefinitions: variant;
     /// one definition at a version, 0 for the last one: an object as
-    // ListAgentDefinitions gives, with its "definition"
+    // ListAgentDefinitions gives, with its "definition" and "origin"
     // - returns null if the caller has no such definition, or not this version
     function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
     /// write a definition as its next version, and returns this version
@@ -288,8 +288,12 @@ type
     // and then published, and what was published stays so meanwhile
     function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    /// write an attributed draft. An identical pending proposal of this
+    // caller keeps its version. Never inherit approval or publication.
+    function SaveAgentDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     /// the versions of a definition, as an array of objects as
-    // ListAgentDefinitions gives, each with its own "version" and
+    // ListAgentDefinitions gives, each with its own "version", "origin" and
     // "wasPublished" to tell which revisions a node may pin
     function ListAgentVersions(const aName: RawUtf8): variant;
     /// write again what a definition was at a version, as SaveAgentVersion
@@ -316,7 +320,7 @@ type
     // executed, 0 if none is
     // - the server of the agents never calls this, nor any method below
     function ListSwarms: variant;
-    /// one swarm at a version, 0 for the last one: an object as ListSwarms
+    /// one swarm with its "origin" at a version, 0 for the last one: as ListSwarms
     // gives, with its "definition"
     // - its members are a name and a version: never what these agents are
     // - returns null if the caller has no such swarm, or not this version
@@ -335,6 +339,10 @@ type
     // published, and what was published stays so meanwhile
     function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    /// write an attributed draft. An identical pending proposal of this
+    // caller keeps its version. Never inherit approval or publication.
+    function SaveSwarmDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     /// what is wrong in a swarm - returns nothing if it can be stored
     // - its members are looked for among the agents of the caller
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;

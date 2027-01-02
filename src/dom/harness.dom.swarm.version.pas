@@ -72,6 +72,7 @@ type
     fSwarm: RawUtf8;
     fNumber: integer;
     fSavedAt: TUnixMSTime;
+    fOrigin: RawUtf8;
     fWasPublished: boolean;
     fPublishedAt: TUnixMSTime;
     fDefinition: RawUtf8;
@@ -84,6 +85,11 @@ type
       read fNumber write fNumber;
     property SavedAt: TUnixMSTime
       read fSavedAt write fSavedAt;
+    /// what made the change, as for a graph: "editor", "mcp:<client>"..
+    // - '' for a version which was stored before an origin was kept, which
+    // only an editor wrote
+    property Origin: RawUtf8 index 100
+      read fOrigin write fOrigin;
     /// it is, or it once was, the published version of its swarm: who named
     // it may still use it
     property WasPublished: boolean
@@ -117,8 +123,8 @@ type
     /// store a new version of a swarm, and what the swarm becomes: both or
     // none
     // - aSwarm comes from Current, or is new with its Owner and its Name
-    // - aVersion has its Definition: its number and its time are set here,
-    // and the number is the one of aSwarm
+    // - aVersion has its Definition and its Origin: its number and its time
+    // are set here, and the number is the one of aSwarm
     procedure Store(aSwarm: TOrmSwarm; aVersion: TOrmSwarmVersion);
     /// store which version of a swarm is published, and that this version
     // was: both or none

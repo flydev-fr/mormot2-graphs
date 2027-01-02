@@ -105,6 +105,8 @@ type
     function LoadAgent(const aName: RawUtf8; aVersion: integer): variant;
     function SaveAgentVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveAgentDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ListAgentVersions(const aName: RawUtf8): variant;
     function RestoreAgentVersion(const aName: RawUtf8;
       aVersion, aBase: integer): integer;
@@ -115,6 +117,8 @@ type
     function LoadSwarm(const aName: RawUtf8; aVersion: integer): variant;
     function SaveSwarmVersion(const aName: RawUtf8; const aDefinition: variant;
       aBase: integer): integer;
+    function SaveSwarmDraft(const aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8): integer;
     function ValidateSwarm(const aDefinition: variant): TRawUtf8DynArray;
     procedure PublishSwarm(const aName: RawUtf8; aVersion: integer);
     function ListConversations: variant;
@@ -760,6 +764,18 @@ begin
   end;
 end;
 
+function TGraphProxy.SaveAgentDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.SaveAgentDraft(aName, aDefinition, aBase, aOrigin);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
 function TGraphProxy.ListAgentVersions(const aName: RawUtf8): variant;
 begin
   VarClear(result);
@@ -845,6 +861,18 @@ begin
   result := 0;
   try
     result := fRemote.SaveSwarmVersion(aName, aDefinition, aBase);
+  except
+    on E: Exception do
+      Fail(E);
+  end;
+end;
+
+function TGraphProxy.SaveSwarmDraft(const aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8): integer;
+begin
+  result := 0;
+  try
+    result := fRemote.SaveSwarmDraft(aName, aDefinition, aBase, aOrigin);
   except
     on E: Exception do
       Fail(E);

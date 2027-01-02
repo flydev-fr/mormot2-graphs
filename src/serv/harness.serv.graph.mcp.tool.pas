@@ -50,7 +50,11 @@ type
     gsRead,
     gsWrite,
     gsRun,
-    gsActivate);
+    gsActivate,
+    // These are private rights of the editor. They are never granted by
+    // the daemon, by OAuth consent or by the command line.
+    gsPlan,
+    gsBuild);
   TGraphMcpScopes = set of TGraphMcpScope;
 
   /// where the tools find the graphs
@@ -121,6 +125,7 @@ type
   protected
     fServer: TMcpServer;
     fSource: IGraphSource;
+    fBuilder: boolean;
     fScope: TGraphMcpScope;
     fName, fDescription: RawUtf8;
     fSchema: variant;
@@ -144,6 +149,7 @@ type
     function Execute(const aArgs: variant;
       const aAuthCtx: TMcpAuthContext): variant;
     /// the right this tool needs
+    procedure SetBuilder; virtual;
     property Scope: TGraphMcpScope
       read fScope;
   end;
@@ -154,7 +160,8 @@ const
   // - none contains another one: they are compared as they are, and "graph"
   // alone gives nothing
   GRAPH_SCOPE_TXT: array[TGraphMcpScope] of RawUtf8 = (
-    'graph:read', 'graph:write', 'graph:run', 'graph:activate');
+    'graph:read', 'graph:write', 'graph:run', 'graph:activate',
+    'builder:plan', 'builder:build');
 
   /// the JSON schema of a graph which is given as an argument
   GRAPH_ARGUMENT =
@@ -454,6 +461,11 @@ begin
   inherited Create;
   fServer := aServer;
   fSource := aSource;
+end;
+
+procedure TGraphMcpTool.SetBuilder;
+begin
+  fBuilder := true;
 end;
 
 procedure TGraphMcpTool.Define(aScope: TGraphMcpScope; const aName: RawUtf8;

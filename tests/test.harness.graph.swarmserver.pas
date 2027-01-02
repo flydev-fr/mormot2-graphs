@@ -51,7 +51,7 @@ const
   VERA = 4;
   // the calls up to READS read, the other ones write
   READS = 2;
-  CALLS = 4;
+  CALLS = 6;
   SECRET_PROMPT = 'You manage in private.';
 var
   impl: TGraphService;
@@ -125,6 +125,11 @@ var
           aService.SaveSwarmVersion('team', first, aBase);
         4:
           aService.PublishSwarm('team', aVersion);
+        5:
+          aService.SaveAgentDraft('proposal', _ObjFast(['model', 'test-model']),
+            0, 'mcp:designer');
+        6:
+          aService.SaveSwarmDraft('proposal', first, 0, 'mcp:designer');
       end;
     except
       on E: EGraph do
@@ -330,6 +335,26 @@ begin
     server.SetUsers(users);
     svc[ERIC].PublishSwarm('team', 1);
     CheckEqual(Listed(svc[ERIC], 'team')^.I['published'], 1);
+    CheckEqual(svc[EDITH].SaveAgentDraft('manager', _ObjFast([
+      'model', 'test-model', 'systemPrompt', SECRET_PROMPT]), 1, 'mcp:designer'), 2);
+    row := svc[EDITH].LoadAgent('manager', 0);
+    CheckEqual(_Safe(row)^.U['origin'], 'mcp:designer');
+    CheckEqual(_Safe(row)^.I['published'], 1);
+    Check(not _Safe(row)^.B['approved']);
+    CheckEqual(_Safe(svc[ERIC].LoadAgent('manager', 0))^.I['version'], 1);
+    CheckEqual(svc[EDITH].SaveSwarmDraft('team', second, 2, 'mcp:designer'), 3);
+    row := svc[EDITH].LoadSwarm('team', 0);
+    CheckEqual(_Safe(row)^.U['origin'], 'mcp:designer');
+    CheckEqual(_Safe(row)^.I['published'], 2);
+    CheckEqual(_Safe(svc[ERIC].LoadSwarm('team', 0))^.I['version'], 1);
+    try
+      svc[EDITH].SaveAgentDraft('manager', _ObjFast([
+        'model', 'test-model', 'write', true]), 2, 'mcp:designer');
+      Check(false, 'the remote service must enforce the policy too');
+    except
+      on E: EGraph do
+        CheckEqual(_Safe(svc[EDITH].LoadAgent('manager', 0))^.I['version'], 2);
+    end;
   finally
     agent := nil;
     for i := 0 to high(NAMES) do

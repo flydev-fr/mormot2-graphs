@@ -192,6 +192,8 @@ begin
       EGraphMcp.RaiseUtf8('[%] is not a right of the agents: use %, % or %',
         [names[i], GRAPH_SCOPE_TXT[gsRead], GRAPH_SCOPE_TXT[gsWrite],
          GRAPH_SCOPE_TXT[gsRun]]);
+    if TGraphMcpScope(s) in [gsPlan, gsBuild] then
+      EGraphMcp.RaiseU('Builder rights are private to the editor');
     if TGraphMcpScope(s) = gsActivate then
       EGraphMcp.RaiseUtf8('[%] is given to no agent: only a user publishes a ' +
         'graph, or lets its triggers start it', [names[i]]);

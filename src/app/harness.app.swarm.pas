@@ -38,6 +38,7 @@ uses
   mormot.core.variants,
   harness.dom.store,
   harness.dom.graph.value,
+  harness.dom.graph.version,
   harness.dom.agent.definition,
   harness.dom.swarm,
   harness.dom.swarm.version,
@@ -70,6 +71,9 @@ type
       aAgents: PVariantDynArray = nil): TRawUtf8DynArray;
     function Get(const aUser, aName: RawUtf8; aVersion: integer;
       aPublished: boolean): variant;
+    /// An unchanged Builder draft can only reuse its own pending version.
+    function Put(const aUser, aName: RawUtf8; const aDefinition: variant;
+      aBase: integer; const aOrigin: RawUtf8; aBuilder: boolean): integer;
   public
     /// aAgents is where the agents of a swarm are read, and is not owned
     constructor Create(const aVersions: ISwarmVersions;
@@ -79,9 +83,11 @@ type
     // - "version" is its last one, and "published" the version which is used
     // by who names none, 0 if none was published
     function ListSwarms(const aUser: RawUtf8): variant;
-    /// a swarm at a version, as ListSwarms gives it with its "definition" -
-    // null if it is not there
+    /// a swarm at a version, as ListSwarms gives it with its "origin" and
+    // its "definition" - null if it is not there
     // - aVersion is 0 for the last one, which may be a draft
+    // - "origin" is what wrote this version: "editor", or "mcp.." for the
+    // draft of an agent
     function LoadSwarm(const aUser, aName: RawUtf8; aVersion: integer): variant;
     /// store a new version of a swarm, which is a draft
     // - aBase is the version which was read: 0 for a swarm which is not
@@ -89,6 +95,11 @@ type
     // - returns its version: the one it had if nothing changed
     function SaveSwarmVersion(const aUser, aName: RawUtf8;
       const aDefinition: variant; aBase: integer): integer;
+    /// save an attributed proposal without inheriting approval or publication
+    // - only an identical pending draft from this caller can be reused
+    function SaveSwarmDraft(const aUser, aName: RawUtf8;
+      const aDefinition: variant; aBase: integer;
+      const aOrigin: RawUtf8): integer;
     /// what is refused of a definition for this user, one sentence each - nil
     // if it is valid
     function ValidateSwarm(const aUser: RawUtf8;
@@ -265,7 +276,8 @@ begin
       'version', version.Number,
       'published', swarm.PublishedVersion,
       // a number is still a number once it is read again
-      DEFINITION, _Json(version.Definition, JSON_FAST_FLOAT)]);
+      DEFINITION, _Json(version.Definition, JSON_FAST_FLOAT),
+      'origin', VersionOrigin(version.Origin)]);
   finally
     fVersions.Leave;
     version.Free;
@@ -309,6 +321,24 @@ end;
 
 function TSwarmWriter.SaveSwarmVersion(const aUser, aName: RawUtf8;
   const aDefinition: variant; aBase: integer): integer;
+begin
+  result := Put(aUser, aName, aDefinition, aBase, GRAPH_EDITOR,
+    {builder=}false);
+end;
+
+function TSwarmWriter.SaveSwarmDraft(const aUser, aName: RawUtf8;
+  const aDefinition: variant; aBase: integer;
+  const aOrigin: RawUtf8): integer;
+begin
+  // who writes it first: nothing else is said to who is not the server of
+  // the agents
+  result := Put(aUser, aName, aDefinition, aBase, DraftOrigin(aOrigin),
+    {builder=}true);
+end;
+
+function TSwarmWriter.Put(const aUser, aName: RawUtf8;
+  const aDefinition: variant; aBase: integer; const aOrigin: RawUtf8;
+  aBuilder: boolean): integer;
 var
   def: TSwarmDefinition;
   problems: TRawUtf8DynArray;
@@ -350,12 +380,16 @@ begin
           swarm.Version, aBase]);
       // an editor saves what it loaded: what did not change is no new version
       if fVersions.Load(aUser, aName, swarm.Version, last) and
-         (last.Definition = json) then
+         (last.Definition = json) and
+         (not aBuilder or
+          ((last.Origin = aOrigin) and
+           not last.WasPublished)) then
       begin
         result := swarm.Version;
         exit;
       end;
     end;
+    version.Origin := aOrigin;
     version.Definition := json;
     fVersions.Store(swarm, version);
     result := swarm.Version;
